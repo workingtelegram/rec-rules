@@ -1,0 +1,56 @@
+REC RULES V12.3.4 - TESTER NOTES
+Fill this in while you test. Short answers are fine. Do not fix or tidy anything. Write what actually happened, even if it looks wrong.
+
+=== ABOUT THE PC ===
+Windows version (Settings > System > About): 
+PowerShell version (type $PSVersionTable.PSVersion in Windows PowerShell): 
+Number of screens plugged in: 
+Laptop or desktop: 
+Is Roblox installed normally (from roblox.com)? 
+Any Bloxstrap / Fishstrap / other launcher installed? 
+Is this PC clean (no cheats, no tools)? 
+Was PowerShell opened as Administrator? 
+
+=== TEST A: AUTOMATED TESTS (Windows PowerShell 5.1) ===
+Did the script file open without red errors? YES / NO
+Number passed / failed shown at the end: 
+Names of any failed tests: 
+Did you save the output file? Name: 
+
+=== TEST B: AUTOMATED TESTS (PowerShell 7, if installed) ===
+Number passed / failed: 
+Names of any failed tests: 
+
+=== TEST C: REAL RUN (fill one block per run) ===
+Run number: 
+Tier (1, 2 or 3): 
+Was any instruction unclear? Which one: 
+Any red error text? Copy it exactly: 
+Any step where you did not know what to do? Which one: 
+Any step that asked for something you could not do? 
+Did the script ask for Malwarebytes at any point? (it should NOT) YES / NO
+Did you have to type anything the screen did not tell you to? 
+Did the PowerShell window show any result word (CLEAN, SUSPICIOUS, etc.)? (it should NOT) YES / NO
+Result at the top of flags.txt (exact words): 
+Reasons listed under it: 
+Did it say CLEAN on a clean PC? YES / NO
+Did the script finish by itself? YES / NO
+Did your PC feel slow at any time? When: 
+Was Roblox open when a check was running? 
+Did you get one AC-FINDINGS-<time>.zip on the Desktop? 
+
+=== TEST D: GAME PERFORMANCE ===
+Same game / same server / same settings both times: YES / NO
+Average FPS WITHOUT the script: 
+Average FPS WITH the script running: 
+Any stutter or freeze with the script? When: 
+Tool used to measure (PresentMon, Roblox FPS counter, etc.): 
+
+=== TEST E: SPECIAL CASES (only if you were asked to do them) ===
+Second screen plugged in during the match - what result: 
+Launcher installed - did the script block you? Did it let you continue after removal? 
+Pressed CANCEL at a prompt - what happened: 
+Closed the window halfway - what was left in AC-FINDINGS: 
+
+=== ANYTHING ELSE ===
+Anything odd, slow, confusing, or that you think is wrong:

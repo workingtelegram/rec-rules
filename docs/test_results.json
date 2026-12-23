@@ -1,0 +1,1858 @@
+{
+  "PowerShell": "7.4.6",
+  "Edition": "Core",
+  "OS": "Unix 6.18.44.1252",
+  "ScriptSha256": "5D7B359EE2F4BDBD7FE0B01FEECA18B20DCC67D789C7D3F8A971B5B9DADF3F73",
+  "Total": 264,
+  "Failed": 2,
+  "Results": [
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "clean state is Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Investigation' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Scans (END-OF-MATCH)' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Scan-Startup (END-OF-MATCH)' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Scan-Integrity (END-OF-MATCH)' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Scan-RobloxLogs (END-OF-MATCH)' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Scan-RobloxModules (END-OF-MATCH)' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Final outcome report' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "failed check 'Some future check name' cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a failed health row cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a V12 source that COULD NOT RUN cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "free text that is merely unrecognised in a non-core V12 source is not treated as a crash",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a measured league-rule break is a confirmed violation",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "rule wording does not claim cheating",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a known-cheat hash match without a V12 flag is unresolved, not Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a Defender threat is unresolved, not Compliant and not confirmed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "an uncatalogued low-priority observation does not decide the outcome",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "a finding that already has a flag is not counted twice",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "Tier 1 outcome states its scope",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "outcome",
+      "Name": "outcome file is rewritten when a later step fails, with a banner on flags.txt",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a background step that FAILED makes the investigation Incomplete",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a sampler sub-check failure is recorded",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a finished background step stays Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a background scan stopped on timeout cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a background check is held while Roblox is open and resumes when it closes",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "the hold ends when the match ends even if Roblox stays open",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "a stopping script runs no further background checks",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "FRun does not start a file check while Roblox is open and the script is stopping",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "FRun runs the check when Roblox is closed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "workers",
+      "Name": "the live sampler is not held",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "deferred",
+      "Name": "a postponed check that ran later no longer leaves the result Incomplete",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "deferred",
+      "Name": "a postponed check that FAILED later stays unresolved",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "deferred",
+      "Name": "Invoke-DeferredScans end to end clears the postponed entry",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "deferred",
+      "Name": "skipping postponed checks stays Incomplete",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "removal is verified only with no confirmed launcher and no read errors",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "a remaining confirmed launcher is not verified removed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "an incomplete re-check is not verified removed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "a re-check that throws is not verified removed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "an unverified name match does not block removal",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "read-only route aborts after three failed re-checks",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "read-only route continues once removal is verified on a later attempt",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "set-up: an unknown launcher-like folder is not removed and does not stop the run",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "set-up (staff setting): launcher still present after deletion stops the run",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "set-up (staff setting): verified removal continues and only the confirmed listed name is deleted",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "launcher",
+      "Name": "set-up: an incomplete launcher check is recorded and cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "install",
+      "Name": "a complete, signed, new install verifies",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "install",
+      "Name": "an install that was only partly read does not verify",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "install",
+      "Name": "an install check that hit the file limit does not verify",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "install",
+      "Name": "a partial install check is recorded as a coverage gap",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "manual: success when only new folders exist",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "manual: an old version folder left beside a new one is NOT a clean reinstall",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "manual: stops before any instruction if the old install cannot be examined",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "backup fails if a saved copy cannot be fingerprinted",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "backup fails if there are more flag folders than it can save",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "backup succeeds and fingerprints logs and flag files",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "automatic (stubbed): success when the install finishes and verification passes",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "automatic (stubbed): an install that never finishes is NOT success, and STOP ends the run",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "automatic (stubbed): a check that throws after install returns failure",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "automatic (stubbed): a second try can succeed after a first install that never finished",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "the old FPS limit is read from the Roblox settings file",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "install is ready only when the game program exists",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "waiting needs 3 ready checks in a row",
+      "Passed": false,
+      "Message": "returned: False"
+    },
+    {
+      "Kind": "executed",
+      "Group": "reinstall",
+      "Name": "waiting gives up at the time limit",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "removal",
+      "Name": "tiers 2 and 3 run the before-launch steps without any Malwarebytes step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "removal",
+      "Name": "a clean Tier 2 state is Compliant with no antivirus scan requirement",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "removal",
+      "Name": "no Malwarebytes function is defined or called",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "removal",
+      "Name": "no Malwarebytes download, results folder, prompt or variable remains",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "removal",
+      "Name": "the background step list only names functions that exist",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "removal",
+      "Name": "an installed Malwarebytes is still recognised as security software, so it is not treated as an unallowed program",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "parse",
+      "Name": "the script parses with no errors",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "parse",
+      "Name": "the embedded background library parses with no errors",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "safety",
+      "Name": "system changes are on, as the owner chose",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "safety",
+      "Name": "the manual reinstall route has no delete, stop-process or program start",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "compat",
+      "Name": "no Get-ChildItem combines -LiteralPath with -Include",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "compat",
+      "Name": "script is plain ASCII",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "wiring",
+      "Name": "the end-of-match wait is extended when checks were held",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "wiring",
+      "Name": "the outcome file is refreshed before the manifest is written",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "an allowed-list hit is unresolved for staff, not confirmed and not Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a display rule break next to an allowed-list hit is still confirmed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "Sysmon not installed does not block Compliant and is listed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a Sysmon log that cannot be opened still blocks Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "any other Sysmon read error still blocks Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "no read/write record file does not block Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "exit auditing off (log read, nothing in it) does not block Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "exit records that cannot be read still block Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "the optional mark never excuses a Failed row",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a later result for the same source drops the optional mark",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a check cut off by its time limit cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a check between files holds while Roblox is open and counts the held time",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "the live sampler is never held between files",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "held time does not use up a time limit",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a process check held into the match is reported as delayed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a hold that ends before the match starts is not reported as delayed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "nothing is reported delayed once the match has ended, even with Roblox still open",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a delayed process check cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a worker that did not stop is not disposed (dispose would block)",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "round2",
+      "Name": "a worker that stopped is disposed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "round2",
+      "Name": "no background time limit counts held time or cuts off silently",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review",
+      "Name": "a hold starting before FScanExecHistory still reports the process check as delayed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review",
+      "Name": "a hold starting before FScanDma still reports the process check as delayed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review",
+      "Name": "package clean-up leaves a stuck worker without calling anything that blocks",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review",
+      "Name": "an allowed-list hit reads as staff review in the rule results and classification",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "display",
+      "Name": "when nothing can count the displays the answer is 0 (unknown), not 1",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "display",
+      "Name": "WMI is not queried when Windows display paths answer",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "display",
+      "Name": "an uncountable display set-up does not print confirmed and cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "display",
+      "Name": "one display still passes the set-up check",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "display",
+      "Name": "a failing display scan is recorded and the scan pass carries on",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "guard",
+      "Name": "records written while the worker is finishing are included",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "guard",
+      "Name": "a worker that never finishes is reported, not waited on or disposed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "guard",
+      "Name": "a guard that had already died cannot end Compliant",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "an unreadable setting is never changed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "a lock command that fails is not recorded as a change",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "the guard lock is released before the setting is restored",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "an existing proxy value is put back exactly",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "a failed restore says so, stays pending, and cannot end Compliant; a retry works",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "proxy",
+      "Name": "a write that does not take effect is not reported as restored",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "audit",
+      "Name": "auditing is put back even when turning it on could not be confirmed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "audit",
+      "Name": "a failed audit restore is reported and stays pending",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "tracing",
+      "Name": "only a trace session with this run's own name is started and stopped",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "stopped",
+      "Name": "a stopped run writes a report with the error that cannot read as a pass",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "stopped",
+      "Name": "the main run catches errors and writes the stop report after clean-up",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "prompts",
+      "Name": "'CANCEL' stops at the launcher step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "prompts",
+      "Name": "'cancel' stops at the launcher step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "prompts",
+      "Name": "'n' stops at the launcher step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "prompts",
+      "Name": "'NO' stops at the launcher step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "prompts",
+      "Name": "the delete confirmation still needs the exact word REINSTALL",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review2",
+      "Name": "an uncounted display set-up records no pass time, so later monitor events cannot be judged as violations",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "review2",
+      "Name": "an uncounted display set-up leaves the display rule not checked",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "review2",
+      "Name": "run state is reset before a new run starts",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "review2",
+      "Name": "auditing is restored after the guard stops and before sealing",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "review2",
+      "Name": "restoring auditing keeps the records readable for the report",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "Roblox-signed DLL in the real install is expected",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "other signer in the real install is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "signed DLL in a look-alike roblox folder is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "a look-alike folder is flagged outside user folders too",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "other signer under Program Files\\Roblox is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "signed DLL in Windows\\Temp is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "signed DLL in a writable System32 folder is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "a familiar file name does not clear a DLL in a look-alike folder",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "dll",
+      "Name": "signed System32 DLL is still expected",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "winpath",
+      "Name": "Test-TrustedWindowsPath trusts System32 but not writable Windows folders",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "winpath",
+      "Name": "FTrustedWin trusts System32 but not writable Windows folders",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "winpath",
+      "Name": "the background process list keeps programs run from Windows\\Temp",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "crash",
+      "Name": "multi-space text shorter than the limit no longer throws",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "crash",
+      "Name": "long text is still cut",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "crash",
+      "Name": "no cut is measured on the text from before spaces were collapsed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "history",
+      "Name": "scratch-file writes stop quietly inside try",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "alias",
+      "Name": "built-in aliases are kept; new and re-pointed ones are reported",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "upload",
+      "Name": "one ZIP holds every file of this run, subfolders included, and no older files",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "upload",
+      "Name": "an empty result is an error, not a success",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "upload",
+      "Name": "every tier is told to submit the ZIP and an unlisted recording",
+      "Passed": false,
+      "Message": "returned: False"
+    },
+    {
+      "Kind": "static",
+      "Group": "tutorial",
+      "Name": "the tutorial is gone",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "roblox",
+      "Name": "it does not continue until Roblox is closed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "roblox",
+      "Name": "already closed asks nothing",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "roblox",
+      "Name": "waiting for the game repeats until it is open",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "roblox",
+      "Name": "typing SKIP does not get past the open-Roblox wait (no skip exists)",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "roblox",
+      "Name": "the SKIP wording is gone from the script",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "steps",
+      "Name": "an open tool shown long enough is confirmed without extra prompts",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "steps",
+      "Name": "a missing tool gets one reminder, is recorded and does not block",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "link",
+      "Name": "official play link is accepted",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "link",
+      "Name": "an unnamed launcher is rejected",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "link",
+      "Name": "a copy named like Roblox elsewhere is rejected",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "link",
+      "Name": "no play link is not treated as a launcher",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "usb",
+      "Name": "a signed DLL from a removable drive is flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "usb",
+      "Name": "the same DLL on a fixed drive is not flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "flow",
+      "Name": "game checks run before Roblox is closed, and the rest after",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "flow",
+      "Name": "memory integrity and proxy steps are not repeated",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "store",
+      "Name": "no Store package passes",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "store",
+      "Name": "a Store package blocks after three checks",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "store",
+      "Name": "a check that errors is recorded, not silently passed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "restart",
+      "Name": "the same game at the end is fine",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "restart",
+      "Name": "a reopened game means restart",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "restart",
+      "Name": "a closed game means restart",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "restart",
+      "Name": "tier 3 is told to submit screen and phone recordings",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "vendor",
+      "Name": "a signed Logitech driver in the driver folder is known",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "vendor",
+      "Name": "unsigned, odd folder, other signer and compatibility-publisher drivers are not",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "drivers",
+      "Name": "the staff list leaves out only Microsoft-signed running drivers",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "l2",
+      "Name": "game memory read at match end is removed from the later queue",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "recording",
+      "Name": "the player confirms recording was on before the command",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "l2",
+      "Name": "Tier 2 steps: set-up has Core isolation, proxy and join; match end repeats neither and uses the desktop check",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "l2",
+      "Name": "at match end with Roblox open, memory is read once and the start-of-match postponement is settled",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "clear",
+      "Name": "read-only mode shows no proxy step",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "clear",
+      "Name": "read-only registry step copies the address and writes no registry value",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "spare",
+      "Name": "signed mouse software in its own folder is spared",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "spare",
+      "Name": "the same name from a user folder or another signer is not spared and is a mismatch",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "spare",
+      "Name": "a signed Intel driver program is spared, but not from a user folder",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "changes",
+      "Name": "the player build makes changes: reinstall is forced",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "changes",
+      "Name": "cleanup stops no Windows service and leaves impostors running",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a confirmed cheat finding is CHEATS FLAGGED",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a two-screen rule break is RULE BROKEN, not CHEATS FLAGGED",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a cheat finding next to a rule break is CHEATS FLAGGED",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a rule break outranks INCOMPLETE",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a cheat finding outranks INCOMPLETE and the gap is still listed",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "every label has a staff action",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "Tier 1 shows L1: limited checks beside the result",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "Tier 2 does not show the L1 note",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "the top of flags.txt is a RESULT block with a staff action",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "flags.txt names no flag ID in the RESULT block (the report check reads the first mention of an ID)",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "a banner added later goes under the RESULT block, not above it",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "the RESULT block at the top of flags.txt is replaced when the result changes",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "labels",
+      "Name": "the PowerShell window never shows the result: no Show-FinalOutcome and no console print of the outcome",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "reinstall",
+      "Name": "the script no longer downloads and runs the installer itself",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "prompts",
+      "Name": "Autoruns download is not a yes/no question",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "prompts",
+      "Name": "the end tells the player to send only the AC-FINDINGS zip",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "prompts",
+      "Name": "no player-facing text says the player did or did not cheat",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "labels",
+      "Name": "the old result wording is gone",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "the RESULT block names the checks that did not finish",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "labels",
+      "Name": "the RESULT block has no Not finished line when everything finished",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "each folder becomes one zip that holds every original file with its own hash",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a missing source folder is reported, not hidden",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "an empty folder still gives a valid zip and a list",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a file that cannot be read is reported and the loose copy is kept",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a clean package passes the check: 4 of 4 zips, every file present and matching",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a missing inner zip is reported",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a missing file list is reported",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a file removed from inside an evidence zip is reported by name",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a file changed inside an evidence zip is reported as damaged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "an inner zip that is not a zip any more is reported as damaged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "an extra file slipped into an evidence zip is reported",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a package with only 2 of the 4 zips fails the check and the summary line says so",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "the written zip report says what is in each zip and lists a problem when there is one",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "a failed zip makes the final outcome INCOMPLETE, never COMPLIANT",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "simulated whole package: seal, then post-seal check passes for a clean package",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "simulated whole package: a damaged evidence zip is caught by the post-seal check and named in the report",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "the upload zip is checked against the sealed zip",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "zips",
+      "Name": "the upload zip does not recompress the already compressed evidence",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "zips",
+      "Name": "both start and end collection pack all four folders, in the same order the names list them",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "the five old outcomes map to the four labels",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "a clean run reads COMPLIANT with a reason and the check counts",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "passed, failed, skipped and unfinished checks are counted separately",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "postponed checks that never ran count as unfinished",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "INVALID: Roblox closed at DONE gives INVALID with the reason, even next to other findings",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "INVALID: a run flagged for restart is INVALID even without a stated reason",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "REVIEW REQUIRED keeps the detail words so staff still see why",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "INCOMPLETE names what did not finish",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "the result block still names no flag ID (the report check reads the first mention of an ID)",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "result",
+      "Name": "FINAL_OUTCOME and the top of flags.txt carry the same label",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "roblox",
+      "Name": "at DONE a closed Roblox marks the run invalid and restart-required",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "roblox",
+      "Name": "a Roblox session change during the match is a recorded INVALID reason",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "UAC as expected: nothing is shown and what was read is recorded",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "UAC not as expected or unreadable: shown on camera",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "UAC at the end: unchanged is silent, changed is shown and flagged",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "Defender exclusions: none found is silent; exclusions or an unreadable key are shown",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "Defender exclusions added during the match are flagged and shown at the end",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "Core isolation: all on is silent, anything else is shown",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "virtual desktops at the end: one is silent, unreadable or several are shown",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "the silent-checks report lists every check with its result",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "the end repeat has no Autoruns and no hotkey step; set-up keeps both",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "Tier 3 keeps the Device Manager step at the end",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "silent",
+      "Name": "Task Manager is still shown at the end",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "virtual desktop count is found when the first key has no value",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "virtual desktop count is $null (not a guess) when no key holds the value",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "firewall: \"no matching rules\" means zero rules, not a failed read",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "firewall: a real read error is still reported as a failure",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "finding info: cached answer is identical to the uncached one",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "finding info: two different findings never share a cached answer",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "evidence index shows the same class as the rest of the report (Possible Kernel Cheat vs Investigative lead)",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "bugs",
+      "Name": "the regex cache is raised so the flag catalog is not recompiled on every lookup",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "speed",
+      "Name": "zip entries use Fastest or NoCompression, never Optimal",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "speed",
+      "Name": "every sealing phase is timed in the custody record",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "static",
+      "Group": "reinstall",
+      "Name": "the script downloads the installer, checks the Roblox signature, and falls back to the browser",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "flags",
+      "Name": "START HERE separates rule breaks and possible cheat types from reviewable leads, names no flag ID",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "flags",
+      "Name": "START HERE with no flags says so with zero counts",
+      "Passed": true,
+      "Message": ""
+    },
+    {
+      "Kind": "executed",
+      "Group": "bugs",
+      "Name": "Nearby Sharing settings that were read count as Completed, not Failed",
+      "Passed": true,
+      "Message": ""
+    }
+  ]
+}

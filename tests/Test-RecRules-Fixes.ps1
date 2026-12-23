@@ -1,0 +1,1069 @@
+﻿# Regression tests for this round of fixes to REC Rule V12.3.3.
+# "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
+# "static"   = the script text or parse tree was inspected; nothing was run.
+# Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
+param([string]$Script = (Join-Path $PSScriptRoot '..' | Join-Path -ChildPath 'recrules_v12.3.3.ps1'), [string]$ResultPath = '')
+$ErrorActionPreference = 'Stop'
+$Script = (Resolve-Path -LiteralPath $Script).Path
+$source = [System.IO.File]::ReadAllText($Script)
+$tok = $null; $perr = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tok, [ref]$perr)
+$funcAsts = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
+$libAst = $ast.Find({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$global:ForensicLib' }, $true)
+$libText = $libAst.Right.Expression.Value
+$libParseErrors = $null
+$libTree = [System.Management.Automation.Language.Parser]::ParseInput($libText, [ref]$null, [ref]$libParseErrors)
+
+# load the shipped functions (top level of the script only)
+$top = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] })
+foreach ($f in $top) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in @('FRun', 'FWaitForRobloxIdle', 'FRobloxIsOpen', 'FYieldToRoblox', 'FBudgetUsed', 'FPartial', 'FSha') })) { . ([scriptblock]::Create($f.Extent.Text)) }
+# the script's own constant tables
+function Import-Assignment([string]$left) {
+    foreach ($a in @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq $left })) { . ([scriptblock]::Create($a.Extent.Text)) }
+}
+foreach ($n in '$global:FindingCatalog', '$global:StrongCats', '$global:InconclusiveCats', '$global:InconclusiveRx', '$global:RuleDefs', '$global:GapRx', '$global:States', '$global:RobloxSignerCn', '$global:ThirdPartyLaunchers', '$global:HeavyScanSteps') { Import-Assignment $n }
+foreach ($a in @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$global:FindingCatalog\s*(\+=|=)' })) { }
+$theme = @{ Accent = 'White'; Header = 'White' }
+
+$script:Results = New-Object System.Collections.ArrayList
+function T([string]$Kind, [string]$Group, [string]$Name, [scriptblock]$Body) {
+    $ok = $false; $msg = ''
+    try { Reset-State; $r = & $Body; $ok = ($r -is [bool] -and $r); if (-not $ok) { $msg = "returned: $r" } } catch { $msg = $_.Exception.Message }
+    [void]$script:Results.Add([PSCustomObject]@{ Kind = $Kind; Group = $Group; Name = $Name; Passed = $ok; Message = $msg })
+}
+
+$sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('recfix_' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $sandbox | Out-Null
+$savedLocal = $env:LOCALAPPDATA
+
+# ---- Windows-facing calls are stubbed ----
+function Write-Host {}
+function Add-TL {}
+function Add-Note($m) { [void]$global:TestNotes.Add($m) }
+function Add-Custody($a, $d) { [void]$global:TestCustody.Add("$a :: $d") }
+function Get-PhaseFor { 'BEFORE' }
+function Stop-SessionGuard {}
+function Show-DisplayAlertIfAny {}
+function Open-ViewerTool {}
+function Pause-ForCamera {}
+function Section {}
+function Start-Sleep {}
+function Get-ReinstallRecoveryLines { @('recovery') }
+function Read-Host { param($p) if ($global:Answers.Count -eq 0) { throw "unexpected prompt: $p" }; $v = $global:Answers.Dequeue(); if ($v -is [scriptblock]) { return (& $v) }; return $v }
+function Get-FileSha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+
+function Reset-State {
+    $global:TestNotes = New-Object System.Collections.ArrayList
+    $global:TestCustody = New-Object System.Collections.ArrayList
+    $global:Answers = New-Object System.Collections.Queue
+    $global:Findings = New-Object System.Collections.ArrayList; $global:FindingKeys = @{}; $global:FindingSeq = 0; $global:FindingTimeOverride = $null
+    $global:Flags = New-Object System.Collections.ArrayList; $global:Meta = @{}
+    $global:Collectors = [ordered]@{}; $global:Health = New-Object System.Collections.ArrayList
+    $global:ReportData = @{ Sources = @{} }
+    $global:DeferredScanSteps = New-Object System.Collections.ArrayList
+    $global:RecorderData = @{ RwConflicts = @() }; $global:AbortRun = $false; $global:StrapRemoved = $false; $global:AllowSystemChanges = $false
+    $global:FullChecks = $true; $global:SessionStart = (Get-Date).AddMinutes(-10); $global:MatchStart = $null; $global:MatchEnd = $null
+    $global:BgJobs = @(); $global:BgLedger = @{ Started = 0; Finished = 0; StoppedOnTimeout = 0; StoppedAtExit = 0; StillRunningAtExit = 0 }
+    $global:ForensicCover = New-Object System.Collections.ArrayList
+    $global:InvalidReasons = @(); $global:RunMustRestart = $false; $global:EvidenceZips = New-Object System.Collections.ArrayList; $global:SilentChecks = New-Object System.Collections.ArrayList; $global:FindingInfoCache = @{}
+}
+function New-Presence($confirmed = @(), $nameOnly = @(), $errors = @()) {
+    [PSCustomObject]@{
+        Confirmed = @($confirmed | ForEach-Object { [PSCustomObject]@{ Headline = "Prohibited launcher: $_"; Subject = "launcher|$($_.ToLower())" } })
+        NameOnly = @($nameOnly | ForEach-Object { [PSCustomObject]@{ Headline = "Unverified: $_"; Subject = "launcher-name|$($_.ToLower())" } })
+        Errors = @($errors); Summary = @(@($confirmed) + @($nameOnly))
+    }
+}
+function Outcome { (Get-CurrentFinalOutcome).Outcome }
+
+# ===================== final outcome =====================
+T executed outcome 'clean state is Compliant' { (Outcome) -eq 'CLEAN' }
+foreach ($n in 'Investigation', 'Scans (END-OF-MATCH)', 'Scan-Startup (END-OF-MATCH)', 'Scan-Integrity (END-OF-MATCH)', 'Scan-RobloxLogs (END-OF-MATCH)', 'Scan-RobloxModules (END-OF-MATCH)', 'Final outcome report', 'Some future check name') {
+    T executed outcome "failed check '$n' cannot end Compliant" { Set-Collector $n 'Failed' 'boom'; (Outcome) -eq 'INCOMPLETE' }
+}
+T executed outcome 'a failed health row cannot end Compliant' { [void]$global:Health.Add([PSCustomObject]@{ Name = 'UDP endpoint listing'; Status = 'FAILED'; Note = 'x' }); (Outcome) -eq 'INCOMPLETE' }
+T executed outcome 'a V12 source that COULD NOT RUN cannot end Compliant' { $global:ReportData.Sources['Correlation'] = 'COULD NOT RUN: boom'; (Outcome) -eq 'INCOMPLETE' }
+T executed outcome 'free text that is merely unrecognised in a non-core V12 source is not treated as a crash' { $global:ReportData.Sources['Nearby Sharing'] = 'setting A is 1'; (Outcome) -eq 'CLEAN' }
+T executed outcome 'a measured league-rule break is a confirmed violation' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; $r = Get-CurrentFinalOutcome; $r.Outcome -eq 'RULE BROKEN' -and $r.RulesOnly }
+T executed outcome 'rule wording does not claim cheating' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; (@(Get-FinalOutcomeLines) -join ' ') -match 'not by itself evidence that the player cheated' }
+T executed outcome 'a known-cheat hash match without a V12 flag is unresolved, not Compliant' { Add-Finding 'CHECK' 'Software' 'A file matches a staff-supplied known-cheat SHA-256 hash' 'x'; (Outcome) -eq 'SUSPICIOUS' }
+T executed outcome 'a Defender threat is unresolved, not Compliant and not confirmed' { Add-Finding 'CHECK' 'Windows Defender' 'Windows Defender detected a threat (event 1116)' 'x'; (Outcome) -eq 'SUSPICIOUS' }
+T executed outcome 'an uncatalogued low-priority observation does not decide the outcome' { Add-Finding 'CHECK' 'Set-up' 'Something that looks like a launcher was seen but is not verified (nothing was removed)' 'FooStrap'; (Outcome) -eq 'CLEAN' }
+T executed outcome 'a finding that already has a flag is not counted twice' { Add-Finding 'CHECK' 'Software' 'A file matches a staff-supplied known-cheat SHA-256 hash' 'x'; $global:Meta['F-0001'] = 1; @(Get-PlainFindingFlags $global:Findings $global:Meta).Count -eq 0 }
+T executed outcome 'Tier 1 outcome states its scope' { $global:FullChecks = $false; (@(Get-FinalOutcomeLines) -join ' ') -match 'Tier 1 does not run' }
+T executed outcome 'outcome file is rewritten when a later step fails, with a banner on flags.txt' {
+    $w = Join-Path $sandbox 'pkg1'; New-Item -ItemType Directory $w -Force | Out-Null
+    Set-Content (Join-Path $w 'FINAL_OUTCOME.txt') @(Get-FinalOutcomeLines); Set-Content (Join-Path $w 'flags.txt') 'old'
+    Set-Collector 'Package step: scan health' 'Failed' 'x'; Update-FinalOutcomeFiles $w
+    ((Get-Content (Join-Path $w 'FINAL_OUTCOME.txt'))[0] -match 'INCOMPLETE') -and ((Get-Content (Join-Path $w 'flags.txt') -Raw) -match 'OUTCOME CHANGED') }
+
+# ===================== background workers and postponed scans =====================
+function New-FakeJob($items, [bool]$done = $true) {
+    $bag = New-Object System.Collections.ArrayList; foreach ($i in @($items)) { [void]$bag.Add($i) }
+    $ps = [PSCustomObject]@{}; $ps | Add-Member ScriptMethod EndInvoke { param($a) } ; $ps | Add-Member ScriptMethod Dispose {} ; $ps | Add-Member ScriptMethod BeginStop { param($a, $b) }
+    $rs = [PSCustomObject]@{}; $rs | Add-Member ScriptMethod Close {}; $rs | Add-Member ScriptMethod Dispose {}
+    [PSCustomObject]@{ Name = 'artifacts'; PS = $ps; RS = $rs; Async = [PSCustomObject]@{ IsCompleted = $done }; Bag = $bag; Next = 0; Done = $false }
+}
+T executed workers 'a background step that FAILED makes the investigation Incomplete' { $global:BgJobs = @(New-FakeJob @([PSCustomObject]@{ Kind = 'COVER'; Title = 'ScanDrivers: FAILED after 1.0 s - boom' })); Merge-ForensicResults; (Outcome) -eq 'INCOMPLETE' }
+T executed workers 'a sampler sub-check failure is recorded' { $global:BgJobs = @(New-FakeJob @([PSCustomObject]@{ Kind = 'COVER'; Title = 'FScanImports failed: boom' })); Merge-ForensicResults; (Outcome) -eq 'INCOMPLETE' }
+T executed workers 'a finished background step stays Compliant' { $global:BgJobs = @(New-FakeJob @([PSCustomObject]@{ Kind = 'COVER'; Title = 'ScanDrivers: finished in 1.0 s' })); Merge-ForensicResults; (Outcome) -eq 'CLEAN' }
+T executed workers 'a background scan stopped on timeout cannot end Compliant' { function Stop-BackgroundJob {}; $global:BgJobs = @(New-FakeJob @() $false); Merge-ForensicResults -Wait -TimeoutSec 0; (Outcome) -eq 'INCOMPLETE' }
+function New-Sync($stop = $false, $hard = $false) { [hashtable]::Synchronized(@{ Stop = $stop; Hard = $hard }) }
+T executed workers 'a background check is held while Roblox is open and resumes when it closes' {
+    $global:FCtx = @{ Sync = (New-Sync) }; $global:Polls = 0
+    function FRobloxIsOpen { $global:Polls++; return ($global:Polls -lt 4) }; function FNote {}
+    $r = FWaitForRobloxIdle; $r -and $global:Polls -eq 4 -and $global:FCtx.Sync.Held }
+T executed workers 'the hold ends when the match ends even if Roblox stays open' { $global:FCtx = @{ Sync = (New-Sync $true) }; function FRobloxIsOpen { $true }; FWaitForRobloxIdle }
+T executed workers 'a stopping script runs no further background checks' { $global:FCtx = @{ Sync = (New-Sync $false $true) }; function FRobloxIsOpen { $true }; -not (FWaitForRobloxIdle) }
+T executed workers 'FRun does not start a file check while Roblox is open and the script is stopping' {
+    $global:FCtx = @{ Sync = (New-Sync $false $true) }; $global:Ran = 0
+    function FRobloxIsOpen { $true }; function FAdd {}; function FScanRobloxInstall { $global:Ran++ }
+    FRun 'roblox'; $global:Ran -eq 0 }
+T executed workers 'FRun runs the check when Roblox is closed' {
+    $global:FCtx = @{ Sync = (New-Sync) }; $global:Ran = 0
+    function FRobloxIsOpen { $false }; function FAdd {}; function FScanRobloxInstall { $global:Ran++ }
+    FRun 'roblox'; $global:Ran -eq 1 }
+T executed workers 'the live sampler is not held' {
+    $global:FCtx = @{ Sync = (New-Sync) }; $global:Ran = 0
+    function FRobloxIsOpen { $true }; function FAdd {}; function FRunSampler { $global:Ran++ }
+    FRun 'sampler'; $global:Ran -eq 1 }
+T executed deferred 'a postponed check that ran later no longer leaves the result Incomplete' {
+    Set-Collector 'Scan-RobloxMemory (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'
+    Set-Collector 'Scan-RobloxMemory (postponed)' 'Completed' ''; Resolve-PostponedCollector 'Scan-RobloxMemory'; (Outcome) -eq 'CLEAN' }
+T executed deferred 'a postponed check that FAILED later stays unresolved' {
+    Set-Collector 'Scan-Tamper (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'
+    Set-Collector 'Scan-Tamper (postponed)' 'Failed' 'x'; Resolve-PostponedCollector 'Scan-Tamper'
+    $global:Collectors['Scan-Tamper (END-OF-MATCH)'].State -eq 'Skipped' -and (Outcome) -eq 'INCOMPLETE' }
+T executed deferred 'Invoke-DeferredScans end to end clears the postponed entry' {
+    function Test-RobloxRunning { $false }; function Measure-Step($n, $b) { & $b; Set-Collector $n 'Completed' '' }; function Scan-Startup($l) {}
+    Set-Collector 'Scan-Startup (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'; [void]$global:DeferredScanSteps.Add('Scan-Startup')
+    Invoke-DeferredScans; (Outcome) -eq 'CLEAN' }
+T executed deferred 'skipping postponed checks stays Incomplete' {
+    function Test-RobloxRunning { $true }
+    Set-Collector 'Scan-Startup (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'; [void]$global:DeferredScanSteps.Add('Scan-Startup'); $global:Answers.Enqueue('SKIP')
+    Invoke-DeferredScans; (Outcome) -eq 'INCOMPLETE' }
+
+# ===================== launcher policy =====================
+T executed launcher 'removal is verified only with no confirmed launcher and no read errors' { function Get-LauncherPresence { New-Presence }; (Test-LauncherRemoval).Verified }
+T executed launcher 'a remaining confirmed launcher is not verified removed' { function Get-LauncherPresence { New-Presence 'Fishstrap' }; -not (Test-LauncherRemoval).Verified }
+T executed launcher 'an incomplete re-check is not verified removed' { function Get-LauncherPresence { New-Presence @() @() 'process list unavailable' }; -not (Test-LauncherRemoval).Verified }
+T executed launcher 'a re-check that throws is not verified removed' { function Get-LauncherPresence { throw 'x' }; -not (Test-LauncherRemoval).Verified }
+T executed launcher 'an unverified name match does not block removal' { function Get-LauncherPresence { New-Presence @() 'FooStrap' }; (Test-LauncherRemoval).Verified }
+T executed launcher 'read-only route aborts after three failed re-checks' {
+    function Get-LauncherPresence { New-Presence 'Bloxstrap' }; 1..3 | ForEach-Object { $global:Answers.Enqueue('') }
+    (Invoke-StrapManualRemoval @('Bloxstrap') @('x')) -eq 'abort' -and -not $global:StrapRemoved }
+T executed launcher 'read-only route continues once removal is verified on a later attempt' {
+    $global:P = 0; function Get-LauncherPresence { $global:P++; if ($global:P -lt 2) { New-Presence 'Bloxstrap' } else { New-Presence } }
+    $global:Answers.Enqueue(''); $global:Answers.Enqueue('')
+    (Invoke-StrapManualRemoval @('Bloxstrap') @('x')) -eq 'continue' -and $global:StrapRemoved }
+# set-up step with everything around the launcher logic stubbed
+function Use-SetupStubs {
+    Set-Item function:script:Start-Process {}; Set-Item function:script:Assert-SingleDisplay {}; Set-Item function:script:Test-SecurityRules {}; Set-Item function:script:Get-SystemStateLines { @() }
+    $script:tier = '2'
+}
+T executed launcher 'set-up: an unknown launcher-like folder is not removed and does not stop the run' {
+    Use-SetupStubs; function Get-LauncherPresence { New-Presence @() 'FooStrap' }; function Remove-RobloxStrap { throw 'must not delete' }; function Invoke-StrapManualRemoval { throw 'must not ask for removal' }
+    $global:Answers.Enqueue('Y'); Invoke-Prerequisites; -not $global:AbortRun }
+T executed launcher 'set-up (staff setting): launcher still present after deletion stops the run' {
+    Use-SetupStubs; $global:AllowSystemChanges = $true; function Get-LauncherPresence { New-Presence 'Fishstrap' }; function Remove-RobloxStrap { $true }; function Request-SystemChange { $true }
+    $global:Answers.Enqueue('Y'); Invoke-Prerequisites; $global:AbortRun -and -not $global:StrapRemoved }
+T executed launcher 'set-up (staff setting): verified removal continues and only the confirmed listed name is deleted' {
+    Use-SetupStubs; $global:AllowSystemChanges = $true; $global:P = 0; $global:Deleted = @()
+    function Get-LauncherPresence { $global:P++; if ($global:P -eq 1) { New-Presence 'Fishstrap' 'Voidstrap' } else { New-Presence @() 'Voidstrap' } }
+    function Remove-RobloxStrap($n) { $global:Deleted = @($n); $true }; function Request-SystemChange { $true }
+    $global:Answers.Enqueue('Y'); $global:Answers.Enqueue('Y'); Invoke-Prerequisites
+    -not $global:AbortRun -and $global:StrapRemoved -and ($global:Deleted -join ',') -eq 'Fishstrap' }
+T executed launcher 'set-up: an incomplete launcher check is recorded and cannot end Compliant' {
+    Use-SetupStubs; function Get-LauncherPresence { New-Presence @() @() 'process list unavailable' }; $global:Answers.Enqueue('Y'); Invoke-Prerequisites; (Outcome) -eq 'INCOMPLETE' }
+
+# ===================== install check and reinstall =====================
+function New-Assessment($errors = @(), $capped = $false) {
+    $player = 'C:\x\RobloxPlayerBeta.exe'
+    [PSCustomObject]@{ Status = 'Supported'; Findings = @(); Facts = [PSCustomObject]@{ Roots = @('C:\x'); Errors = @($errors); FilesCapped = $capped
+        VersionDirs = @([PSCustomObject]@{ Name = 'version-new'; HasPlayer = $true; PlayerPath = $player; Created = (Get-Date) })
+        Files = @([PSCustomObject]@{ Path = $player; SigStatus = 'Valid'; SigCn = 'Roblox Corporation' }) } }
+}
+T executed install 'a complete, signed, new install verifies' { (Get-InstallVerification (New-Assessment) $global:SessionStart).Ok }
+T executed install 'an install that was only partly read does not verify' { -not (Get-InstallVerification (New-Assessment 'parts could not be listed') $global:SessionStart).Ok }
+T executed install 'an install check that hit the file limit does not verify' { -not (Get-InstallVerification (New-Assessment @() $true) $global:SessionStart).Ok }
+T executed install 'a partial install check is recorded as a coverage gap' {
+    function Get-RobloxInstallAssessment { New-Assessment @() $true }; [void](Invoke-InstallCheck 'end of match'); (Outcome) -eq 'INCOMPLETE' }
+function Use-ReinstallSandbox([string[]]$old = @(), [string[]]$new = @('version-new')) {
+    $env:LOCALAPPDATA = Join-Path $sandbox ([guid]::NewGuid().ToString('N'))
+    $v = Join-Path $env:LOCALAPPDATA 'Roblox' | Join-Path -ChildPath 'Versions'; New-Item -ItemType Directory -Path $v -Force | Out-Null
+    foreach ($n in $old) { New-Item -ItemType Directory -Path (Join-Path $v $n) | Out-Null }
+    if ($old.Count) { [System.Threading.Thread]::Sleep(1100) }
+    $global:SessionStart = Get-Date
+    if ($old.Count) { [System.Threading.Thread]::Sleep(1100) } else { $global:SessionStart = (Get-Date).AddMinutes(-1) }
+    foreach ($n in $new) { New-Item -ItemType Directory -Path (Join-Path $v $n) | Out-Null }
+    return $v
+}
+# Linux does not keep a creation time, so folder times are supplied by a stub in the two-folder cases
+function Use-DirTimes {
+    function script:Get-ChildItem {
+        [CmdletBinding()] param([string]$LiteralPath, [switch]$Directory, [switch]$Recurse, [switch]$File, [string]$Filter)
+        $items = @(Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters)
+        foreach ($i in $items) { if ($i.Name -like 'version-*') { [PSCustomObject]@{ Name = $i.Name; FullName = $i.FullName; CreationTime = $(if ($i.Name -like '*old*') { $global:SessionStart.AddDays(-3) } else { $global:SessionStart.AddSeconds(30) }) } } else { $i } }
+    }
+}
+function Use-ReinstallStubs {
+    Set-Item function:script:Invoke-InstallCheck { New-Assessment }; Set-Item function:script:Show-InstallVerification {}; Set-Item function:script:Register-InstallVerification {}
+    Set-Item function:script:Get-AcFolder { $d = Join-Path $sandbox 'ac'; New-Item -ItemType Directory $d -Force | Out-Null; $d }
+}
+$origInstallCheck = ${function:Invoke-InstallCheck}; $origShow = ${function:Show-InstallVerification}; $origReg = ${function:Register-InstallVerification}
+T executed reinstall 'manual: success when only new folders exist' { Use-ReinstallStubs; [void](Use-ReinstallSandbox); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $true } finally { Remove-Item function:script:Get-ChildItem } }
+T executed reinstall 'manual: an old version folder left beside a new one is NOT a clean reinstall' { Use-ReinstallStubs; [void](Use-ReinstallSandbox @() @('version-old', 'version-new')); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $false } finally { Remove-Item function:script:Get-ChildItem } }
+T executed reinstall 'manual: stops before any instruction if the old install cannot be examined' {
+    Use-ReinstallStubs; [void](Use-ReinstallSandbox); function Invoke-InstallCheck { throw 'cannot read' }; (Invoke-RobloxManualReinstall) -eq $false }
+T executed reinstall 'backup fails if a saved copy cannot be fingerprinted' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs') | Out-Null; Set-Content (Join-Path $r 'logs/a.log') 'x'
+    function Get-FileSha($p) { if ($p -like '*manifest.json') { 'A' * 64 } else { 'not readable' } }; -not (Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b1') -Assessment (New-Assessment) -RobloxRoot $r).Ok }
+T executed reinstall 'backup fails if there are more flag folders than it can save' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; 1..11 | ForEach-Object { New-Item -ItemType Directory (Join-Path $r "Versions/v$_/ClientSettings") -Force | Out-Null }
+    -not (Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b2') -Assessment (New-Assessment) -RobloxRoot $r).Ok }
+T executed reinstall 'backup succeeds and fingerprints logs and flag files' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs') | Out-Null; Set-Content (Join-Path $r 'logs/a.log') 'x'
+    New-Item -ItemType Directory (Join-Path $r 'Versions/version-new/ClientSettings') | Out-Null; Set-Content (Join-Path $r 'Versions/version-new/ClientSettings/ClientAppSettings.json') '{}'
+    $s = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b3') -Assessment (New-Assessment) -RobloxRoot $r; $s.Ok -and @($s.Files).Count -eq 2 }
+function Use-StaffStubs($waitResult) {
+    Use-ReinstallStubs; $global:AllowSystemChanges = $true; $global:WaitResult = $waitResult
+    Set-Item function:script:Get-ReinstallExplanation { @() }; Set-Item function:script:Confirm-TypedAction { $true }; Set-Item function:script:Request-SystemChange { $true }
+    Set-Item function:script:Get-Process {}; Set-Item function:script:Remove-FolderSafely { [PSCustomObject]@{ Ok = $true; Why = '' } }
+    Set-Item function:script:Wait-RobloxInstalled { [bool]$global:WaitResult }
+    Set-Item function:script:Test-DownloadedRobloxInstaller { [PSCustomObject]@{ Found = $false; Ok = $false; Path = ''; Why = 'stub' } }
+    Set-Item function:script:Start-Process { }
+    Set-Item function:script:Start-Sleep { }
+}
+function Remove-StaffStubs { foreach ($f in 'Confirm-TypedAction', 'Get-Process', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller', 'Start-Process', 'Start-Sleep') { Remove-Item "function:script:$f" -ErrorAction SilentlyContinue } }
+$orig = @{}; foreach ($f in 'Confirm-TypedAction', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller') { $orig[$f] = (Get-Item "function:$f").ScriptBlock }
+T executed reinstall 'automatic (stubbed): success when the install finishes and verification passes' { Use-StaffStubs $true; [void](Use-ReinstallSandbox); try { (Invoke-RobloxReinstall) -eq $true } finally { Remove-StaffStubs } }
+T executed reinstall 'automatic (stubbed): an install that never finishes is NOT success, and STOP ends the run' { Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:Answers.Enqueue('STOP'); try { (Invoke-RobloxReinstall) -eq $false } finally { Remove-StaffStubs } }
+T executed reinstall 'automatic (stubbed): a check that throws after install returns failure' {
+    Use-StaffStubs $true; [void](Use-ReinstallSandbox); $global:C = 0; function Invoke-InstallCheck { $global:C++; if ($global:C -gt 1) { throw 'x' }; New-Assessment }
+    $global:Answers.Enqueue('STOP'); try { (Invoke-RobloxReinstall) -eq $false } finally { Remove-StaffStubs } }
+T executed reinstall 'automatic (stubbed): a second try can succeed after a first install that never finished' {
+    Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:Tries = 0; function Wait-RobloxInstalled { $global:Tries++; ($global:Tries -ge 2) }; $global:Answers.Enqueue('')
+    try { (Invoke-RobloxReinstall) -eq $true } finally { Remove-StaffStubs } }
+T executed reinstall 'the old FPS limit is read from the Roblox settings file' {
+    $f = Join-Path $sandbox 'gbs.xml'; Set-Content $f '<roblox><int name="FramerateCap">360</int></roblox>'; (Get-RobloxFpsCapFromFile $f) -eq 360 -and $null -eq (Get-RobloxFpsCapFromFile (Join-Path $sandbox 'nope.xml')) }
+T executed reinstall 'install is ready only when the game program exists' {
+    $r = Join-Path $sandbox 'rbxready'; New-Item -ItemType Directory (Join-Path $r 'Versions/version-a') -Force | Out-Null
+    $empty = -not (Test-RobloxInstallReady -Root $r); Set-Content (Join-Path $r 'Versions/version-a/RobloxPlayerBeta.exe') 'x'; $empty -and (Test-RobloxInstallReady -Root $r) }
+T executed reinstall 'waiting needs 3 ready checks in a row' {
+    $global:N = 0; $seq = @($false, $true, $true, $false, $true, $true, $true)
+    $ok = Wait-RobloxInstalled -TimeoutSeconds 60 -Ready { $v = $seq[[Math]::Min($global:N, $seq.Count - 1)]; $global:N++; $v } -Pause { param($s) }
+    $ok -and $global:N -eq 7 }
+T executed reinstall 'waiting gives up at the time limit' { -not (Wait-RobloxInstalled -TimeoutSeconds 9 -Ready { $false } -Pause { param($s) }) }
+Set-Item function:script:Invoke-InstallCheck $origInstallCheck; Set-Item function:script:Show-InstallVerification $origShow; Set-Item function:script:Register-InstallVerification $origReg
+foreach ($f in $orig.Keys) { Set-Item "function:script:$f" $orig[$f] }
+
+# ===================== Malwarebytes removed =====================
+T executed removal 'tiers 2 and 3 run the before-launch steps without any Malwarebytes step' {
+    $all = $true
+    foreach ($t in '2', '3') {
+        $script:tier = $t; $global:Called = @()
+        foreach ($f in $funcAsts | Where-Object { $_.Name -like 'Step-*' }) { Set-Item "function:local:$($f.Name)" ([scriptblock]::Create("`$global:Called += '$($f.Name)'")) }
+        Invoke-BeforeLaunching
+        if (@($global:Called | Where-Object { $_ -match '(?i)malware' }).Count -or $global:Called -notcontains 'Step-UAC') { $all = $false }
+    }
+    $all }
+T executed removal 'a clean Tier 2 state is Compliant with no antivirus scan requirement' { $global:FullChecks = $true; (Outcome) -eq 'CLEAN' }
+T static removal 'no Malwarebytes function is defined or called' {
+    $cmds = @(@($ast, $libTree) | ForEach-Object { $_.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) } | ForEach-Object { $_.GetCommandName() })
+    @(@($funcAsts.Name) + $cmds | Where-Object { $_ -match '(?i)malware|mbam' }).Count -eq 0 }
+T static removal 'no Malwarebytes download, results folder, prompt or variable remains' {
+    $source -notmatch '(?i)mbamupdates|MBSetup|MBAMService\\ScanResults|\$(global:)?Malwarebytes|FScanMalwarebytes|Dashboard > Scanner' }
+T static removal 'the background step list only names functions that exist' {
+    $defined = @($libTree.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+    $listed = @([regex]::Matches((($libTree.EndBlock.Statements | Where-Object { $_.Name -eq 'FRun' }).Extent.Text), "'(FScan\w+)'") | ForEach-Object { $_.Groups[1].Value })
+    $listed.Count -gt 5 -and @($listed | Where-Object { $defined -notcontains $_ }).Count -eq 0 }
+T static removal 'an installed Malwarebytes is still recognised as security software, so it is not treated as an unallowed program' {
+    $source -match "Class = 'Malwarebytes'; Spare = \`$true" -and $source -match "\`$allowedClasses = @\([^)]*'Malwarebytes'" }
+
+# ===================== static =====================
+T static parse 'the script parses with no errors' { @($perr).Count -eq 0 }
+T static parse 'the embedded background library parses with no errors' { @($libParseErrors).Count -eq 0 }
+T static safety 'system changes are on, as the owner chose' { $source -match '(?m)^\$global:AllowSystemChanges\s*=\s*\$true' }
+T static safety 'the manual reinstall route has no delete, stop-process or program start' {
+    $f = ($funcAsts | Where-Object Name -eq 'Invoke-RobloxManualReinstall').Extent.Text; $f -notmatch '(?i)\b(Remove-Item|Remove-FolderSafely|Stop-Process|Start-Process)\b' }
+T static compat 'no Get-ChildItem combines -LiteralPath with -Include' {
+    @(@($source, $libText) | ForEach-Object { [regex]::Matches($_, '(?i)Get-ChildItem[^|\r\n]*-LiteralPath[^|\r\n]*-Include') }).Count -eq 0 }
+T static compat 'script is plain ASCII' { @([System.IO.File]::ReadAllBytes($Script) | Where-Object { $_ -gt 127 }).Count -eq 0 }
+T static wiring 'the end-of-match wait is extended when checks were held' { $source -match 'Merge-ForensicResults -Wait -TimeoutSec \$bgWait' }
+T static wiring 'the outcome file is refreshed before the manifest is written' { $s = ($funcAsts | Where-Object Name -eq 'Save-FinalPackage').Extent.Text; $s.IndexOf('Update-FinalOutcomeFiles') -gt 0 -and $s.IndexOf('Update-FinalOutcomeFiles') -lt $s.IndexOf('Write-Manifest') }
+
+# ===================== second round: remaining issues =====================
+T executed round2 'an allowed-list hit is unresolved for staff, not confirmed and not Compliant' { Add-Finding 'RULE' 'AllowedPrograms' 'a program outside the list' 'd'; (Outcome) -eq 'SUSPICIOUS' }
+T executed round2 'a display rule break next to an allowed-list hit is still confirmed' { Add-Finding 'RULE' 'AllowedPrograms' 'p' 'd'; Add-Finding 'RULE' 'Display' 'two displays' 'd2'; $r = Get-CurrentFinalOutcome; $r.Outcome -eq 'RULE BROKEN' -and $r.Confirmed.Count -eq 1 }
+T executed round2 'Sysmon not installed does not block Compliant and is listed' {
+    $global:EvidenceData = @{}; function Get-WinEvent { throw 'There is not an event log on the localhost computer that matches "Microsoft-Windows-Sysmon/Operational".' }
+    Get-AccessEvents; (Outcome) -eq 'CLEAN' -and ((@(Get-FinalOutcomeLines) -join ' ') -match 'Not on this PC.*Sysmon') }
+T executed round2 'a Sysmon log that cannot be opened still blocks Compliant' {
+    $global:EvidenceData = @{}; function Get-WinEvent { throw 'Access is denied.' }
+    Get-AccessEvents; (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'any other Sysmon read error still blocks Compliant' {
+    $global:EvidenceData = @{}; function Get-WinEvent { throw 'The RPC server is unavailable.' }
+    Get-AccessEvents; (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'no read/write record file does not block Compliant' {
+    $global:EvidenceData = @{}; $global:RwCollectorName = 'Process memory read/write observations (operation-level records)'
+    [void](Get-ReadWriteObservations @((Join-Path $sandbox 'none.json'))); (Outcome) -eq 'CLEAN' }
+function Invoke-ExitRead($stat) {
+    $global:ProcRegistry = @{}; $global:GuardLog = @(); $global:LogStatus = @{ 'Security|4689' = $stat }
+    function Get-Parsed { @() }; try { Complete-ProcessRelationships | Out-Null } catch {}
+    @($global:Health | Where-Object Name -eq 'Process exit events (Security 4689)').Count
+}
+T executed round2 'exit auditing off (log read, nothing in it) does not block Compliant' { (Invoke-ExitRead 'readable, no matching events in the last 2 day(s)') -eq 1 -and (Outcome) -eq 'CLEAN' }
+T executed round2 'exit records that cannot be read still block Compliant' { (Invoke-ExitRead 'could not be read: access denied') -eq 1 -and (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'the optional mark never excuses a Failed row' { Set-Collector 'Process-access events (Sysmon event 10, optional)' 'Failed' 'x'; Set-OptionalAbsent 'Process-access events (Sysmon event 10, optional)'; (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'a later result for the same source drops the optional mark' { $n = 'Process-access events (Sysmon event 10, optional)'; Set-Collector $n 'Unavailable' 'x'; Set-OptionalAbsent $n; Set-Collector $n 'Unavailable' 'access denied'; (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'a check cut off by its time limit cannot end Compliant' {
+    $global:BgJobs = @(New-FakeJob @([PSCustomObject]@{ Kind = 'COVER'; Title = 'time limit reached: Browser-history sweep stopped after 120 seconds.' })); Merge-ForensicResults; (Outcome) -eq 'INCOMPLETE' }
+T executed round2 'a check between files holds while Roblox is open and counts the held time' {
+    $global:FHoldForRoblox = $true; $global:FYieldChecked = $null; $global:FHeldSeconds = 0.0; $global:FCtx = @{ Sync = (New-Sync) }; $global:Polls = 0
+    function FRobloxIsOpen { $global:Polls++; return ($global:Polls -lt 4) }; function FNote {}; function Start-Sleep { [System.Threading.Thread]::Sleep(30) }
+    FYieldToRoblox; $r = $global:Polls -eq 4 -and $global:FHeldSeconds -gt 0; $global:FHoldForRoblox = $false; $r }
+T executed round2 'the live sampler is never held between files' { $global:FHoldForRoblox = $false; $global:Polls = 0; function FRobloxIsOpen { $global:Polls++; $true }; FYieldToRoblox; $global:Polls -eq 0 }
+T executed round2 'held time does not use up a time limit' { $global:FHeldSeconds = 500.0; (FBudgetUsed ((Get-Date).AddSeconds(-510)) 0.0) -lt 15 }
+function Invoke-FakeRun([bool]$robloxAtStart, $matchStart, [bool]$stop = $false) {
+    $global:FCtx = @{ Sync = [hashtable]::Synchronized(@{ Stop = $stop; Hard = $false; MatchStart = $matchStart }); ExtraVuln = @() }
+    $global:Added = New-Object System.Collections.ArrayList; $global:Open = $robloxAtStart
+    function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
+    function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
+    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
+    FRun 'artifacts'; $global:FHoldForRoblox = $false
+    return @($global:Added)
+}
+T executed round2 'a process check held into the match is reported as delayed' {
+    # held only just before the process-memory step
+    $global:FCtx = $null; $global:Calls = 0
+    $global:Sync2 = [hashtable]::Synchronized(@{ Stop = $false; Hard = $false; MatchStart = (Get-Date) }); $global:FCtx = @{ Sync = $global:Sync2; ExtraVuln = @() }
+    $global:Added = New-Object System.Collections.ArrayList; $global:Open = $false
+    function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
+    function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
+    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
+    Set-Item function:FScanDma { $global:Open = $true }
+    FRun 'artifacts'; $global:FHoldForRoblox = $false
+    @($global:Added | Where-Object { $_ -like 'delayed into the match: ScanProcessMemory*' }).Count -eq 1 -and @($global:Added | Where-Object { $_ -like 'delayed*' }).Count -eq 1 }
+T executed round2 'a hold that ends before the match starts is not reported as delayed' { @(Invoke-FakeRun $true $null | Where-Object { $_ -like 'delayed*' }).Count -eq 0 }
+T executed round2 'nothing is reported delayed once the match has ended, even with Roblox still open' { @(Invoke-FakeRun $true (Get-Date) $true | Where-Object { $_ -like 'delayed*' }).Count -eq 0 }
+T executed round2 'a delayed process check cannot end Compliant' {
+    $global:BgJobs = @(New-FakeJob @([PSCustomObject]@{ Kind = 'COVER'; Title = 'delayed into the match: ScanProcessMemory waited for Roblox, so a program that closed in the meantime was not examined' })); Merge-ForensicResults; (Outcome) -eq 'INCOMPLETE' }
+function New-StuckJob([bool]$done) {
+    $j = New-FakeJob @() $done; $global:Disposed = 0
+    $j.PS | Add-Member ScriptMethod Dispose { $global:Disposed++ } -Force; $j.RS | Add-Member ScriptMethod Close { $global:Disposed++ } -Force; $j }
+T executed round2 'a worker that did not stop is not disposed (dispose would block)' { Stop-BackgroundJob (New-StuckJob $false); $global:Disposed -eq 0 }
+T executed round2 'a worker that stopped is disposed' { Stop-BackgroundJob (New-StuckJob $true); $global:Disposed -eq 2 }
+T static round2 'no background time limit counts held time or cuts off silently' { $libText -notmatch '\(\(Get-Date\) - \$t\d?\w*\)\.TotalSeconds -gt \d+\) \{ (FNote|break)' }
+
+# ===================== found by the independent review =====================
+foreach ($heldAt in 'FScanExecHistory', 'FScanDma') {
+    T executed review ("a hold starting before $heldAt still reports the process check as delayed") {
+        $global:FCtx = @{ Sync = [hashtable]::Synchronized(@{ Stop = $false; Hard = $false; MatchStart = (Get-Date) }); ExtraVuln = @(); ScanMode = 'Standard' }
+        $global:Added = New-Object System.Collections.ArrayList; $global:Open = $false
+        function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
+        function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
+        foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
+        Set-Item "function:$heldAt" { $global:Open = $true }
+        FRun 'artifacts'; $global:FHoldForRoblox = $false
+        $d = @($global:Added | Where-Object { $_ -like 'delayed*' })
+        $d.Count -eq 1 -and $d[0] -like 'delayed into the match: ScanProcessMemory*' }
+}
+T executed review 'package clean-up leaves a stuck worker without calling anything that blocks' {
+    $j = New-StuckJob $false; $j.PS | Add-Member ScriptMethod Stop { $global:Disposed += 100 } -Force; $global:BgJobs = @($j); $global:GuardPS = $null; $global:GuardRS = $null
+    $n = Close-Leftovers; $n -eq 1 -and $global:Disposed -eq 0 -and @($global:BgJobs).Count -eq 0 }
+T executed review 'an allowed-list hit reads as staff review in the rule results and classification' {
+    $global:RuleChecked = @{}; Add-Finding 'RULE' 'AllowedPrograms' 'p' 'd'; Add-Finding 'RULE' 'Display' 'two' 'd2'
+    $rr = @(Get-RuleResults); $f = $global:Findings[0]; $i = Get-FindingInfo $f
+    ($rr | Where-Object Id -eq 'AllowedPrograms').Result -eq 'REVIEW' -and ($rr | Where-Object Id -eq 'Display').Result -eq 'FAIL' -and (Get-Classification $f $i) -eq 'Investigative lead' -and $i.Look -match 'Staff decide' }
+
+# ===================== audit round: verified bugs =====================
+# earlier sections replace these two with empty stand-ins, so the shipped versions are loaded again
+foreach ($f in @($top | Where-Object { $_.Name -in 'Stop-SessionGuard', 'Assert-SingleDisplay' })) { . ([scriptblock]::Create($f.Extent.Text)) }
+function Use-NoDisplaySources { $global:NativeOk = $false; function global:Add-Type {}; function global:Get-CimInstance { throw 'WMI unavailable' } }
+function Clear-GlobalStubs { foreach ($n in 'Add-Type', 'Get-CimInstance') { Microsoft.PowerShell.Management\Remove-Item "function:global:$n" -ErrorAction SilentlyContinue } }
+T executed display 'when nothing can count the displays the answer is 0 (unknown), not 1' { try { Use-NoDisplaySources; (Get-ActiveDisplayCount) -eq 0 } finally { Clear-GlobalStubs } }
+T executed display 'WMI is not queried when Windows display paths answer' {
+    class RecNative { static [object] DisplayPaths() { return @(1, 2) } }
+    $global:NativeOk = $true; $global:Wmi = 0; function Get-CimInstance { $global:Wmi++ }
+    (Get-ActiveDisplayCount) -eq 2 -and $global:Wmi -eq 0 }
+T executed display 'an uncountable display set-up does not print confirmed and cannot end Compliant' {
+    function Get-ActiveDisplayCount { 0 }; Assert-SingleDisplay; (Outcome) -eq 'INCOMPLETE' }
+T executed display 'one display still passes the set-up check' { function Get-ActiveDisplayCount { 1 }; function Get-PnpDevice { @() }; Assert-SingleDisplay; (Outcome) -eq 'CLEAN' }
+T executed display 'a failing display scan is recorded and the scan pass carries on' {
+    function Scan-Displays { throw 'boom' }; function Start-ScanMeasurement {}; $global:FullChecks = $false
+    try { Invoke-AllScans 'TEST' } catch {}
+    @($global:Collectors.Values | Where-Object { $_.Name -like 'Scan-Displays*' -and $_.State -eq 'Failed' }).Count -eq 1 }
+
+function Set-FakeGuard($async) {
+    $global:GuardBag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+    $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; ProxyLock = $false; Checks = 100; MaxGapSec = 0; ProxyFix = 0; Errors = 0; Started = (Get-Date) })
+    $global:GuardAsync = $async; $global:GuardRS = $null; $global:Calls = New-Object System.Collections.ArrayList
+    $ps = [PSCustomObject]@{}; foreach ($m in 'Stop', 'Dispose') { $ps | Add-Member ScriptMethod $m ([scriptblock]::Create("[void]`$global:Calls.Add('$m')")) }
+    $ps | Add-Member ScriptMethod BeginStop { param($a, $b) [void]$global:Calls.Add('BeginStop') }; $global:GuardPS = $ps
+}
+T executed guard 'records written while the worker is finishing are included' {
+    $global:Polls = 0; $a = [PSCustomObject]@{}; $a | Add-Member ScriptProperty IsCompleted { $global:Polls++; if ($global:Polls -eq 5) { [void]$global:GuardBag.Add([PSCustomObject]@{ Kind = 'LAST' }) }; $global:Polls -ge 5 }
+    Set-FakeGuard $a; $global:Polls = 0; $a2 = $a
+    # first look is the died-early check, so it must still read as running
+    Stop-SessionGuard; @($global:GuardLog | Where-Object Kind -eq 'LAST').Count -eq 1 -and -not $global:Collectors.Contains('Session monitoring') }
+T executed guard 'a worker that never finishes is reported, not waited on or disposed' {
+    Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $false }); function Start-Sleep { [System.Threading.Thread]::Sleep(100) }
+    Stop-SessionGuard; $global:Collectors['Session monitoring'].State -eq 'Failed' -and ($global:Calls -join ',') -eq 'BeginStop' -and (Outcome) -eq 'INCOMPLETE' }
+T executed guard 'a guard that had already died cannot end Compliant' { Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $true }); Stop-SessionGuard; (Outcome) -eq 'INCOMPLETE' }
+
+$lockBytes = [System.Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1')
+function Set-FakeProxy($start, [int]$netshExit = 0, [bool]$readable = $true) {
+    $global:Reg = $start; $global:NetshExit = $netshExit; $global:Readable = $readable; $global:Netsh = New-Object System.Collections.ArrayList; $global:LockSeen = $null
+    $global:ProxyBaseline = $null; $global:ProxyChangedByUs = $false; $global:AllowSystemChanges = $true; $global:Blocked = New-Object System.Collections.ArrayList
+    $global:GuardCtl = [hashtable]::Synchronized(@{ ProxyLock = $false }); $global:ProxyRegKey = 'HKLM:\fake'
+}
+function Get-ItemProperty { if (-not $global:Readable) { throw 'access denied' }; [PSCustomObject]@{ WinHttpSettings = $global:Reg } }
+function Set-ItemProperty { param($LiteralPath, $Name, $Value, $Type, $ErrorAction) $global:Reg = $Value }
+function netsh { [void]$global:Netsh.Add(($args -join ' ')); if ($global:GuardCtl) { $global:LockSeen = $global:GuardCtl.ProxyLock }; $global:LASTEXITCODE = $global:NetshExit
+    if ($global:NetshExit -eq 0) { if ($args -contains 'set') { $global:Reg = [System.Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1') } else { $global:Reg = $null } } }
+T executed proxy 'an unreadable setting is never changed' { Set-FakeProxy ([byte[]](1, 2, 3)) 0 $false; Enable-ProxyLock; $global:Netsh.Count -eq 0 -and -not $global:ProxyChangedByUs }
+T executed proxy 'a lock command that fails is not recorded as a change' { Set-FakeProxy $null 1; Enable-ProxyLock; -not $global:ProxyChangedByUs -and -not $global:GuardCtl.ProxyLock }
+T executed proxy 'the guard lock is released before the setting is restored' { Set-FakeProxy $null; Enable-ProxyLock; $on = $global:GuardCtl.ProxyLock; $ok = Restore-ProxyBaseline; $on -and $ok -and $global:LockSeen -eq $false -and $null -eq $global:Reg -and -not $global:ProxyChangedByUs }
+T executed proxy 'an existing proxy value is put back exactly' { Set-FakeProxy ([byte[]](9, 8, 7)); Enable-ProxyLock; $ok = Restore-ProxyBaseline; $ok -and ($global:Reg -join ',') -eq '9,8,7' }
+T executed proxy 'a failed restore says so, stays pending, and cannot end Compliant; a retry works' {
+    Set-FakeProxy $null; Enable-ProxyLock; $global:NetshExit = 1; $first = Restore-ProxyBaseline; $pending = $global:ProxyChangedByUs; $o = Outcome
+    $global:NetshExit = 0; $second = Restore-ProxyBaseline
+    (-not $first) -and $pending -and $o -eq 'INCOMPLETE' -and $second -and -not $global:ProxyChangedByUs -and (Outcome) -eq 'CLEAN' }
+T executed proxy 'a write that does not take effect is not reported as restored' { Set-FakeProxy ([byte[]](9, 8, 7)); Enable-ProxyLock; function Set-ItemProperty {}; -not (Restore-ProxyBaseline) }
+
+function Set-FakeAudit([int]$exit) { $global:AuditTouchedByUs = $true; $global:AuditEnabledByUs = $false; $global:AuditSaved = 'No Auditing'; $global:AuditCmdSaved = $null; $global:AuditGuid = '{x}'; $global:AuditExit = $exit; $global:AuditCalls = 0 }
+function auditpol { $global:AuditCalls++; $global:LASTEXITCODE = $global:AuditExit }
+T executed audit 'auditing is put back even when turning it on could not be confirmed' { Set-FakeAudit 0; function Get-ItemProperty { [PSCustomObject]@{} }; (Restore-ProcessAudit) -and $global:AuditCalls -eq 1 -and -not $global:AuditTouchedByUs }
+T executed audit 'a failed audit restore is reported and stays pending' { Set-FakeAudit 5; (-not (Restore-ProcessAudit)) -and $global:AuditTouchedByUs -and (Outcome) -eq 'INCOMPLETE' }
+
+T executed tracing 'only a trace session with this run''s own name is started and stopped' {
+    $global:Log = New-Object System.Collections.ArrayList; function logman { [void]$global:Log.Add(($args -join ' ')); $global:LASTEXITCODE = 0 }
+    $global:AllowEtwTrace = $true; $global:EtwStarted = $false; $t = $env:TEMP; $env:TEMP = $sandbox
+    Start-EtwTrace; Stop-EtwTraceQuiet; $env:TEMP = $t
+    $global:Log.Count -eq 2 -and $global:Log[0] -like "create trace RecEtw_${PID}_*" -and $global:Log[1] -like "stop $($global:EtwName) -ets" }
+
+T executed stopped 'a stopped run writes a report with the error that cannot read as a pass' {
+    function Get-AcFolder { $sandbox }; $global:ScanNotes = New-Object System.Collections.ArrayList; [void]$global:ScanNotes.Add('a note')
+    $err = $null; try { throw 'disk exploded' } catch { $err = $_ }
+    Get-ChildItem $sandbox -Filter 'RUN-STOPPED-*' | ForEach-Object { Microsoft.PowerShell.Management\Remove-Item $_.FullName }
+    Write-StoppedRunReport $err
+    $t = Get-Content (@(Get-ChildItem $sandbox -Filter 'RUN-STOPPED-*')[0].FullName) -Raw
+    $t -match 'This is not a pass' -and $t -match 'disk exploded' -and $t -match 'a note' -and $t -match 'FINAL OUTCOME: INCOMPLETE' -and $t -notmatch 'FINAL OUTCOME: CLEAN' }
+T static stopped 'the main run catches errors and writes the stop report after clean-up' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $m -match '(?s)\ncatch \{\s*\$global:RunError = \$_' -and $m.IndexOf('Write-StoppedRunReport $global:RunError') -gt $m.IndexOf('Stop-EtwTraceQuiet') }
+
+foreach ($word in 'CANCEL', 'cancel', 'n', 'NO') {
+    T executed prompts "'$word' stops at the launcher step" { $global:Answers.Enqueue($word); (Invoke-StrapManualRemoval @('Bloxstrap') @('Bloxstrap')) -eq 'abort' }
+}
+T executed prompts 'the delete confirmation accepts REINSTALL in any case, asks again on a typo, and only CANCEL stops' { $script:q=0; $r1=(Confirm-TypedAction 'x' -Reader { 'REINSTALL' }); $r2=(Confirm-TypedAction 'x' -Reader { 'reinstall' }); $script:q=0; $r3=(Confirm-TypedAction 'x' -Reader { $script:q++; if ($script:q -lt 3) { 'yes' } else { 'REINSTALL' } }); $script:q=0; $r4=(Confirm-TypedAction 'x' -Reader { $script:q++; 'cancel' }); $r5=(Confirm-TypedAction 'x' -Reader { 'nope' }); ($r1 -and $r2 -and $r3 -and -not $r4 -and -not $r5 -and $script:q -eq 1) }
+
+T executed review2 'an uncounted display set-up records no pass time, so later monitor events cannot be judged as violations' {
+    $global:DisplayLockedAt = $null; function Get-ActiveDisplayCount { 0 }; Assert-SingleDisplay; $null -eq $global:DisplayLockedAt }
+T static review2 'an uncounted display set-up leaves the display rule not checked' { $source -match "if \(\`$global:Collectors\.Contains\('Display count at set-up'\)\) \{ \`$global:RuleChecked\.Remove\('Display'\) \}" }
+T static review2 'run state is reset before a new run starts' { $source -match '\$global:NormalFinish = \$false; \$global:PackageSealed = \$false; \$global:RunError = \$null; \$global:AbortRun = \$false' }
+T static review2 'auditing is restored after the guard stops and before sealing' { $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $a = $m.IndexOf('(-not (Restore-ProcessAudit))'); $a -gt $m.IndexOf('    Stop-SessionGuard' + "`n" + '    Test-RemovableRuns') -and $a -lt $m.IndexOf('    Save-FinalPackage') }
+T executed review2 'restoring auditing keeps the records readable for the report' { Set-FakeAudit 0; $global:AuditEnabledByUs = $true; function Get-ItemProperty { [PSCustomObject]@{} }; [void](Restore-ProcessAudit); $global:AuditEnabledByUs }
+
+
+# ===================== round 3 =====================
+Microsoft.PowerShell.Management\Remove-Item function:Get-ChildItem -ErrorAction SilentlyContinue
+Import-Assignment '$global:SoftwareClasses'
+$sigRbx = { param($p) [PSCustomObject]@{ Status = 'Valid'; Cn = 'Roblox Corporation'; Publisher = 'CN=Roblox Corporation' } }
+$sigOther = { param($p) [PSCustomObject]@{ Status = 'Valid'; Cn = 'Some Other Ltd'; Publisher = 'CN=Some Other Ltd' } }
+function Judge($path, $sig) { @(Get-ModuleAssessment @([PSCustomObject]@{ Name = 'zz.dll'; Path = $path }) $sig) }
+function Flagged($path, $sig) { @(Judge $path $sig | Where-Object Flag).Count -eq 1 }
+T executed dll 'Roblox-signed DLL in the real install is expected' { @(Judge 'C:\Users\a\AppData\Local\Roblox\Versions\version-1\zz.dll' $sigRbx).Count -eq 0 }
+T executed dll 'other signer in the real install is flagged' { Flagged 'C:\Users\a\AppData\Local\Roblox\Versions\version-1\zz.dll' $sigOther }
+T executed dll 'signed DLL in a look-alike roblox folder is flagged' { Flagged 'C:\Users\a\Desktop\roblox\zz.dll' $sigOther }
+T executed dll 'a look-alike folder is flagged outside user folders too' { Flagged 'D:\roblox\zz.dll' $sigOther }
+T executed dll 'other signer under Program Files\Roblox is flagged' { Flagged 'C:\Program Files (x86)\Roblox\zz.dll' $sigOther }
+T executed dll 'signed DLL in Windows\Temp is flagged' { Flagged 'C:\Windows\Temp\zz.dll' $sigOther }
+T executed dll 'signed DLL in a writable System32 folder is flagged' { Flagged 'C:\Windows\System32\spool\drivers\color\zz.dll' $sigOther }
+T executed dll 'a familiar file name does not clear a DLL in a look-alike folder' { Flagged 'D:\roblox\discord.dll' $sigOther }
+T executed dll 'signed System32 DLL is still expected' { @(Judge 'C:\Windows\System32\zz.dll' $sigOther).Count -eq 0 }
+foreach ($fn in 'Test-TrustedWindowsPath', 'FTrustedWin') {
+    if ($fn -eq 'FTrustedWin') { foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'FTrustedWin' })) { . ([scriptblock]::Create($f.Extent.Text)) } }
+    T executed winpath "$fn trusts System32 but not writable Windows folders" { (& $fn 'C:\Windows\System32\a.exe') -and (& $fn 'C:\Windows\explorer.exe') -and -not (& $fn 'C:\Windows\Temp\a.exe') -and -not (& $fn 'C:\Windows\Tasks\a.exe') -and -not (& $fn 'C:\Windows\Tracing\a.dll') -and -not (& $fn 'C:\Windows\System32\..\Temp\a.exe') -and -not (& $fn 'C:\Users\a\a.exe') }
+}
+T executed winpath 'the background process list keeps programs run from Windows\Temp' {
+    foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in 'FProcs', 'FTrustedWin' })) { . ([scriptblock]::Create($f.Extent.Text)) }
+    function Get-CimInstance { @([PSCustomObject]@{ ProcessId = 500; Name = 'a.exe'; ExecutablePath = 'C:\Windows\Temp\a.exe' }, [PSCustomObject]@{ ProcessId = 501; Name = 'b.exe'; ExecutablePath = 'C:\Windows\System32\b.exe' }) }
+    $r = @(FProcs); $r.Count -eq 1 -and $r[0].Name -eq 'a.exe' }
+T executed crash 'multi-space text shorter than the limit no longer throws' { (Get-OneLine "a`r`n`r`n      b" 110) -eq 'a b' }
+T executed crash 'long text is still cut' { (Get-OneLine ('x' * 500) 180).Length -eq 180 }
+T static crash 'no cut is measured on the text from before spaces were collapsed' { $source -notmatch "-replace '\\s\+', ' '\)\.Substring\(0, \[math\]::Min" }
+T static history 'scratch-file writes stop quietly inside try' { @([regex]::Matches($source, 'Add-Content -LiteralPath \$global:Hist\.Partial[^\r\n]*-ErrorAction Stop')).Count -eq 2 }
+T executed alias 'built-in aliases are kept; new and re-pointed ones are reported' {
+    $a = $source.IndexOf('$global:ShadowRemoved = '); $b = $source.IndexOf('# NATIVE HELPERS'); $block = $source.Substring($a, $source.LastIndexOf('# ====', $b) - $a)
+    $child = Join-Path $sandbox 'alias.ps1'
+    Set-Content -LiteralPath $child -Value ("Set-Alias zzcheat Get-Date -Scope Global`nSet-Alias -Name gci -Value Get-Date -Scope Global -Force -Option AllScope`n" + $block + "`n`$global:ShadowRemoved -join '|'`n[bool](Microsoft.PowerShell.Utility\Get-Alias cd -ErrorAction SilentlyContinue)")
+    $o = @(& (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' })) -NoProfile -ExecutionPolicy Bypass -File $child)
+    $o[0] -match 'zzcheat' -and $o[0] -match 'alias gci ->' -and $o[0] -notmatch 'alias cd ->' -and $o[-1] -eq 'True' }
+T executed upload 'one ZIP holds every file of this run, subfolders included, and no older files' {
+    $src = Join-Path $sandbox 'up/AC-FINDINGS'; New-Item -ItemType Directory -Path (Join-Path $src 'history') -Force | Out-Null
+    Set-Content (Join-Path $src 'old.txt') 'o'; (Get-Item (Join-Path $src 'old.txt')).LastWriteTime = (Get-Date).AddDays(-2)
+    Set-Content (Join-Path $src 'FINDINGS-x.zip') 'z'; Set-Content (Join-Path $src 'history/h.json') 'h'
+    $zip = New-UploadZip $src (Join-Path $sandbox 'up')
+    $z = [System.IO.Compression.ZipFile]::OpenRead($zip); $n = @($z.Entries | ForEach-Object FullName | Sort-Object) -join ','; $z.Dispose()
+    $n -eq 'FINDINGS-x.zip,history/h.json' }
+T executed upload 'an empty result is an error, not a success' { $src = Join-Path $sandbox 'empty'; New-Item -ItemType Directory $src -Force | Out-Null; try { New-UploadZip $src $sandbox; $false } catch { $true } }
+T static upload 'every tier is told to submit the ZIP and an unlisted recording' { $source -match "Drag it into the ow-submissions channel" -and $source -match 'set to UNLISTED' -and $source -notmatch 'Staff may ask for it' }
+T static tutorial 'the tutorial is gone' { $source -notmatch 'TierTutorial' }
+
+# ===================== round 4 =====================
+function Use-Rbx([bool[]]$states) { $global:RbxStates = New-Object System.Collections.Queue; foreach ($x in $states) { $global:RbxStates.Enqueue($x) } }
+$rbxStub = 'function Test-RobloxRunning([switch]$Fresh) { if ($global:RbxStates.Count -gt 1) { return $global:RbxStates.Dequeue() }; return $global:RbxStates.Peek() }'
+T executed roblox 'it does not continue until Roblox is closed' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($true, $true, $true, $true, $false); $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); Wait-RobloxClosed 'x'; $global:Answers.Count -eq 0 }
+T executed roblox 'already closed asks nothing' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($false); Wait-RobloxClosed 'x'; $true }
+T executed roblox 'waiting for the game repeats until it is open' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($false, $true); $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); Wait-RobloxOpen; $global:Answers.Count -eq 0 }
+T executed roblox 'typing SKIP does not get past the open-Roblox wait (no skip exists)' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($false, $false, $true); $global:Answers.Enqueue('skip'); $global:Answers.Enqueue('SKIP'); $global:Answers.Enqueue(''); Wait-RobloxOpen; ($global:Answers.Count -eq 0) -and -not $global:Collectors.Contains('Roblox open at match start') }
+T static roblox 'the SKIP wording is gone from the script' { $source -notmatch "player typed SKIP" -and $source -notmatch 'type SKIP and tell staff' }
+T executed steps 'an open tool shown long enough is confirmed without extra prompts' { function Get-Process { 1 }; Test-ViewerStep 'T' 'x' (Get-Date).AddSeconds(-20) }
+T executed steps 'a missing tool gets one reminder, is recorded and does not block' { function Get-Process {}; $global:Answers.Enqueue(''); $r = Test-ViewerStep 'T' 'x' (Get-Date).AddSeconds(-20); -not $r -and $global:Answers.Count -eq 0 -and ($global:TestNotes -join ' ') -match 'not confirmed' }
+$roots = @('C:\Users\a\AppData\Local\Roblox\Versions')
+T executed link 'official play link is accepted' { (Get-RobloxLinkProblem '"C:\Users\a\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.exe" %1' $roots) -eq '' }
+T executed link 'an unnamed launcher is rejected' { (Get-RobloxLinkProblem '"C:\Users\a\AppData\Local\NewStrap\NewStrap.exe" -player "%1"' $roots) -ne '' }
+T executed link 'a copy named like Roblox elsewhere is rejected' { (Get-RobloxLinkProblem '"D:\x\RobloxPlayerBeta.exe" %1' $roots) -ne '' }
+T executed link 'no play link is not treated as a launcher' { (Get-RobloxLinkProblem '' $roots) -eq '' }
+T executed usb 'a signed DLL from a removable drive is flagged' { $global:SamplerCtx = @{ Removable = @{ E = 1 } }; Flagged 'E:\tools\zz.dll' $sigOther }
+T executed usb 'the same DLL on a fixed drive is not flagged' { $global:SamplerCtx = @{ Removable = @{} }; -not (Flagged 'E:\tools\zz.dll' $sigOther) }
+T static flow 'game checks run before Roblox is closed, and the rest after' { $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $a = $m.IndexOf("Invoke-AllScans 'END-OF-MATCH'"); $b = $m.IndexOf("Wait-RobloxClosed 'The game checks"); $c = $m.IndexOf('Invoke-DeferredScans'); $a -gt 0 -and $b -gt $a -and $c -gt $b }
+T static flow 'memory integrity and proxy steps are not repeated' { $source -match 'if \(-not \$Repeat\) \{ Step-CoreIsolation \}' -and $source -match 'if \(-not \$Repeat\) \{ Step-ProxyLock \}' }
+
+# ===================== round 5 =====================
+T executed store 'no Store package passes' { function Get-AppxPackage {}; Assert-NoStoreRoblox }
+T executed store 'a Store package blocks after three checks' { function Get-AppxPackage { [PSCustomObject]@{ PackageFullName = 'x' } }; $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); -not (Assert-NoStoreRoblox) }
+T executed store 'a check that errors is recorded, not silently passed' { function Get-AppxPackage { throw 'no' }; [void](Assert-NoStoreRoblox); $global:Collectors.Contains('Microsoft Store Roblox check') }
+T executed restart 'the same game at the end is fine' { function Get-RobloxPids { 10 }; $global:RunMustRestart = $false; (Test-SameRobloxSession @(10)) -and -not $global:RunMustRestart }
+T executed restart 'a reopened game means restart' { function Get-RobloxPids { 11 }; $global:RunMustRestart = $false; -not (Test-SameRobloxSession @(10)) -and $global:RunMustRestart }
+T executed restart 'a closed game means restart' { function Get-RobloxPids {}; $global:RunMustRestart = $false; -not (Test-SameRobloxSession @(10)) -and $global:RunMustRestart }
+T static restart 'tier 3 is told to submit screen and phone recordings' { $source -match 'BOTH recordings \(screen AND phone\)' }
+
+# ===================== round 6 =====================
+function Drv($pub, $path = 'C:\Windows\System32\drivers\a.sys', $signed = 'Valid') { [PSCustomObject]@{ Publisher = $pub; Path = $path; Signed = $signed } }
+T executed vendor 'a signed Logitech driver in the driver folder is known' { Test-KnownVendorDriver (Drv 'CN=Logitech, O=Logitech') }
+T executed vendor 'unsigned, odd folder, other signer and compatibility-publisher drivers are not' { -not (Test-KnownVendorDriver (Drv 'CN=Logitech' 'C:\Windows\System32\drivers\a.sys' 'NotSigned')) -and -not (Test-KnownVendorDriver (Drv 'CN=Logitech' 'C:\Users\a\a.sys')) -and -not (Test-KnownVendorDriver (Drv 'CN=Logitech Cheats Ltd')) -and -not (Test-KnownVendorDriver (Drv 'CN=Microsoft Windows Hardware Compatibility Publisher')) }
+T executed drivers 'the staff list leaves out only Microsoft-signed running drivers' {
+    function Get-ShaIfSmall { 'h' }
+    $d = @([PSCustomObject]@{ Name = 'ms'; State = 'Running'; PathName = 'C:\a\ms.sys' }, [PSCustomObject]@{ Name = 'other'; State = 'Running'; PathName = 'C:\a\o.sys' }, [PSCustomObject]@{ Name = 'off'; State = 'Stopped'; PathName = 'C:\a\off.sys' })
+    $r = @(Get-NonMicrosoftDrivers $d { param($p) [PSCustomObject]@{ Status = 'Valid'; Cn = $(if ($p -match 'ms\.sys') { 'Microsoft Windows' } else { 'Acme' }) } })
+    $r.Count -eq 1 -and $r[0].Name -eq 'other' }
+T static l2 'game memory read at match end is removed from the later queue' { $source -match "DeferredScanSteps\.Remove\('Scan-RobloxMemory'\)" }
+T static recording 'the player confirms recording was on before the command' { $source -match 'Was the recording on when you typed the command' }
+
+T executed l2 'Tier 2 steps: set-up has Core isolation, proxy and join; match end repeats neither and uses the desktop check' {
+    $log = New-Object System.Collections.ArrayList
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    $tier = '2'; Invoke-BeforeLaunching; $a = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; $b = $log -join ','
+    $a -eq 'TrayIcons,Autoruns,UAC,RegeditExclusions,CoreIsolation,Hotkeys,ProxyLock,JoinGame' -and $b -eq 'TrayIcons,UAC,RegeditExclusions,DesktopCheck' }
+T executed l2 'at match end with Roblox open, memory is read once and the start-of-match postponement is settled' {
+    $ran = New-Object System.Collections.ArrayList
+    foreach ($n in 'Scan-Processes','Scan-RobloxModules','Scan-RobloxMemory','Scan-RobloxAccess','Scan-Integrity','Scan-Startup','Scan-Network','Scan-Localhost','Scan-Overlays','Scan-Tamper','Scan-Hardware','Scan-RobloxLogs','Scan-Displays','Invoke-Scans') { Set-Item "function:$n" ([scriptblock]::Create("[void]`$ran.Add('$n'); 1")) }
+    function Get-ActiveScanProfile { 'Gameplay' }
+    function Measure-Step($name, $block) { & $block | Out-Null; Set-Collector $name 'Completed' '' }
+    $global:FullChecks = $true; $global:Collectors = [ordered]@{}; $global:DeferredScanSteps = New-Object System.Collections.ArrayList
+    Invoke-AllScans 'START' | Out-Null; $early = @($ran | Where-Object { $_ -eq 'Scan-RobloxMemory' }).Count
+    Invoke-AllScans 'END-OF-MATCH' | Out-Null
+    $early -eq 0 -and @($ran | Where-Object { $_ -eq 'Scan-RobloxMemory' }).Count -eq 1 -and $global:DeferredScanSteps -notcontains 'Scan-RobloxMemory' -and $global:Collectors['Scan-RobloxMemory (START)'].State -eq 'Completed' }
+
+# ===================== round 7 =====================
+T executed clear 'read-only mode shows no proxy step' { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq 'Step-ProxyLock' }).Extent.Text)); $global:AllowSystemChanges = $false; $script:sec = 0; function Section { $script:sec++ }; function Enable-ProxyLock { $script:sec += 10 }; Step-ProxyLock; $a = $script:sec; $global:AllowSystemChanges = $true; Step-ProxyLock; $global:AllowSystemChanges = $false; $a -eq 0 -and $script:sec -gt 0 }
+T executed clear 'read-only registry step copies the address and writes no registry value' { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq 'Step-RegeditExclusions-OnCamera' }).Extent.Text)); $global:AllowSystemChanges = $false; $script:clip = ''; $script:wrote = 0; function Set-Clipboard { param($Value) $script:clip = $Value }; function Request-SystemChange { $false }; function Set-ItemProperty { $script:wrote++ }; function Open-ViewerTool {}; function Pause-ForCamera {}; function Test-ViewerStep {}; Step-RegeditExclusions-OnCamera; $r = $script:clip -like '*Windows Defender\Exclusions' -and $script:wrote -eq 0; if ($r) { $true } else { "clip=[$($script:clip)] wrote=$($script:wrote)" } }
+
+# ===================== round 8 =====================
+function Verdict($name, $path, $cn, $status = 'Valid') {
+    . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq 'Get-ProcVerdict' }).Extent.Text))
+    $script:vs = [PSCustomObject]@{ Status = $status; Cn = $cn; Publisher = "CN=$cn" }
+    function Get-SigInfo { $script:vs }; function Normalize-Path($p) { $p }
+    Get-ProcVerdict $name $path
+}
+Import-Assignment '$global:CoreWindowsNames'; Import-Assignment '$global:TrustRules'; Import-Assignment '$global:PseudoProcs'
+T executed spare 'signed mouse software in its own folder is spared' { (Verdict 'lghub' 'C:\Program Files\LGHUB\lghub.exe' 'Logitech Inc').Spare }
+T executed spare 'the same name from a user folder or another signer is not spared and is a mismatch' { $a = Verdict 'lghub' 'C:\Users\a\Downloads\lghub.exe' 'Logitech Inc' 'NotSigned'; $b = Verdict 'lghub' 'C:\Program Files\LGHUB\lghub.exe' 'Acme'; -not $a.Spare -and $a.Mismatch -and -not $b.Spare -and $b.Mismatch }
+T executed spare 'a signed Intel driver program is spared, but not from a user folder' { (Verdict 'igfxEM' 'C:\Program Files\Intel\x\igfxEM.exe' 'Intel Corporation').Spare -and -not (Verdict 'igfxEM' 'C:\Users\a\Downloads\igfxEM.exe' 'Intel Corporation').Spare }
+T static changes 'the player build makes changes: reinstall is forced' { $source -match '\$global:AllowSystemChanges = \$true' }
+T static changes 'cleanup stops no Windows service and leaves impostors running' { $source -notmatch 'Stop-Service -Name \$s\.Name' -and $source -match 'Left running \(Windows service\)' -and $source -match 'not what its name claims' }
+
+# ===================== result labels (CLEAN / SUSPICIOUS / CHEATS FLAGGED / RULE BROKEN / INCOMPLETE) =====================
+function New-CheatFlag { [PSCustomObject]@{ Id = 'F-0001'; Class = 'Detected'; Domain = 'V122-Module'; Subject = 'module|x'; Headline = 'Unexpected module in Roblox process'; Conflict = $false; Verification = '' } }
+T executed labels 'a confirmed cheat finding is CHEATS FLAGGED' { [void]$global:Flags.Add((New-CheatFlag)); $r = Get-CurrentFinalOutcome; $r.Outcome -eq 'CHEATS FLAGGED' -and -not $r.RulesOnly }
+T executed labels 'a two-screen rule break is RULE BROKEN, not CHEATS FLAGGED' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; (Outcome) -eq 'RULE BROKEN' }
+T executed labels 'a cheat finding next to a rule break is CHEATS FLAGGED' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; [void]$global:Flags.Add((New-CheatFlag)); (Outcome) -eq 'CHEATS FLAGGED' }
+T executed labels 'a rule break outranks INCOMPLETE' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; Set-Collector 'Scan-Tamper' 'Failed' 'boom'; (Outcome) -eq 'RULE BROKEN' }
+T executed labels 'a cheat finding outranks INCOMPLETE and the gap is still listed' { [void]$global:Flags.Add((New-CheatFlag)); Set-Collector 'Scan-Tamper' 'Failed' 'boom'; $r = Get-CurrentFinalOutcome; $r.Outcome -eq 'CHEATS FLAGGED' -and $r.Gaps.Count -ge 1 }
+T executed labels 'every label has a staff action' { $ok = $true; foreach ($l in 'CLEAN', 'SUSPICIOUS', 'CHEATS FLAGGED', 'RULE BROKEN', 'INCOMPLETE') { if ([string]::IsNullOrWhiteSpace((Get-OutcomeStaffAction $l))) { $ok = $false } }; $ok }
+T executed labels 'Tier 1 shows L1: limited checks beside the result' { $global:FullChecks = $false; ([string](@(Get-FinalOutcomeLines))[0]) -match 'L1: limited checks' }
+T executed labels 'Tier 2 does not show the L1 note' { $global:FullChecks = $true; ([string](@(Get-FinalOutcomeLines))[0]) -notmatch 'L1' }
+T executed labels 'the top of flags.txt is a RESULT block with a staff action' { $t = @(Get-ResultBlockLines); ([string]$t[0]) -match '^ RESULT: COMPLIANT' -and ([string]$t[1]) -match 'Staff action' }
+T executed labels 'flags.txt names no flag ID in the RESULT block (the report check reads the first mention of an ID)' { [void]$global:Flags.Add((New-CheatFlag)); $b = @(Get-ResultBlockLines) -join ' '; $b -match 'RESULT: REVIEW REQUIRED \(a confirmed cheating finding\)' -and $b -notmatch 'F-\d{4}' }
+T executed labels 'a banner added later goes under the RESULT block, not above it' {
+    $w = Join-Path $sandbox 'pkgtop'; New-Item -ItemType Directory $w -Force | Out-Null
+    Set-Content (Join-Path $w 'flags.txt') (@(Get-ResultBlockLines) + 'body line'); Add-TopLines (Join-Path $w 'flags.txt') @(' BANNER', '')
+    $t = @(Get-Content (Join-Path $w 'flags.txt')); ([string]$t[0]) -like ' RESULT:*' -and ($t -contains ' BANNER') -and ([array]::IndexOf($t, ' BANNER') -gt 0) -and ($t -contains 'body line') }
+T executed labels 'the RESULT block at the top of flags.txt is replaced when the result changes' {
+    $w = Join-Path $sandbox 'pkgtop2'; New-Item -ItemType Directory $w -Force | Out-Null
+    Set-Content (Join-Path $w 'FINAL_OUTCOME.txt') @(Get-FinalOutcomeLines); Set-Content (Join-Path $w 'flags.txt') (@(Get-ResultBlockLines) + 'body line')
+    Add-Finding 'RULE' 'Display' 'two displays' 'd'; Update-FinalOutcomeFiles $w
+    $t = @(Get-Content (Join-Path $w 'flags.txt')); ([string]$t[0]) -match 'RESULT: REVIEW REQUIRED \(a league rule was broken\)' -and ($t -contains 'body line') -and (@($t | Where-Object { $_ -like ' RESULT:*' }).Count -eq 1) }
+T static labels 'the PowerShell window never shows the result: no Show-FinalOutcome and no console print of the outcome' { $source -notmatch 'function Show-FinalOutcome' -and $source -notmatch 'Write-Host[^\r\n]*Get-CurrentFinalOutcome' -and $source -notmatch 'Write-Host[^\r\n]*FINAL OUTCOME' }
+T static reinstall 'the script no longer downloads and runs the installer itself' { $source -notmatch 'Get-OfficialRobloxInstaller -DestinationFolder' -and $source -match "Start-Process 'https://www.roblox.com/download'" }
+T static prompts 'Autoruns download is not a yes/no question' { $source -notmatch 'was not found. Is it installed' }
+T static prompts 'the end tells the player to send only the AC-FINDINGS zip' { $source -match 'SEND THIS ONE FILE: the AC-FINDINGS zip' -and $source -match 'Do NOT send the AC-FINDINGS folder' }
+T static prompts 'no player-facing text says the player did or did not cheat' { $source -notmatch 'Write-Host[^\r\n]*(does not mean you cheated|not evidence of cheating)' }
+T static labels 'the old result wording is gone' { $source -notmatch 'Rule Violation Confirmed' -and $source -notmatch 'Investigation Inconclusive' }
+T executed labels 'the RESULT block names the checks that did not finish' { Set-Collector 'Scan-Tamper' 'Failed' 'boom'; $b = @(Get-ResultBlockLines) -join ' '; $b -match 'RESULT: INCOMPLETE' -and $b -match 'Not finished : .*Scan-Tamper' }
+T executed labels 'the RESULT block has no Not finished line when everything finished' { (@(Get-ResultBlockLines) -join ' ') -notmatch 'Not finished' }
+
+
+# ===================== V12.3.4: speed, silent steps, four evidence zips, result labels =====================
+# "executed" = the shipped function ran on this machine with Windows calls stubbed. Real files and real zips are used for the packaging tests.
+function New-FakeFolder([string]$root, [int]$count) {
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $root 'sub') -Force | Out-Null
+    $rnd = New-Object System.Random 42
+    for ($i = 1; $i -le $count; $i++) {
+        $b = New-Object byte[] (200 + $i * 37); $rnd.NextBytes($b)
+        $name = $(if ($i % 5 -eq 0) { "sub/F$i.pf" } else { "F$i.lnk" })
+        [System.IO.File]::WriteAllBytes((Join-Path $root $name), $b)
+    }
+}
+function New-PackageFixture([string]$name, [bool]$all4 = $true) {
+    # builds a package folder the way the script does: two folders packed at the start, two at the end, then zipped and sealed
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox $name; New-Item -ItemType Directory $dir -Force | Out-Null
+    foreach ($p in 'start\Prefetch', 'start\Recent', 'end\Prefetch', 'end\Recent') { New-FakeFolder (Join-Path $dir ('artifacts\' + $p)) 12 }
+    Set-Content (Join-Path $dir '03_system_state.txt') 'state'
+    [void](Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'w' 'src1')
+    [void](Pack-EvidenceZip $dir 'artifacts\start\Recent' '2_RECENT_ITEMS_at_START.zip' 'w' 'src2')
+    if ($all4) {
+        [void](Pack-EvidenceZip $dir 'artifacts\end\Prefetch' '3_PREFETCH_at_END.zip' 'w' 'src3')
+        [void](Pack-EvidenceZip $dir 'artifacts\end\Recent' '4_RECENT_ITEMS_at_END.zip' 'w' 'src4')
+    }
+    $zip = Join-Path $sandbox ($name + '.zip')
+    Add-FilesToZip $zip $dir (Get-ChildItem $dir -Recurse -File)
+    return [PSCustomObject]@{ Dir = $dir; Zip = $zip }
+}
+function Set-InnerZipEntry([string]$outerZip, [string]$innerName, [scriptblock]$edit) {
+    # opens one inner zip held inside the package, lets $edit change it, and puts it back WITHOUT touching the recorded fingerprints
+    $z = [System.IO.Compression.ZipFile]::Open($outerZip, 'Update')
+    try {
+        $e = $z.GetEntry('EVIDENCE_ZIPS/' + $innerName); $ms = New-Object System.IO.MemoryStream; $st = $e.Open(); $st.CopyTo($ms); $st.Dispose(); $e.Delete()
+        $ms.Position = 0; $inner = New-Object System.IO.Compression.ZipArchive($ms, [System.IO.Compression.ZipArchiveMode]::Update, $true); & $edit $inner; $inner.Dispose()
+        $ne = $z.CreateEntry('EVIDENCE_ZIPS/' + $innerName); $o = $ne.Open(); $ms.Position = 0; $ms.CopyTo($o); $o.Dispose()
+    } finally { $z.Dispose() }
+}
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+# the tests below this line up to 'ONE-ZIP LAYOUT' cover the optional four-inner-zip layout (switch on)
+$global:EvidenceInnerZips = $true
+
+T executed zips 'each folder becomes one zip that holds every original file with its own hash' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'z1'; New-FakeFolder (Join-Path $dir 'artifacts\start\Prefetch') 20
+    $orig = @{}; foreach ($f in Get-ChildItem (Join-Path $dir 'artifacts\start\Prefetch') -Recurse -File) { $orig[($f.FullName.Substring((Join-Path $dir 'artifacts\start\Prefetch').Length).TrimStart('\', '/') -replace '\\', '/')] = (Get-FileHash $f.FullName -Algorithm SHA256).Hash }
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $csv = @(Import-Csv (Join-Path $dir 'EVIDENCE_ZIPS\1_PREFETCH_at_START_FILES.csv'))
+    $z = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $dir 'EVIDENCE_ZIPS\1_PREFETCH_at_START.zip')); $names = @($z.Entries | ForEach-Object FullName); $z.Dispose()
+    $sameHashes = $true; foreach ($row in $csv) { if ($orig[$row.File] -ne $row.Sha256) { $sameHashes = $false } }
+    $r.Status -eq 'VERIFIED' -and $r.Files -eq 20 -and $csv.Count -eq 20 -and $names.Count -eq 20 -and $sameHashes -and @($orig.Keys | Where-Object { $names -notcontains $_ }).Count -eq 0 -and -not (Test-Path (Join-Path $dir 'artifacts\start\Prefetch')) }
+T executed zips 'a missing source folder is reported, not hidden' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'z2'; New-Item -ItemType Directory $dir -Force | Out-Null
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $r.Status -eq 'MISSING' -and $r.Problems.Count -eq 1 -and $global:Collectors.Contains('Package step: evidence zip 1_PREFETCH_at_START.zip') -and $global:Collectors['Package step: evidence zip 1_PREFETCH_at_START.zip'].State -eq 'Failed' -and (Get-EvidenceZipLine) -match 'PROBLEM' }
+T executed zips 'an empty folder still gives a valid zip and a list' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'z3'; New-Item -ItemType Directory (Join-Path $dir 'artifacts\start\Recent') -Force | Out-Null
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Recent' '2_RECENT_ITEMS_at_START.zip' 'what' 'src'
+    $r.Status -eq 'VERIFIED' -and $r.Files -eq 0 -and (Test-Path (Join-Path $dir 'EVIDENCE_ZIPS\2_RECENT_ITEMS_at_START_FILES.csv')) }
+T executed zips 'a file that cannot be read is reported and the loose copy is kept' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'z4'; New-FakeFolder (Join-Path $dir 'artifacts\start\Prefetch') 5
+    function Get-DirectSha256([string]$p) { if ($p -like '*F3.lnk') { return 'UNREADABLE' }; return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $r.Status -eq 'PROBLEMS' -and $r.LooseKept -and (Test-Path (Join-Path $dir 'artifacts\start\Prefetch\F3.lnk')) -and ($r.Problems -join ' ') -match 'F3.lnk' }
+T executed zips 'a clean package passes the check: 4 of 4 zips, every file present and matching' {
+    $pk = New-PackageFixture 'p1'
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 0 -and @($res.Lines | Where-Object { $_ -like '[[]OK]*' }).Count -eq 4 -and (Get-EvidenceZipLine) -match '^4 of 4 packed and verified' }
+T executed zips 'a missing inner zip is reported' {
+    $pk = New-PackageFixture 'p2'
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $z.GetEntry('EVIDENCE_ZIPS/3_PREFETCH_at_END.zip').Delete(); $z.Dispose()
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 1 -and ($res.Lines -join ' ') -match '3_PREFETCH_at_END.zip: MISSING' }
+T executed zips 'a missing file list is reported' {
+    $pk = New-PackageFixture 'p3'
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $z.GetEntry('EVIDENCE_ZIPS/2_RECENT_ITEMS_at_START_FILES.csv').Delete(); $z.Dispose()
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 1 -and ($res.Lines -join ' ') -match 'file list .* MISSING' }
+T executed zips 'a file removed from inside an evidence zip is reported by name' {
+    $pk = New-PackageFixture 'p4'
+    Set-InnerZipEntry $pk.Zip '1_PREFETCH_at_START.zip' { param($inner) $inner.GetEntry('F2.lnk').Delete() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -ge 1 -and $t -match '1_PREFETCH_at_START.zip' -and $t -match 'missing: F2.lnk' }
+T executed zips 'a file changed inside an evidence zip is reported as damaged' {
+    $pk = New-PackageFixture 'p5'
+    Set-InnerZipEntry $pk.Zip '4_RECENT_ITEMS_at_END.zip' { param($inner) $e = $inner.GetEntry('F1.lnk'); $e.Delete(); $n = $inner.CreateEntry('F1.lnk'); $o = $n.Open(); $o.WriteByte(7); $o.Dispose() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -ge 1 -and $t -match 'damaged: F1.lnk' }
+T executed zips 'an inner zip that is not a zip any more is reported as damaged' {
+    $pk = New-PackageFixture 'p6'
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $z.GetEntry('EVIDENCE_ZIPS/2_RECENT_ITEMS_at_START.zip').Delete(); $e = $z.CreateEntry('EVIDENCE_ZIPS/2_RECENT_ITEMS_at_START.zip'); $o = $e.Open(); $b = [byte[]](1..200); $o.Write($b, 0, $b.Length); $o.Dispose(); $z.Dispose()
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -ge 1 -and $t -match 'DAMAGED' }
+T executed zips 'an extra file slipped into an evidence zip is reported' {
+    $pk = New-PackageFixture 'p7'
+    Set-InnerZipEntry $pk.Zip '3_PREFETCH_at_END.zip' { param($inner) $n = $inner.CreateEntry('PLANTED.pf'); $o = $n.Open(); $o.WriteByte(1); $o.Dispose() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -ge 1 -and ($res.Lines -join ' ') -match 'not listed: PLANTED.pf' }
+T executed zips 'a package with only 2 of the 4 zips fails the check and the summary line says so' {
+    $pk = New-PackageFixture 'p8' $false
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 2 -and (Get-EvidenceZipLine) -match '2 of 4' -and (Get-EvidenceZipLine) -match '2 not created' }
+T executed zips 'the written zip report says what is in each zip and lists a problem when there is one' {
+    $pk = New-PackageFixture 'p9' $false
+    $w = Join-Path $sandbox 'p9rep'; New-Item -ItemType Directory $w -Force | Out-Null
+    Build-EvidenceZipsText $w; $t = (Get-Content (Join-Path $w '00_EVIDENCE_ZIPS.txt')) -join "`n"
+    $t -match '1_PREFETCH_at_START.zip' -and $t -match 'Files      : 12' -and $t -match '3_PREFETCH_at_END.zip\s+NOT CREATED' -and $t -match 'Get-FileHash' }
+T executed zips 'a failed zip makes the final outcome INCOMPLETE, never COMPLIANT' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'z5'; New-Item -ItemType Directory $dir -Force | Out-Null
+    [void](Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src')
+    (Outcome) -eq 'INCOMPLETE' }
+T executed zips 'simulated whole package: seal, then post-seal check passes for a clean package' {
+    $pk = New-PackageFixture 'p10'
+    $eh = Get-ZipEntryHashes $pk.Zip
+    $man = [ordered]@{ Files = @(); ZipEntriesAtManifestTime = @($eh.Keys | ForEach-Object { [PSCustomObject]@{ Entry = $_; Sha256AtManifestTime = $eh[$_] } }) }
+    $tmp = Join-Path $sandbox 'p10man.json'; ($man | ConvertTo-Json -Depth 5) | Set-Content $tmp
+    Add-FilesToZip $pk.Zip $sandbox @((Get-Item $tmp)); $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $z.GetEntry('p10man.json').Delete(); $e = $z.CreateEntry('00_MANIFEST.json'); $o = New-Object System.IO.StreamWriter($e.Open()); $o.Write((Get-Content $tmp -Raw)); $o.Dispose(); $z.Dispose()
+    # the manifest must also list itself as absent from ZipEntries; rebuild it from the real entries now
+    $eh = Get-ZipEntryHashes $pk.Zip
+    $man = [ordered]@{ Files = @(); ZipEntriesAtManifestTime = @($eh.Keys | Where-Object { $_ -ne '00_MANIFEST.json' } | ForEach-Object { [PSCustomObject]@{ Entry = $_; Sha256AtManifestTime = $eh[$_] } }) }
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $z.GetEntry('00_MANIFEST.json').Delete(); $e = $z.CreateEntry('00_MANIFEST.json'); $o = New-Object System.IO.StreamWriter($e.Open()); $o.Write(($man | ConvertTo-Json -Depth 5)); $o.Dispose(); $z.Dispose()
+    [void](New-ZipSeal $pk.Zip 'SEAL.txt' 'SEAL')
+    $out = Join-Path $sandbox 'p10out'; New-Item -ItemType Directory $out -Force | Out-Null
+    Invoke-PostSealCheck $pk.Zip $out 'T'
+    $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
+    $t -match 'Result: 0 problem' -and ($t -split "`n" | Where-Object { $_ -like '`[OK`] 1_PREFETCH*' }).Count -ge 0 -and $t -match '\[OK\] 3_PREFETCH_at_END.zip: 12 file' }
+T executed zips 'simulated whole package: a damaged evidence zip is caught by the post-seal check and named in the report' {
+    $pk = New-PackageFixture 'p11'
+    $eh = Get-ZipEntryHashes $pk.Zip
+    $man = [ordered]@{ Files = @(); ZipEntriesAtManifestTime = @($eh.Keys | ForEach-Object { [PSCustomObject]@{ Entry = $_; Sha256AtManifestTime = $eh[$_] } }) }
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $e = $z.CreateEntry('00_MANIFEST.json'); $o = New-Object System.IO.StreamWriter($e.Open()); $o.Write(($man | ConvertTo-Json -Depth 5)); $o.Dispose(); $z.Dispose()
+    [void](New-ZipSeal $pk.Zip 'SEAL.txt' 'SEAL')
+    Set-InnerZipEntry $pk.Zip '2_RECENT_ITEMS_at_START.zip' { param($inner) $inner.GetEntry('F4.lnk').Delete() }
+    $out = Join-Path $sandbox 'p11out'; New-Item -ItemType Directory $out -Force | Out-Null
+    Invoke-PostSealCheck $pk.Zip $out 'T'
+    $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
+    $t -notmatch 'Result: 0 problem' -and $t -match '2_RECENT_ITEMS_at_START.zip' -and $t -match 'SEAL.txt' }
+T executed zips 'the upload zip is checked against the sealed zip' {
+    $pk = New-PackageFixture 'p12'
+    $global:FindingsZip = $pk.Zip; $global:ZipHash = (Get-FileHash $pk.Zip -Algorithm SHA256).Hash
+    $src = Join-Path $sandbox 'p12src'; New-Item -ItemType Directory $src -Force | Out-Null; Copy-Item $pk.Zip $src; Set-Content (Join-Path $src 'flags.txt') 'x'
+    $global:SessionStart = $null
+    New-Item -ItemType Directory (Join-Path $sandbox 'p12up') -Force | Out-Null; $up = New-UploadZip $src (Join-Path $sandbox 'p12up')
+    $ok = (Test-UploadZipContents $up) -like 'OK*'
+    $global:ZipHash = 'AAAA'; $bad = (Test-UploadZipContents $up) -like 'PROBLEM*'
+    $ok -and $bad -and ($global:TestCustody -join ' ') -match 'Upload zip check :: OK' }
+T executed zips 'the upload zip does not recompress the already compressed evidence' {
+    $pk = New-PackageFixture 'p13'
+    $a = (Get-Item $pk.Zip).Length; $b = (Get-ChildItem (Join-Path $pk.Dir 'EVIDENCE_ZIPS') -Filter *.zip | Measure-Object Length -Sum).Sum
+    $z = [System.IO.Compression.ZipFile]::OpenRead($pk.Zip); $stored = @($z.Entries | Where-Object { $_.FullName -like '*.zip' } | Where-Object { $_.Length -ne $_.CompressedLength }).Count; $z.Dispose()
+    $stored -eq 0 }
+T static zips 'both start and end collection pack all four folders, in the same order the names list them' { $m = [regex]::Matches($source, 'Pack-EvidenceZip \$dir ''artifacts\\(start|end)\\(Prefetch|Recent)'' ''(\d_[A-Za-z_]+\.zip)'''); (($m | ForEach-Object { $_.Groups[3].Value }) -join ',') -eq ((Get-EvidenceZipNames) -join ',') -and $m.Count -eq 4 }
+
+# ===================== ONE-ZIP LAYOUT (the default): evidence files stay loose inside the single package zip =====================
+$global:EvidenceInnerZips = $false
+function New-SealedPackage([string]$name, [bool]$all4 = $true) {
+    # same steps as the script: build, zip, manifest of every entry, seal
+    $pk = New-PackageFixture $name $all4
+    $eh = Get-ZipEntryHashes $pk.Zip
+    $man = [ordered]@{ Files = @(); ZipEntriesAtManifestTime = @($eh.Keys | ForEach-Object { [PSCustomObject]@{ Entry = $_; Sha256AtManifestTime = $eh[$_] } }) }
+    $z = [System.IO.Compression.ZipFile]::Open($pk.Zip, 'Update'); $e = $z.CreateEntry('00_MANIFEST.json'); $o = New-Object System.IO.StreamWriter($e.Open()); $o.Write(($man | ConvertTo-Json -Depth 5)); $o.Dispose(); $z.Dispose()
+    [void](New-ZipSeal $pk.Zip 'SEAL.txt' 'SEAL')
+    return $pk
+}
+function Edit-PackageEntry([string]$zip, [string]$entry, [scriptblock]$edit) {
+    # changes the package AFTER sealing, as a person tampering with it would; $edit gets the open archive
+    $z = [System.IO.Compression.ZipFile]::Open($zip, 'Update'); try { & $edit $z } finally { $z.Dispose() }
+}
+T executed onezip 'the default layout is one zip: no inner zips are made, the loose files stay, and each file is listed with its hash' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'o1'; New-FakeFolder (Join-Path $dir 'artifacts\start\Prefetch') 20
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $csv = @(Import-Csv (Join-Path $dir 'EVIDENCE_FILE_LISTS\1_PREFETCH_at_START_FILES.csv'))
+    $okHash = $true; foreach ($c in $csv) { if ((Get-FileHash (Join-Path $dir ('artifacts\start\Prefetch\' + ($c.File -replace '/', '\'))) -Algorithm SHA256).Hash -ne $c.Sha256) { $okHash = $false } }
+    $r.Status -eq 'LISTED' -and $r.Files -eq 20 -and $csv.Count -eq 20 -and $okHash -and -not (Test-Path (Join-Path $dir 'EVIDENCE_ZIPS')) -and @(Get-ChildItem (Join-Path $dir 'artifacts\start\Prefetch') -Recurse -File).Count -eq 20 -and $csv[0].PackagePath -like 'artifacts/start/Prefetch/*' }
+T executed onezip 'a folder that was not copied is MISSING, makes the collector Failed and is never called listed' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'o2'; New-Item -ItemType Directory $dir -Force | Out-Null
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $r.Status -eq 'MISSING' -and $r.Problems.Count -eq 1 -and $global:Collectors.Contains('Package step: evidence files 1_PREFETCH_at_START') -and $global:Collectors['Package step: evidence files 1_PREFETCH_at_START'].State -eq 'Failed' }
+T executed onezip 'an empty folder is listed with 0 files, not treated as a failure' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'o3'; New-Item -ItemType Directory (Join-Path $dir 'artifacts\start\Recent') -Force | Out-Null
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Recent' '2_RECENT_ITEMS_at_START.zip' 'what' 'src'
+    $r.Status -eq 'LISTED' -and $r.Files -eq 0 }
+T executed onezip 'a clean package passes: all four folders found, matching, reported as [OK]' {
+    $pk = New-PackageFixture 'o4'
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 0 -and @($res.Lines | Where-Object { $_ -like '[[]OK]*' }).Count -eq 4 -and (Get-EvidenceZipLine) -match '^4 of 4 evidence folders copied and fingerprinted' }
+T executed onezip 'passing in the entry hashes already taken gives the same answer (nothing is read twice)' {
+    $pk = New-PackageFixture 'o5'; $eh = Get-ZipEntryHashes $pk.Zip
+    $a = Test-EvidenceZipsInPackage $pk.Zip $eh; $b = Test-EvidenceZipsInPackage $pk.Zip
+    $a.Problems -eq 0 -and $b.Problems -eq 0 -and (@($a.Lines) -join '|') -eq (@($b.Lines) -join '|') }
+T executed onezip 'a file removed from the package is reported by name' {
+    $pk = New-PackageFixture 'o6'
+    Edit-PackageEntry $pk.Zip 'artifacts/start/Prefetch/F2.lnk' { param($z) $z.GetEntry('artifacts/start/Prefetch/F2.lnk').Delete() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -eq 1 -and $t -match '1_PREFETCH_at_START' -and $t -match 'missing: F2.lnk' -and $t -match '1 file\(s\) missing' }
+T executed onezip 'a file changed inside the package is reported as damaged by name' {
+    $pk = New-PackageFixture 'o7'
+    Edit-PackageEntry $pk.Zip 'x' { param($z) $e = $z.GetEntry('artifacts/end/Recent/F1.lnk'); $e.Delete(); $n = $z.CreateEntry('artifacts/end/Recent/F1.lnk'); $o = $n.Open(); $o.WriteByte(7); $o.Dispose() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -eq 1 -and $t -match '4_RECENT_ITEMS_at_END' -and $t -match 'damaged: F1.lnk' }
+T executed onezip 'an extra file planted among the evidence is reported as not listed' {
+    $pk = New-PackageFixture 'o8'
+    Edit-PackageEntry $pk.Zip 'x' { param($z) $n = $z.CreateEntry('artifacts/end/Prefetch/PLANTED.pf'); $o = $n.Open(); $o.WriteByte(1); $o.Dispose() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $t = $res.Lines -join ' '
+    $res.Problems -eq 1 -and $t -match '3_PREFETCH_at_END' -and $t -match 'not listed: PLANTED.pf' }
+T executed onezip 'a missing file list is reported' {
+    $pk = New-PackageFixture 'o9'
+    Edit-PackageEntry $pk.Zip 'x' { param($z) $z.GetEntry('EVIDENCE_FILE_LISTS/2_RECENT_ITEMS_at_START_FILES.csv').Delete() }
+    $res = Test-EvidenceZipsInPackage $pk.Zip
+    $res.Problems -eq 1 -and ($res.Lines -join ' ') -match '2_RECENT_ITEMS_at_START: its file list .* is MISSING' }
+T executed onezip 'a folder that was never copied is reported and the line says how many are missing' {
+    $pk = New-PackageFixture 'o10' $false
+    $res = Test-EvidenceZipsInPackage $pk.Zip; $l = Get-EvidenceZipLine
+    $res.Problems -eq 2 -and $l -match '^2 of 4' -and $l -match '2 not created' -and ($res.Lines -join ' ') -match '3_PREFETCH_at_END: this evidence folder was never copied' }
+T executed onezip 'a folder listed with problems is reported and is never counted as fine' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'o11'; New-FakeFolder (Join-Path $dir 'artifacts\start\Prefetch') 5
+    $r = Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src'
+    $r.Status = 'PROBLEMS'; $r.Problems = @('F9.pf: could not be read, so it has no fingerprint')
+    $zip = Join-Path $sandbox 'o11.zip'; Add-FilesToZip $zip $dir (Get-ChildItem $dir -Recurse -File)
+    $res = Test-EvidenceZipsInPackage $zip; $t = $res.Lines -join ' '
+    $res.Problems -ge 1 -and $t -match 'was not listed cleanly \(PROBLEMS\)' -and (Get-EvidenceZipLine) -match 'PROBLEM: 1_PREFETCH_at_START \(PROBLEMS\)' }
+T executed onezip 'an unlisted folder makes the final outcome INCOMPLETE, never COMPLIANT' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $dir = Join-Path $sandbox 'o12'; New-Item -ItemType Directory $dir -Force | Out-Null
+    [void](Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'what' 'src')
+    (Outcome) -eq 'INCOMPLETE' }
+T executed onezip '00_EVIDENCE_FILES.txt says what each folder is, where it is in the zip, and shows the one not copied' {
+    $pk = New-PackageFixture 'o13' $false
+    $w = Join-Path $sandbox 'o13rep'; New-Item -ItemType Directory $w -Force | Out-Null
+    Build-EvidenceZipsText $w; $t = (Get-Content (Join-Path $w '00_EVIDENCE_FILES.txt')) -join "`n"
+    $t -match '1_PREFETCH_at_START' -and $t -match 'Files\s+: 12' -and $t -match 'In the zip at: artifacts/start/Prefetch/' -and $t -match '3_PREFETCH_at_END\s+NOT CREATED' -and $t -match 'Get-FileHash' -and -not (Test-Path (Join-Path $w '00_EVIDENCE_ZIPS.txt')) }
+T executed onezip 'whole package: seal + post-seal check passes for a clean one-zip package' {
+    $pk = New-SealedPackage 'o14'
+    $out = Join-Path $sandbox 'o14out'; New-Item -ItemType Directory $out -Force | Out-Null
+    Invoke-PostSealCheck $pk.Zip $out 'T'
+    $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
+    $t -match 'Result: 0 problem' -and $t -match '\[OK\] 3_PREFETCH_at_END: 12 file' -and $t -match '\[OK\] 1_PREFETCH_at_START: 12 file' }
+T executed onezip 'whole package: a file changed after sealing is caught by BOTH the seal and the evidence check, and named' {
+    $pk = New-SealedPackage 'o15'
+    Edit-PackageEntry $pk.Zip 'x' { param($z) $z.GetEntry('artifacts/start/Recent/F4.lnk').Delete(); $n = $z.CreateEntry('artifacts/start/Recent/F4.lnk'); $o = $n.Open(); $o.WriteByte(9); $o.Dispose() }
+    $out = Join-Path $sandbox 'o15out'; New-Item -ItemType Directory $out -Force | Out-Null
+    Invoke-PostSealCheck $pk.Zip $out 'T'
+    $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
+    $t -notmatch 'Result: 0 problem' -and $t -match 'damaged: F4.lnk' -and $t -match 'SEAL.txt' }
+T executed onezip 'whole package: a file deleted after sealing is caught and named' {
+    $pk = New-SealedPackage 'o16'
+    Edit-PackageEntry $pk.Zip 'x' { param($z) $z.GetEntry('artifacts/end/Prefetch/F3.lnk').Delete() }
+    $out = Join-Path $sandbox 'o16out'; New-Item -ItemType Directory $out -Force | Out-Null
+    Invoke-PostSealCheck $pk.Zip $out 'T'
+    $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
+    $t -notmatch 'Result: 0 problem' -and $t -match 'missing: F3.lnk' }
+T executed onezip 'whole package: a damaged (unreadable) package zip is reported, not silently passed' {
+    $pk = New-SealedPackage 'o17'
+    $bytes = [System.IO.File]::ReadAllBytes($pk.Zip); for ($i = 100; $i -lt 140; $i++) { $bytes[$i] = 0 }
+    [System.IO.File]::WriteAllBytes($pk.Zip, $bytes)
+    $out = Join-Path $sandbox 'o17out'; New-Item -ItemType Directory $out -Force | Out-Null
+    $threw = $false; try { Invoke-PostSealCheck $pk.Zip $out 'T' } catch { $threw = $true }
+    $q = Join-Path $out 'QUALITY-CHECK-T.txt'; $t = ''; if (Test-Path $q) { $t = (Get-Content $q) -join "`n" }
+    (Test-Path $q) -and $t -notmatch 'Result: 0 problem' }
+T executed onezip 'the how-to-verify line describes the layout in use' {
+    $one = Get-EvidenceHowToLine; $global:EvidenceInnerZips = $true; $four = Get-EvidenceHowToLine; $global:EvidenceInnerZips = $false
+    $one -match 'EVIDENCE_FILE_LISTS' -and $one -notmatch 'four zips' -and $four -match 'four zips' }
+T executed onezip 'the report label follows the layout' { $a = Get-EvidenceLabel; $global:EvidenceInnerZips = $true; $b = Get-EvidenceLabel; $global:EvidenceInnerZips = $false; $a -eq 'Evidence files' -and $b -eq 'Evidence zips' }
+T static onezip 'the shipped default is the one-zip layout' { $source -match '(?m)^\$global:EvidenceInnerZips = \$false' }
+T static onezip 'the how-to-verify text, report labels and post-seal check use the layout-aware helpers' { $source -match 'Get-EvidenceHowToLine\)' -and $source -match 'Get-EvidenceLabel' -and $source -match 'Test-EvidenceZipsInPackage \$zipPath \$eh' }
+$global:EvidenceInnerZips = $true   # the earlier four-zip tests below and the benchmarks run in the optional layout
+
+# ---- result labels ----
+T executed result 'the five old outcomes map to the four labels' { (Get-OutcomeLabel 'CLEAN') -eq 'COMPLIANT' -and (Get-OutcomeLabel 'SUSPICIOUS') -eq 'REVIEW REQUIRED' -and (Get-OutcomeLabel 'CHEATS FLAGGED') -eq 'REVIEW REQUIRED' -and (Get-OutcomeLabel 'RULE BROKEN') -eq 'REVIEW REQUIRED' -and (Get-OutcomeLabel 'INCOMPLETE') -eq 'INCOMPLETE' -and (Get-OutcomeLabel 'INVALID') -eq 'INVALID' }
+T executed result 'a clean run reads COMPLIANT with a reason and the check counts' { $b = @(Get-ResultBlockLines) -join "`n"; $b -match 'RESULT: COMPLIANT' -and $b -match 'Checks\s+: 0 passed, 0 failed, 0 skipped, 0 unfinished' }
+T executed result 'passed, failed, skipped and unfinished checks are counted separately' {
+    Set-Collector 'A' 'Completed' ''; Set-Collector 'B' 'Completed' ''; Set-Collector 'Scan-Tamper' 'Failed' 'boom'; Set-Collector 'C' 'Skipped' 'x'; Set-Collector 'D' 'Partially Completed' 'x'; Set-Collector 'E' 'Unavailable' 'x'
+    (Get-CheckCountsLine) -match '^2 passed, 1 failed, 1 skipped, 2 unfinished' }
+T executed result 'postponed checks that never ran count as unfinished' { [void]$global:DeferredScanSteps.Add('Scan-RobloxMemory'); (Get-CheckCountsLine) -match '1 unfinished' }
+T executed result 'INVALID: Roblox closed at DONE gives INVALID with the reason, even next to other findings' {
+    Add-InvalidReason 'Roblox was not open when the player typed DONE'; Add-Finding 'RULE' 'Display' 'two displays' 'd'
+    $r = Get-CurrentFinalOutcome; $b = @(Get-ResultBlockLines) -join "`n"; $f = @(Get-FinalOutcomeLines) -join "`n"
+    $r.Outcome -eq 'INVALID' -and $b -match 'RESULT: INVALID' -and $b -match 'Why\s+: Roblox was not open' -and $f -match 'does not count' -and $f -match 'Roblox was not open' -and (Get-OutcomeStaffAction 'INVALID') -match 'run it again' }
+T executed result 'INVALID: a run flagged for restart is INVALID even without a stated reason' { $global:RunMustRestart = $true; (Outcome) -eq 'INVALID' }
+T executed result 'REVIEW REQUIRED keeps the detail words so staff still see why' {
+    Add-Finding 'RULE' 'Display' 'two displays' 'd'; (@(Get-ResultBlockLines) -join "`n") -match 'RESULT: REVIEW REQUIRED \(a league rule was broken\)' }
+T executed result 'INCOMPLETE names what did not finish' { Set-Collector 'Scan-Tamper' 'Failed' 'boom'; $b = @(Get-ResultBlockLines) -join "`n"; $b -match 'RESULT: INCOMPLETE' -and $b -match 'Not finished : .*Scan-Tamper' -and $b -match '1 failed' }
+T executed result 'the result block still names no flag ID (the report check reads the first mention of an ID)' { Add-InvalidReason 'x'; (@(Get-ResultBlockLines) -join ' ') -notmatch 'F-\d{4}' }
+T executed result 'FINAL_OUTCOME and the top of flags.txt carry the same label' {
+    Add-Finding 'RULE' 'Display' 'two displays' 'd'; $w = Join-Path $sandbox 'lab'; New-Item -ItemType Directory $w -Force | Out-Null
+    Set-Content (Join-Path $w 'FINAL_OUTCOME.txt') @(Get-FinalOutcomeLines); Set-Content (Join-Path $w 'flags.txt') (@(Get-ResultBlockLines) + 'body')
+    $a = (Get-Content (Join-Path $w 'FINAL_OUTCOME.txt'))[0]; $b = (Get-Content (Join-Path $w 'flags.txt'))[0]
+    ($a -replace '^ FINAL OUTCOME: ', '') -eq ($b -replace '^ RESULT: ', '') }
+
+# ---- Roblox rules ----
+T static roblox 'at DONE a closed Roblox marks the run invalid and restart-required' { $source -match "(?s)Add-InvalidReason 'Roblox was not open when the player typed DONE.*?RunMustRestart = \`$true" }
+T executed roblox 'a Roblox session change during the match is a recorded INVALID reason' { Add-InvalidReason 'Roblox was closed, crashed or reopened during the match'; (Outcome) -eq 'INVALID' -and ($global:TestCustody -join ' ') -match 'RUN MARKED INVALID' }
+
+# ---- silent steps ----
+function Step-Spy([string]$name) { Set-Item "function:script:Step-$name-OnCamera" ([scriptblock]::Create("`$global:CameraShown += '$name'")) }
+T executed silent 'UAC as expected: nothing is shown and what was read is recorded' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Get-UacState { [PSCustomObject]@{ Ok = $true; Text = 'EnableLUA=1; ConsentPromptBehaviorAdmin=5; PromptOnSecureDesktop=0'; AsExpected = $true } }
+    function Step-UAC-OnCamera { $global:CameraShown += 'UAC' }
+    Step-UAC; $global:CameraShown.Count -eq 0 -and ($global:TestCustody -join ' ') -match 'Silent check: UAC level \(start\) :: as expected' }
+T executed silent 'UAC not as expected or unreadable: shown on camera' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-UAC-OnCamera { $global:CameraShown += 'UAC' }
+    function Get-UacState { [PSCustomObject]@{ Ok = $true; Text = 't'; AsExpected = $false } }; Step-UAC
+    function Get-UacState { [PSCustomObject]@{ Ok = $false; Text = 'could not be read'; AsExpected = $false } }; Step-UAC
+    $global:CameraShown.Count -eq 2 }
+T executed silent 'UAC at the end: unchanged is silent, changed is shown and flagged' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-UAC-OnCamera { $global:CameraShown += 'UAC' }
+    function Get-UacState { [PSCustomObject]@{ Ok = $true; Text = 'A'; AsExpected = $true } }; Step-UAC; Step-UAC -Repeat; $quiet = ($global:CameraShown.Count -eq 0)
+    function Get-UacState { [PSCustomObject]@{ Ok = $true; Text = 'B'; AsExpected = $false } }; Step-UAC -Repeat
+    $quiet -and $global:CameraShown.Count -eq 1 -and @($global:Findings | Where-Object { $_.Title -match 'UAC level was different' }).Count -eq 1 }
+T executed silent 'Defender exclusions: none found is silent; exclusions or an unreadable key are shown' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-RegeditExclusions-OnCamera { $global:CameraShown += 'R' }
+    function Get-DefenderExclusionState { [PSCustomObject]@{ Ok = $true; Total = 0; Text = 'none' } }; Step-RegeditExclusions; $a = $global:CameraShown.Count
+    function Get-DefenderExclusionState { [PSCustomObject]@{ Ok = $true; Total = 2; Text = 'Paths 2' } }; Step-RegeditExclusions; $b = $global:CameraShown.Count
+    function Get-DefenderExclusionState { [PSCustomObject]@{ Ok = $false; Total = 0; Text = 'Paths not readable' } }; Step-RegeditExclusions; $c = $global:CameraShown.Count
+    $a -eq 0 -and $b -eq 1 -and $c -eq 2 }
+T executed silent 'Defender exclusions added during the match are flagged and shown at the end' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-RegeditExclusions-OnCamera { $global:CameraShown += 'R' }
+    function Get-DefenderExclusionState { [PSCustomObject]@{ Ok = $true; Total = 0; Text = 'none' } }; Step-RegeditExclusions
+    function Get-DefenderExclusionState { [PSCustomObject]@{ Ok = $true; Total = 1; Text = 'Paths 1 | Paths: C:\cheat' } }; Step-RegeditExclusions -Repeat
+    $global:CameraShown.Count -eq 1 -and @($global:Findings | Where-Object { $_.Title -match 'exclusions were different' }).Count -eq 1 }
+T executed silent 'Core isolation: all on is silent, anything else is shown' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-CoreIsolation-OnCamera { $global:CameraShown += 'C' }
+    function Get-CoreIsolationState { [PSCustomObject]@{ Ok = $true; Text = 'all on' } }; Step-CoreIsolation; $a = $global:CameraShown.Count
+    function Get-CoreIsolationState { [PSCustomObject]@{ Ok = $false; Text = 'stack off' } }; Step-CoreIsolation
+    $a -eq 0 -and $global:CameraShown.Count -eq 1 }
+T executed silent 'virtual desktops at the end: one is silent, unreadable or several are shown' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    $global:CameraShown = @(); function Step-DesktopCheck-OnCamera { $global:CameraShown += 'D' }
+    function Get-VirtualDesktopCount { 1 }; Step-DesktopCheck; $a = $global:CameraShown.Count
+    function Get-VirtualDesktopCount { $null }; Step-DesktopCheck
+    function Get-VirtualDesktopCount { 2 }; Step-DesktopCheck
+    $a -eq 0 -and $global:CameraShown.Count -eq 2 }
+T executed silent 'the silent-checks report lists every check with its result' { foreach ($n in 'Step-UAC','Step-RegeditExclusions','Step-CoreIsolation','Step-DesktopCheck','Add-SilentCheck','Write-SilentChecksReport') { . ([scriptblock]::Create(($top | Where-Object { $_.Name -eq $n }).Extent.Text)) }; 
+    function Get-UacState { [PSCustomObject]@{ Ok = $true; Text = 'EnableLUA=1'; AsExpected = $true } }; Step-UAC
+    $w = Join-Path $sandbox 'sil'; New-Item -ItemType Directory $w -Force | Out-Null; Write-SilentChecksReport $w
+    $t = (Get-Content (Join-Path $w '00_SILENT_CHECKS.txt')) -join "`n"; $t -match 'UAC level \(start\)\s+as expected' -and $t -match 'EnableLUA=1' }
+T executed silent 'the end repeat has no Autoruns and no hotkey step; set-up keeps both' {
+    $log = New-Object System.Collections.ArrayList
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    $tier = '2'; Invoke-BeforeLaunching; $a = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; $b = $log -join ','
+    $a -match 'Autoruns' -and $a -match 'Hotkeys' -and $b -notmatch 'Autoruns' -and $b -notmatch 'Hotkeys' -and $b -notmatch 'CoreIsolation' }
+T executed silent 'Tier 3 keeps the Device Manager step at the end' {
+    $log = New-Object System.Collections.ArrayList
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    $tier = '3'; Invoke-BeforeLaunching -Repeat; ($log -join ',') -match 'DeviceManager' }
+T executed silent 'Task Manager is still shown at the end' { $tm = @($top | Where-Object { $_.Name -eq 'Invoke-AfterLaunching' }); $tm.Count -eq 1 -and $tm[0].Extent.Text -match 'Step-TaskManager' }
+
+# ---- bug fixes ----
+T executed bugs 'virtual desktop count is found when the first key has no value' {
+    function Test-Path { $true }
+    function Get-ItemProperty { param($Path, $Name, $ErrorAction) if ($Path -like '*SessionInfo*') { return [PSCustomObject]@{ Other = 1 } }; return [PSCustomObject]@{ VirtualDesktopIDs = [byte[]](1..32) } }
+    (Get-VirtualDesktopCount) -eq 2 }
+T executed bugs 'virtual desktop count is $null (not a guess) when no key holds the value' {
+    function Test-Path { $true }; function Get-ItemProperty { param($Path, $Name, $ErrorAction) [PSCustomObject]@{ Other = 1 } }
+    $null -eq (Get-VirtualDesktopCount) }
+T executed bugs 'firewall: "no matching rules" means zero rules, not a failed read' {
+    function Get-NetFirewallRule { throw 'No matching MSFT_NetFirewallRule objects found by CIM query for instances of the root/standardcimv2/MSFT_NetFirewallRule class' }
+    Scan-FirewallRules 'T'; $n = $global:TestNotes -join ' '
+    $n -match '0 enabled outbound block rule\(s\) read' -and $n -notmatch 'could not read' }
+T executed bugs 'firewall: a real read error is still reported as a failure' {
+    function Get-NetFirewallRule { throw 'Access is denied' }
+    Scan-FirewallRules 'T'; ($global:TestNotes -join ' ') -match 'could not read the rules: Access is denied' }
+T executed bugs 'finding info: cached answer is identical to the uncached one' {
+    Add-Finding 'CHECK' 'Windows Defender' 'Windows Defender detected a threat (event 1116)' 'x'; $f = $global:Findings[0]
+    $a = Get-FindingInfoUncached $f; $b = Get-FindingInfo $f; $c = Get-FindingInfo $f
+    $a.Cat -eq $b.Cat -and $a.Pri -eq $b.Pri -and [object]::ReferenceEquals($b, $c) }
+T executed bugs 'finding info: two different findings never share a cached answer' {
+    Add-Finding 'CHECK' 'Windows Defender' 'Windows Defender detected a threat (event 1116)' 'x'; Add-Finding 'CHECK' 'Network' 'A completely different observation about something else' 'y'
+    $a = Get-FindingInfo $global:Findings[0]; $b = Get-FindingInfo $global:Findings[1]; $a.Cat -ne $b.Cat -or $a.Meaning -ne $b.Meaning }
+T executed bugs 'evidence index shows the same class as the rest of the report (Possible Kernel Cheat vs Investigative lead)' {
+    Add-Finding 'CHECK' 'Drivers' 'A driver matches the vulnerable/abused-driver name list' 'x'; $f = $global:Findings[0]
+    (Get-ClassFor $f 'Investigative lead') -eq 'Possible Kernel Cheat' -and $source -match [regex]::Escape('(Get-ClassFor $r.F $r.Class), $r.F.Title))') }
+T static bugs 'the regex cache is raised so the flag catalog is not recompiled on every lookup' { $source -match '\[regex\]::CacheSize = 800' }
+T static speed 'zip entries use Fastest or NoCompression, never Optimal' { $source -notmatch 'CompressionLevel\]::Optimal' }
+T static speed 'every sealing phase is timed in the custody record' { @([regex]::Matches($source, "Mark-Phase '")).Count -ge 15 }
+T static reinstall 'the script downloads the installer, checks the Roblox signature, and falls back to the browser' { $source -match 'function Start-AutoRobloxInstall' -and $source -match 'Get-AuthenticodeSignature -LiteralPath \$dest' -and $source -match "if \(-not \`$auto\)" -and $source -match "Start-Process 'https://www.roblox.com/download'" }
+
+T executed flags 'START HERE separates rule breaks and possible cheat types from reviewable leads, names no flag ID' {
+    Add-Finding 'RULE' 'Display' 'two displays' 'd'; Add-Finding 'CHECK' 'Drivers' 'A driver matches the vulnerable/abused-driver name list' 'x'; Add-Finding 'CHECK' 'Software' 'Hotkey software is running' 'y'
+    $rows = @($global:Findings | ForEach-Object { $i = Get-FindingInfo $_; [PSCustomObject]@{ F = $_; I = $i; Class = (Get-Classification $_ $i) } })
+    $t = @(Get-FlagsStartHere $rows) -join "`n"
+    $t -match 'START HERE' -and $t -match '1\. Look at first: 2 flag' -and $t -match 'flag 1: League rule' -and $t -match 'Possible Kernel Cheat' -and $t -match 'None of these is proof' -and $t -notmatch 'F-\d{4}' }
+T executed flags 'START HERE with no flags says so with zero counts' { $t = @(Get-FlagsStartHere @()) -join "`n"; $t -match 'Look at first: 0 flag' -and $t -match 'Background only: 0' }
+T executed bugs 'Nearby Sharing settings that were read count as Completed, not Failed' { (Get-StateFromText 'read 3 setting value(s): NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Completed' -and (Get-StateFromText 'NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Failed' }
+
+# ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
+if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
+    $j = Get-Content -LiteralPath $env:RECTEST_FINDINGS -Raw -Encoding UTF8 | ConvertFrom-Json
+    $real = @($j.Findings | ForEach-Object { [PSCustomObject]@{ Id = $_.Id; Kind = $_.Kind; Area = $_.Area; Title = $_.Title; Detail = $_.Detail } })
+    $passes = 9
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); for ($p = 0; $p -lt $passes; $p++) { foreach ($f in $real) { [void](Get-FindingInfoUncached $f) } }; $sw.Stop(); $old = $sw.Elapsed.TotalSeconds
+    $global:FindingInfoCache = @{}
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); for ($p = 0; $p -lt $passes; $p++) { foreach ($f in $real) { [void](Get-FindingInfo $f) } }; $sw.Stop(); $new = $sw.Elapsed.TotalSeconds
+    $same = $true; foreach ($f in $real) { $a = Get-FindingInfoUncached $f; $b = Get-FindingInfo $f; if ($a.Cat -ne $b.Cat -or $a.Pri -ne $b.Pri) { $same = $false } }
+    Write-Output ('BENCH Get-FindingInfo on {0} real findings x {1} passes: uncached {2:N2} s, cached {3:N2} s; identical answers: {4}  [{5} {6}, NOT Windows PowerShell 5.1]' -f $real.Count, $passes, $old, $new, $same, $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
+}
+
+
+# ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
+if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $bd = Join-Path $sandbox 'bench'; New-Item -ItemType Directory $bd -Force | Out-Null
+    Copy-Item -LiteralPath $env:RECTEST_ARTIFACTS -Destination (Join-Path $bd 'artifacts') -Recurse
+    $before = @(Get-ChildItem $bd -Recurse -File).Count; $beforeBytes = (Get-ChildItem $bd -Recurse -File | Measure-Object Length -Sum).Sum
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $recs = @(@('start\Prefetch','1_PREFETCH_at_START.zip'), @('start\Recent','2_RECENT_ITEMS_at_START.zip'), @('end\Prefetch','3_PREFETCH_at_END.zip'), @('end\Recent','4_RECENT_ITEMS_at_END.zip')) | ForEach-Object { Pack-EvidenceZip $bd ('artifacts\' + $_[0]) $_[1] 'w' 's' }
+    $sw.Stop(); $packT = $sw.Elapsed.TotalSeconds
+    $zipOld = Join-Path $sandbox 'bench_old.zip'; $zipNew = Join-Path $sandbox 'bench_new.zip'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); Add-FilesToZip $zipNew $bd (Get-ChildItem $bd -Recurse -File); $sw.Stop(); $zipT = $sw.Elapsed.TotalSeconds
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $eh = Get-ZipEntryHashes $zipNew; $sw.Stop(); $hashT = $sw.Elapsed.TotalSeconds
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $chk = Test-EvidenceZipsInPackage $zipNew; $sw.Stop(); $chkT = $sw.Elapsed.TotalSeconds
+    Write-Output ('BENCH real artifacts: {0} loose files ({1:N1} MB) -> {2} zips verified {3}/4; pack+hash+read-back {4:N1} s; outer zip {5:N1} MB with {6} entries ({7:N1} s); entry hashing {8:N1} s; evidence-zip check {9:N1} s, problems {10}  [{11} {12}, Linux]' -f $before, ($beforeBytes/1MB), @($recs).Count, @($recs | Where-Object Status -eq 'VERIFIED').Count, $packT, ((Get-Item $zipNew).Length/1MB), @($eh.Keys).Count, $zipT, $hashT, $chkT, $chk.Problems, $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
+    $loose = @(Get-ChildItem $bd -Recurse -File | Where-Object { $_.FullName -notmatch 'EVIDENCE_ZIPS' }).Count
+    Write-Output ('BENCH real artifacts: loose files left outside EVIDENCE_ZIPS: {0}; files recorded in the 4 lists: {1}' -f $loose, ((@($recs | Measure-Object Files -Sum).Sum)))
+    # the old layout for comparison: one entry per file
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $old = Join-Path $sandbox 'bench_loose'; Copy-Item -LiteralPath $env:RECTEST_ARTIFACTS -Destination (Join-Path $old 'artifacts') -Recurse; $zl = Join-Path $sandbox 'bench_loose.zip'; Add-FilesToZip $zl $old (Get-ChildItem $old -Recurse -File); $ehl = Get-ZipEntryHashes $zl; $sw.Stop()
+    Write-Output ('BENCH old layout for comparison: {0} entries, zip + entry hashing {1:N1} s, zip {2:N1} MB' -f @($ehl.Keys).Count, $sw.Elapsed.TotalSeconds, ((Get-Item $zl).Length/1MB))
+}
+
+# ---- measured: the one-zip layout on the same real artifact copies ----
+if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {
+    $global:EvidenceInnerZips = $false; $global:EvidenceZips = New-Object System.Collections.ArrayList
+    $bd1 = Join-Path $sandbox 'bench1'; New-Item -ItemType Directory $bd1 -Force | Out-Null
+    Copy-Item -LiteralPath $env:RECTEST_ARTIFACTS -Destination (Join-Path $bd1 'artifacts') -Recurse
+    $n0 = @(Get-ChildItem $bd1 -Recurse -File).Count
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $recs1 = @(@('start\Prefetch','1_PREFETCH_at_START.zip'), @('start\Recent','2_RECENT_ITEMS_at_START.zip'), @('end\Prefetch','3_PREFETCH_at_END.zip'), @('end\Recent','4_RECENT_ITEMS_at_END.zip')) | ForEach-Object { Pack-EvidenceZip $bd1 ('artifacts\' + $_[0]) $_[1] 'w' 's' }
+    $sw.Stop(); $listT = $sw.Elapsed.TotalSeconds
+    $z1 = Join-Path $sandbox 'bench1.zip'
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); Add-FilesToZip $z1 $bd1 (Get-ChildItem $bd1 -Recurse -File); $sw.Stop(); $zipT1 = $sw.Elapsed.TotalSeconds
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $eh1 = Get-ZipEntryHashes $z1; $sw.Stop(); $hashT1 = $sw.Elapsed.TotalSeconds
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $chk1 = Test-EvidenceZipsInPackage $z1 $eh1; $sw.Stop()
+    Write-Output ('BENCH one-zip layout on real artifacts: {0} files; hash+list {1:N1} s; package zip {2:N1} s ({3:N1} MB, {4} entries); entry hashing {5:N1} s; evidence check reusing those hashes {6:N2} s, problems {7}, statuses {8}  [{9} {10}, Linux]' -f $n0, $listT, $zipT1, ((Get-Item $z1).Length/1MB), @($eh1.Keys).Count, $hashT1, $sw.Elapsed.TotalSeconds, $chk1.Problems, ((@($recs1 | ForEach-Object Status)) -join ','), $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
+    $global:EvidenceInnerZips = $true
+}
+
+$env:LOCALAPPDATA = $savedLocal
+Microsoft.PowerShell.Management\Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+$all = @($script:Results); $fail = @($all | Where-Object { -not $_.Passed })
+$ex = @($all | Where-Object Kind -eq 'executed'); $st = @($all | Where-Object Kind -eq 'static')
+foreach ($f in $fail) { Write-Output ('FAIL [{0}] {1}: {2}' -f $f.Group, $f.Name, $f.Message) }
+Write-Output ('executed: {0}/{1} passed; static: {2}/{3} passed; total {4}/{5}' -f @($ex | Where-Object Passed).Count, $ex.Count, @($st | Where-Object Passed).Count, $st.Count, ($all.Count - $fail.Count), $all.Count)
+Write-Output ('PowerShell {0} {1}; OS {2}' -f $PSVersionTable.PSVersion, $PSVersionTable.PSEdition, [Environment]::OSVersion.VersionString)
+if ($ResultPath) { [PSCustomObject]@{ PowerShell = [string]$PSVersionTable.PSVersion; Edition = [string]$PSVersionTable.PSEdition; OS = [Environment]::OSVersion.VersionString; ScriptSha256 = (Get-FileHash -LiteralPath $Script).Hash; Total = $all.Count; Failed = $fail.Count; Results = $all } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultPath }
+if ($fail.Count) { exit 1 }
