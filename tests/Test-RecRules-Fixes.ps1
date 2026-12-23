@@ -2,9 +2,18 @@
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
-param([string]$Script = (Join-Path $PSScriptRoot '..' | Join-Path -ChildPath 'recrules_v12.3.3.ps1'), [string]$ResultPath = '')
+param([string]$Script = '', [string]$ResultPath = '')
 $ErrorActionPreference = 'Stop'
+if (-not $Script) {
+    # no path given: test the newest recrules_v*.ps1 in the folder above this one, so a version bump cannot leave this pointing at a file that is gone
+    $found = @(Get-ChildItem -LiteralPath (Split-Path -Parent $PSScriptRoot) -Filter 'recrules_v*.ps1' -File -ErrorAction SilentlyContinue |
+        Sort-Object -Descending { $v = $null; $n = ($_.BaseName -replace '^recrules_v', ''); if ($n -notmatch '\.') { $n += '.0' }; if ([version]::TryParse($n, [ref]$v)) { $v } else { [version]'0.0' } })
+    if ($found.Count -eq 0) { throw 'No recrules_v*.ps1 was found in the folder above the tests folder. Pass it with -Script <path>.' }
+    $Script = $found[0].FullName
+}
 $Script = (Resolve-Path -LiteralPath $Script).Path
+# Windows PowerShell 5.1 does not load the ZIP classes by itself (PowerShell 7 does); the zip tests below use them directly
+foreach ($asm in 'System.IO.Compression', 'System.IO.Compression.FileSystem') { try { Add-Type -AssemblyName $asm -ErrorAction Stop } catch {} }
 $source = [System.IO.File]::ReadAllText($Script)
 $tok = $null; $perr = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tok, [ref]$perr)
@@ -52,6 +61,16 @@ function Start-Sleep {}
 function Get-ReinstallRecoveryLines { @('recovery') }
 function Read-Host { param($p) if ($global:Answers.Count -eq 0) { throw "unexpected prompt: $p" }; $v = $global:Answers.Dequeue(); if ($v -is [scriptblock]) { return (& $v) }; return $v }
 function Get-FileSha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
+# ---- safety net: on a real Windows PC nothing in this file may download, start or close a program ----
+# (on Linux these commands simply did not exist; on Windows an un-stubbed call would be real)
+function Invoke-WebRequest { throw 'the tests never use the network (Invoke-WebRequest was reached without a stand-in)' }
+function Invoke-RestMethod { throw 'the tests never use the network (Invoke-RestMethod was reached without a stand-in)' }
+function Start-BitsTransfer { throw 'the tests never use the network (Start-BitsTransfer was reached without a stand-in)' }
+function Start-Process {}
+function Stop-Process {}
+function Set-Clipboard {}
+# what is running on the tester's PC must not change a result: by default the tests see no running programs
+function Get-Process {}
 
 function Reset-State {
     $global:TestNotes = New-Object System.Collections.ArrayList
@@ -212,8 +231,10 @@ function Use-ReinstallStubs {
     Set-Item function:script:Get-AcFolder { $d = Join-Path $sandbox 'ac'; New-Item -ItemType Directory $d -Force | Out-Null; $d }
 }
 $origInstallCheck = ${function:Invoke-InstallCheck}; $origShow = ${function:Show-InstallVerification}; $origReg = ${function:Register-InstallVerification}
-T executed reinstall 'manual: success when only new folders exist' { Use-ReinstallStubs; [void](Use-ReinstallSandbox); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $true } finally { Remove-Item function:script:Get-ChildItem } }
-T executed reinstall 'manual: an old version folder left beside a new one is NOT a clean reinstall' { Use-ReinstallStubs; [void](Use-ReinstallSandbox @() @('version-old', 'version-new')); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $false } finally { Remove-Item function:script:Get-ChildItem } }
+# 'Remove-Item function:script:X' removes nothing on Windows (PowerShell 5.1 and 7.4), so the stand-in is removed by its plain name
+function Remove-DirTimes { Microsoft.PowerShell.Management\Remove-Item 'function:Get-ChildItem' -ErrorAction SilentlyContinue }
+T executed reinstall 'manual: success when only new folders exist' { Use-ReinstallStubs; [void](Use-ReinstallSandbox); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $true } finally { Remove-DirTimes } }
+T executed reinstall 'manual: an old version folder left beside a new one is NOT a clean reinstall' { Use-ReinstallStubs; [void](Use-ReinstallSandbox @() @('version-old', 'version-new')); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $false } finally { Remove-DirTimes } }
 T executed reinstall 'manual: stops before any instruction if the old install cannot be examined' {
     Use-ReinstallStubs; [void](Use-ReinstallSandbox); function Invoke-InstallCheck { throw 'cannot read' }; (Invoke-RobloxManualReinstall) -eq $false }
 T executed reinstall 'backup fails if a saved copy cannot be fingerprinted' {
@@ -234,9 +255,14 @@ function Use-StaffStubs($waitResult) {
     Set-Item function:script:Test-DownloadedRobloxInstaller { [PSCustomObject]@{ Found = $false; Ok = $false; Path = ''; Why = 'stub' } }
     Set-Item function:script:Start-Process { }
     Set-Item function:script:Start-Sleep { }
+    # the download-and-start step is a stand-in too: the tests must never fetch or start the real Roblox installer
+    Set-Item function:script:Start-AutoRobloxInstall { $global:AutoInstallCalls++; $true }; $global:AutoInstallCalls = 0
 }
-function Remove-StaffStubs { foreach ($f in 'Confirm-TypedAction', 'Get-Process', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller', 'Start-Process', 'Start-Sleep') { Remove-Item "function:script:$f" -ErrorAction SilentlyContinue } }
-$orig = @{}; foreach ($f in 'Confirm-TypedAction', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller') { $orig[$f] = (Get-Item "function:$f").ScriptBlock }
+# The shipped functions are put back after each of these tests. (The earlier 'Remove-Item function:script:X' removed nothing on
+# Windows, so the stand-ins stayed and the 'waiting needs 3 ready checks' test below ran against a stand-in instead of the real function.)
+$staffStubbed = @('Confirm-TypedAction', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller', 'Get-ReinstallExplanation', 'Request-SystemChange', 'Start-AutoRobloxInstall')
+$orig = @{}; foreach ($f in $staffStubbed) { $i = Get-Item "function:$f" -ErrorAction SilentlyContinue; if ($i) { $orig[$f] = $i.ScriptBlock } }
+function Remove-StaffStubs { foreach ($f in @($orig.Keys)) { Set-Item "function:script:$f" $orig[$f] } }
 T executed reinstall 'automatic (stubbed): success when the install finishes and verification passes' { Use-StaffStubs $true; [void](Use-ReinstallSandbox); try { (Invoke-RobloxReinstall) -eq $true } finally { Remove-StaffStubs } }
 T executed reinstall 'automatic (stubbed): an install that never finishes is NOT success, and STOP ends the run' { Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:Answers.Enqueue('STOP'); try { (Invoke-RobloxReinstall) -eq $false } finally { Remove-StaffStubs } }
 T executed reinstall 'automatic (stubbed): a check that throws after install returns failure' {
@@ -508,7 +534,7 @@ T executed upload 'one ZIP holds every file of this run, subfolders included, an
     $z = [System.IO.Compression.ZipFile]::OpenRead($zip); $n = @($z.Entries | ForEach-Object FullName | Sort-Object) -join ','; $z.Dispose()
     $n -eq 'FINDINGS-x.zip,history/h.json' }
 T executed upload 'an empty result is an error, not a success' { $src = Join-Path $sandbox 'empty'; New-Item -ItemType Directory $src -Force | Out-Null; try { New-UploadZip $src $sandbox; $false } catch { $true } }
-T static upload 'every tier is told to submit the ZIP and an unlisted recording' { $source -match "Drag it into the ow-submissions channel" -and $source -match 'set to UNLISTED' -and $source -notmatch 'Staff may ask for it' }
+T static upload 'every tier is told to submit the ZIP and an unlisted recording' { $source -match "Drag it into the ow-submissions channel" -and $source -match 'set it to UNLISTED' -and $source -notmatch 'Staff may ask for it' }
 T static tutorial 'the tutorial is gone' { $source -notmatch 'TierTutorial' }
 
 # ===================== round 4 =====================
@@ -768,8 +794,12 @@ T executed zips 'the upload zip is checked against the sealed zip' {
 T executed zips 'the upload zip does not recompress the already compressed evidence' {
     $pk = New-PackageFixture 'p13'
     $a = (Get-Item $pk.Zip).Length; $b = (Get-ChildItem (Join-Path $pk.Dir 'EVIDENCE_ZIPS') -Filter *.zip | Measure-Object Length -Sum).Sum
-    $z = [System.IO.Compression.ZipFile]::OpenRead($pk.Zip); $stored = @($z.Entries | Where-Object { $_.FullName -like '*.zip' } | Where-Object { $_.Length -ne $_.CompressedLength }).Count; $z.Dispose()
-    $stored -eq 0 }
+    # "not recompressed" = the entry is not smaller than the file. PowerShell 7 stores it byte for byte; Windows PowerShell 5.1
+    # (.NET Framework) wraps the same bytes in "stored" blocks, which adds 5 bytes per 64 KB block and never makes it smaller.
+    $z = [System.IO.Compression.ZipFile]::OpenRead($pk.Zip)
+    $inner = @($z.Entries | Where-Object { $_.FullName -like '*.zip' })
+    $stored = @($inner | Where-Object { $_.CompressedLength -lt $_.Length -or $_.CompressedLength -gt ($_.Length + 5 * ([math]::Ceiling($_.Length / 65535) + 1) + 16) }).Count; $z.Dispose()
+    $inner.Count -gt 0 -and $stored -eq 0 }
 T static zips 'both start and end collection pack all four folders, in the same order the names list them' { $m = [regex]::Matches($source, 'Pack-EvidenceZip \$dir ''artifacts\\(start|end)\\(Prefetch|Recent)'' ''(\d_[A-Za-z_]+\.zip)'''); (($m | ForEach-Object { $_.Groups[3].Value }) -join ',') -eq ((Get-EvidenceZipNames) -join ',') -and $m.Count -eq 4 }
 
 # ===================== ONE-ZIP LAYOUT (the default): evidence files stay loose inside the single package zip =====================
