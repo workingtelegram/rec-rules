@@ -1,4 +1,4 @@
-REC RULES V12.3.4 - TESTER NOTES
+REC RULES V12.3.5 - TESTER NOTES
 Fill this in while you test. Short answers are fine. Do not fix or tidy anything. Write what actually happened, even if it looks wrong.
 
 === ABOUT THE PC ===
@@ -30,14 +30,20 @@ Any step where you did not know what to do? Which one:
 Any step that asked for something you could not do? 
 Did the script ask for Malwarebytes at any point? (it should NOT) YES / NO
 Did you have to type anything the screen did not tell you to? 
-Did the PowerShell window show any result word (CLEAN, SUSPICIOUS, etc.)? (it should NOT) YES / NO
+Did the PowerShell window show any result word (COMPLIANT, REVIEW REQUIRED, etc.)? (it should NOT) YES / NO
 Result at the top of flags.txt (exact words): 
 Reasons listed under it: 
-Did it say CLEAN on a clean PC? YES / NO
+Did it say COMPLIANT on a clean PC? YES / NO
 Did the script finish by itself? YES / NO
+Was the run code at the end the same as at the start? YES / NO
+Tier 2 and 3: did the Roblox reinstall finish by itself? How many minutes did it take? 
+Tier 2 and 3: did the script make the Autoruns list by itself, or did a window open? 
+Which windows did the script ask you to show on camera? 
+Was your internet setting back afterwards? (type: netsh winhttp show proxy) 
 Did your PC feel slow at any time? When: 
 Was Roblox open when a check was running? 
 Did you get one AC-FINDINGS-<time>.zip on the Desktop? 
+Could you paste it in Discord with Ctrl+V? 
 
 === TEST D: GAME PERFORMANCE ===
 Same game / same server / same settings both times: YES / NO
@@ -50,6 +56,8 @@ Tool used to measure (PresentMon, Roblox FPS counter, etc.):
 Second screen plugged in during the match - what result: 
 Launcher installed - did the script block you? Did it let you continue after removal? 
 Pressed CANCEL at a prompt - what happened: 
+Typed STOP at a prompt - what happened, and did you get a zip: 
+Second virtual desktop during the match (Windows + Ctrl + D) - what result: 
 Closed the window halfway - what was left in AC-FINDINGS: 
 
 === ANYTHING ELSE ===

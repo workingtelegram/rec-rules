@@ -167,6 +167,7 @@ function Show-LoadingBar($label, $color, $steps = 24, $delayMs = 20) {
 # functions before the real commands) or change how they behave. Whatever would do that is removed for this run, reported later, and put back at
 # the end. Everything else the player set up in this window is left alone.
 # =========================================================================
+$global:PsNames = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')   # what PowerShell itself adds to a registry key; a real value can start with PS too
 $global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-AppxPackage Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Unregister-Event Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
 $global:ShadowRemoved = [System.Collections.ArrayList]::new()
 $global:ShadowNotes = [System.Collections.ArrayList]::new()
@@ -3047,6 +3048,7 @@ function FReadJumpLists {
 # ---------- analysis of the combined execution history ----------
 function FIsInstallerNoise([string]$p) {
     if ($p -match '(?i)\\Temp\\(.*\\)?Roblox(Player|Studio)(Installer|Launcher)[^\\]*\.exe$') { return $true }   # Roblox and this script both start it from there and remove it afterwards
+    if ($p -match '(?i)\\Temp\\RecAutoruns_\d{8}_\d{6}_\d+\\autorunsc64\.exe$') { return $true }                 # Microsoft Autoruns, started and removed by this script
     return ($p -match '(?i)\\(Installer|Package Cache|WinSxS|WindowsApps|SoftwareDistribution|\$Recycle\.Bin)\\' -or (FBase $p) -match '(?i)^(setup|install|installer|uninst|uninstall|unins\d+|update|updater|maintenancetool|vc_?redist([._].*)?|dxsetup|~.*)$' -or $p -match '(?i)\.tmp$' -or $p -match '(?i)\\Temp\\.*(_isdel|\.tmp|~nsu|\\nsx|\\is-)')
 }
 
@@ -7984,7 +7986,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.3'
+$global:ToolVersion = 'V12.3.5'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -13639,7 +13641,7 @@ function Get-RunHistory {
         if (-not (Test-Path $spec[1])) { continue }
         $p = Get-ItemProperty -Path $spec[1] -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        foreach ($pp in @($p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and $_.Name -ne 'MRUList' })) { $raw += [PSCustomObject]@{ Source = $spec[0]; Text = (([string]$pp.Value) -replace '\\1$', ''); Time = $null; Count = $null } }
+        foreach ($pp in @($p.PSObject.Properties | Where-Object { $_.Name -notin $global:PsNames -and $_.Name -ne 'MRUList' })) { $raw += [PSCustomObject]@{ Source = $spec[0]; Text = (([string]$pp.Value) -replace '\\1$', ''); Time = $null; Count = $null } }
     }
     $ua = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist'
     if (Test-Path $ua) {
@@ -13648,7 +13650,7 @@ function Get-RunHistory {
             if (-not (Test-Path $ck)) { continue }
             $p = Get-ItemProperty -Path $ck -ErrorAction SilentlyContinue
             if (-not $p) { continue }
-            foreach ($pp in @($p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' })) {
+            foreach ($pp in @($p.PSObject.Properties | Where-Object { $_.Name -notin $global:PsNames })) {
                 $name = Get-Rot13 $pp.Name; $t = $null; $cnt = $null
                 try { $b = [byte[]]$pp.Value; if ($b.Length -ge 68) { $cnt = [BitConverter]::ToInt32($b, 4); $ft = [BitConverter]::ToInt64($b, 60); if ($ft -gt 0) { $t = [datetime]::FromFileTime($ft) } } } catch {}
                 $raw += [PSCustomObject]@{ Source = 'UserAssist'; Text = $name; Time = $t; Count = $cnt }
@@ -15384,7 +15386,6 @@ function Write-MemoryReports([string]$work) {
 # =========================================================================
 $global:Ledger = @{}          # path (lower case) -> records { Path; Sha256; Stamp; Observation; When }
 $global:IdentityMarker = 'V12.3.1'
-$global:RecorderMarker = 'V12.3.3'
 $global:EvidenceData.ReadWriteEvidence = @()
 $global:EvidenceData.Modifications = @()
 # working data: what the read/write collector accepted and rejected, which files were not fingerprinted, and how every record was accounted for
@@ -16290,7 +16291,7 @@ function Invoke-StartCollection {
     Save-Text $dir '20_mui_cache' {
         $k = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache'
         if (Test-Path $k) {
-            (Get-ItemProperty -Path $k).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
+            (Get-ItemProperty -Path $k).PSObject.Properties | Where-Object { $_.Name -notin $global:PsNames } | ForEach-Object {
                 $exe = ($_.Name -split '\.(FriendlyAppName|ApplicationCompany)$')[0]
                 [PSCustomObject]@{ Entry = $_.Name; Value = $_.Value; SizeMB = SizeMB $exe }
             } | Sort-Object Entry
@@ -16301,7 +16302,7 @@ function Invoke-StartCollection {
         if (Test-Path $bam) {
             Get-ChildItem $bam -ErrorAction SilentlyContinue | ForEach-Object {
                 "path: $($_.Name)"
-                (Get-ItemProperty -Path $_.PSPath).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and $_.Value -is [byte[]] -and $_.Value.Length -ge 8 } | ForEach-Object {
+                (Get-ItemProperty -Path $_.PSPath).PSObject.Properties | Where-Object { $_.Name -notin $global:PsNames -and $_.Value -is [byte[]] -and $_.Value.Length -ge 8 } | ForEach-Object {
                     $ft = [BitConverter]::ToInt64($_.Value, 0); $when = ''; try { $when = [datetime]::FromFileTime($ft).ToString('yyyy-MM-dd HH:mm:ss') } catch {}
                     "  {0}  last run {1}" -f $_.Name, $when
                 }
@@ -18581,7 +18582,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.4 build 2026-12-06a'
+$global:BuildStamp = '12.3.5 build 2026-12-24a'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

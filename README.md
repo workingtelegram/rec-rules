@@ -1,35 +1,66 @@
-# REC Rules V12.3.4: testing
+# REC Rules V12.3.5: testing
 
-This repo is for testing only. Do not use this script to decide real matches yet.
+This repo is for testing only. Do not use this script to decide real matches yet: the full script has not been run as Administrator on a real PC (see "Still to be tested").
 
 ## Status
-- Automated tests: 182 passed in round 8 on Linux with PowerShell 7.4.6 (Windows calls simulated). Rounds 9 to 11 added result-label and reinstall tests that have not been run yet.
-- Results: CLEAN, SUSPICIOUS, CHEATS FLAGGED, RULE BROKEN, INCOMPLETE. They appear only in the findings package (top of flags.txt, FINAL_OUTCOME.txt), never in the PowerShell window.
-- NOT tested: Windows 10/11, Windows PowerShell 5.1, real Roblox, real launchers, the full script start to finish, or game performance (FPS).
-- That is what this testing is for.
+- Automated tests: 505 of 505 passed on Windows 11 with Windows PowerShell 5.1, and 505 of 505 with PowerShell 7.4.6. The results are in `docs/test_results.json`.
+- Practice runs on a real Windows 11 PC, without administrator rights and without starting a game: Tier 1, Tier 2 and Tier 3 went through all collection, report and ZIP steps. Upload size: about 2 MB (Tier 1) and 13 MB (Tier 2 and 3).
+- Results: COMPLIANT, REVIEW REQUIRED, INCOMPLETE or INVALID. They appear only in the findings package (top of flags.txt, FINAL_OUTCOME.txt), never in the PowerShell window.
+- What changed: see the top of `docs/CHANGELOG.md`.
+
+### Still to be tested
+- A whole run as Administrator, from the first question to the upload, in each tier.
+- The real delete and reinstall of Roblox, and the start of the installer from an Administrator window.
+- The checks that look at Roblox while a game is open, and the effect on FPS.
+- Windows 10.
 
 ## Before you start
 - Use a spare or clean Windows PC, not your main one.
-- This build changes the PC: Tiers 2 and 3 delete and reinstall Roblox and close unrecognised programs. Save your work first.
+- This build changes the PC: Tiers 2 and 3 delete and reinstall Roblox (Roblox Studio is in the same folder and goes too) and close unrecognised programs. Save your work first.
+- Sign in to Windows with an administrator account. If you type the password of another account at the Administrator question, the script stops, because it would look at the wrong account.
 - Check the script is unchanged. Expected SHA-256:
-  `3A112DF77C38F556EE624F95444C12DF6E8FE2E22C119CBFCD315491C13B6C32`
-  In PowerShell: `Get-FileHash .\recrules_v12.3.4.ps1`
+  `F217AFD3EE913B241AE2271AE5067A028F1EDEF729F4C854989C6475AC9CDA9D`
+  In PowerShell: `Get-FileHash .\recrules_v12.3.5.ps1`
 - Open `templates/REC-test-notes.txt` in Notepad and fill it in as you go. Write what actually happened, even if it looks wrong.
 
 ## How to run it
-1. Open Windows PowerShell **as Administrator**.
+1. Open Windows PowerShell **as Administrator** (the blue one, without "(x86)" in its name).
 2. Download the repo (Code > Download ZIP), extract it, and `cd` into the folder.
 3. `Set-ExecutionPolicy -Scope Process Bypass`
 4. `Get-ChildItem -Recurse | Unblock-File`
-5. Run the tests (Test 1), then `.\recrules_v12.3.4.ps1`
+5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.5.ps1`
 
-Separate test: `irm https://raw.githubusercontent.com/strafe45345/rec-rule-testing/main/recrules_v12.3.4.ps1 | iex`
+Separate test, straight from GitHub (works after `recrules_v12.3.5.ps1` has been uploaded there):
+`irm https://raw.githubusercontent.com/strafe45345/rec-rule-testing/main/recrules_v12.3.5.ps1 | iex`
 
-## Test 1: automated tests (about 5 minutes)
+Safer for real matches: open the file on GitHub, press `y` on the keyboard, and use the long commit code from the address bar instead of `main` in that link. That link always gives the same file, whatever is uploaded later.
+
+Every findings package holds the SHA-256 of the script that ran (00_MANIFEST.json and the custody log), also when it was started with `irm | iex`. If it is not the value above, the player ran something else.
+
+## What the player does
+1. Starts the recording, starts the script, types the tier, and answers YES.
+2. Shows the run code on the recording. The same code comes back at the end and is in the report.
+3. Tier 2 and 3: types REINSTALL. The script deletes Roblox, downloads the installer from Roblox, checks that Roblox signed it, starts it and waits until the install is complete.
+4. Joins the match when the script says so, shows Task Manager and the hidden icons by the clock once, and plays.
+5. After the match: leaves Roblox open and types DONE.
+6. Shows the codes, and sends the one AC-FINDINGS zip. The script has already copied it: Ctrl+V in Discord is enough.
+
+The player can type STOP at any question. Settings are then put back, and one zip is still made. This also happens when the script stops because of an error. When the window is closed, or the PC loses power, the internet and logging settings are put back at once or at the next start of the script.
+
+## For staff: steps on camera
+The script now reads these things by itself, puts them in the report, and shows a window on the recording only when a value is wrong or cannot be read: the Autoruns list, Device Manager, the Prefetch and Recent items folders, the program list, UAC, Core isolation, Defender exclusions and virtual desktops.
+
+To see a window every time, add its name to `$global:ShowOnCamera` near the top of the script, for example `@('Autoruns', 'Folders')`. The names are listed there. Changing the script changes its SHA-256, so write the new value in this README.
+
+For the Autoruns list the script downloads Microsoft's own command-line version, checks Microsoft's signature, and removes it afterwards. By starting, the player accepts Microsoft's licence for it: https://learn.microsoft.com/sysinternals/license-terms
+
+## Test 1: automated tests (about 1 to 3 minutes)
 1. Open Windows PowerShell 5.1 (the blue one).
 2. `Set-ExecutionPolicy -Scope Process Bypass`
 3. `.\tests\Test-RecRules-Fixes.ps1`
 4. Save the full output. Repeat in PowerShell 7 if installed.
+
+The tests use stand-ins. They do not download, install or close anything.
 
 ## Test 2: real runs
 Run Tier 1 first and send the results. Only then try Tier 2 and 3.
@@ -45,15 +76,16 @@ To see FPS, no download is needed: in Roblox press Shift+F5 and read the numbers
 
 ## Test 4: special cases (one at a time)
 - Displays: one screen, two screens, a screen plugged in mid-match.
+- Virtual desktops: a second one (Windows + Ctrl + D) during the match.
 - Launchers: install Bloxstrap or Fishstrap; it should block you until removed. Also try typing CANCEL at that prompt.
-- Failures: close the window halfway, press Ctrl+C, disconnect the network. Check what is left in AC-FINDINGS on the Desktop.
-- Reinstall: a normal run, then one with an old Roblox version folder left behind.
-- Tiers 2 and 3 now change the PC by default (reinstall, closing programs). Use a disposable VM or spare PC.
+- Failures: close the window halfway, press Ctrl+C, type STOP, disconnect the network. Check what is left in AC-FINDINGS on the Desktop, and that `netsh winhttp show proxy` shows the same as before.
+- Reinstall: a normal run, then one with an old Roblox version folder left behind, then one with Roblox Studio open.
+- Tiers 2 and 3 change the PC by default (reinstall, closing programs). Use a disposable VM or spare PC.
 
 ## What to send back
 1. Your filled-in REC-test-notes.txt
 2. Full output of the automated tests
-3. The AC-FINDINGS folder from each run (report, flags, outcome, ZIP, and any RUN-STOPPED-*.txt)
+3. The AC-FINDINGS zip from each run
 4. Screenshots of errors or confusing prompts
 5. FPS numbers with and without the script
 

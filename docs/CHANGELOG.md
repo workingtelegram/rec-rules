@@ -1,3 +1,54 @@
+# REC Rules V12.3.5: full review, installer fixed, fewer steps for the player (build 2026-12-24a)
+
+Tests: 505 of 505 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6. The same tests on the old script and the old test file: 282 of 285. Practice runs of all three tiers on a real PC went through to the ZIP. **Not run yet: the whole script as Administrator, the real reinstall, and the checks on an open game.**
+
+Roblox installer
+- Most likely cause of "it never finishes" (found in the code and in reports by other Roblox users, not repeated here): the installer was started with administrator rights. Roblox can then install in Program Files (x86), while the script waited for it in the player's own folder. The wait also could not recognise a downloaded installer by its name. The installer is now started as the player, and both places are looked at.
+- The wait looks at what really happens (is the installer still open, when was the last file written, is the install complete three times in a row) and stops early with the reason when the installer closes without installing. With a slow connection the player can give it 10 more minutes instead of starting again. A stalled download is broken off and tried again from the second address.
+- Leftovers of an "all users" install are removed too. Programs that hold files open are closed first. A failed attempt no longer leaves flags behind when the next one succeeds.
+- Logs and flag files are saved before the delete, with a list of anything that could not be copied, and are part of the upload.
+- In the manual route an early Enter only asks again and says what is still missing.
+
+Fewer steps for the player
+- Autoruns, Device Manager, the program list and the Prefetch / Recent items folders are read by the script into report files. A window is shown on camera only when something is wrong. Staff can switch each window back on with `$global:ShowOnCamera`.
+- Screens, virtual desktops, taskbar, Core isolation, the Store version of Roblox and launchers are checked at the very start, before anything is deleted.
+- The script closes Roblox itself, and puts the finished ZIP on the clipboard.
+- Typing STOP works at every question. A stopped or failed run still ends with one ZIP and with the settings put back.
+- A short run code is shown at the start and the end and is in the report, so a recording and a report can be matched.
+
+Settings are put back in more cases
+- Closing the window with the X puts back the internet lock, the logging setting and the trace. After a crash or a power cut the next start does it.
+- The 32-bit copy of the proxy setting is saved and put back as well. The player's own proxy and logging settings are restored as they were, on Windows in every language.
+
+Honest players were wrongly flagged by
+- Windows time corrections, Store apps, USB disks, graphics and RGB drivers, Roblox Studio files, old debugger records, normal firewall changes, clean copies of Windows files in memory, a web-design folder named "Bootstrap", and several more. All fixed.
+- Windows set to Turkish, Thai, Arabic and other regions, where dates and letters were read wrongly.
+- Two reports of the same finding with a different class, and real event records that were called "disagree".
+
+Cheaters could get past
+- Failed checks that looked like passed ones. A basic check that cannot be read now makes the result INCOMPLETE.
+- Trust based on a word anywhere in a certificate, a folder or a file name. A maker is now recognised by the signer's own name.
+- Checks that stopped at a limit without saying so (browser history, Roblox logs, programs, files unpacked from archives).
+- A second screen that was there when the match began, a program that ran only for a moment, a local server on another address, and gaps in the live watch. All are now seen or reported.
+- The one-desktop rule was never really measured. It is now.
+- The flag check follows Roblox's list of allowed flags (September 2025) and also reads the game's own flag cache.
+
+Live watch
+- Rewritten. It looks at the screens first, keeps the start time and fingerprint of short-lived programs, and reports every gap. In a 30-second trial the longest pause between two looks was 1.7 seconds.
+
+Evidence
+- The SHA-256 of the script that ran is in the manifest and the custody log, also with `irm | iex`.
+- The start fingerprint is compared with the one shown on camera. The outcome is the same in every report. Files that are in use, have very long names or cannot be written are named, and the package is still finished.
+- Another folder is used when the Desktop is blocked or on a drive that is not connected.
+
+Limits and choices
+- The script stops when the window belongs to another Windows account than the one signed in, because it would check the wrong account.
+- It does not run in the 32-bit PowerShell or in a window that was already used for another version.
+- Roblox's own protection does not let other programs list the files it has loaded. That is noted and does not count against the player.
+
+Tests
+- 220 new tests. The tests no longer download anything, leave nothing behind in the window or on the Desktop, put every replaced function back after each test, and can be split over several windows (`-Part 1/6`).
+
 # REC Rule V12.3.4: L2 speed, evidence kept in one zip, clearer results
 - Also in this build: the Roblox REINSTALL confirmation no longer ends the run on a typo. It accepts REINSTALL in any case, asks again on anything else, and only CANCEL stops. The browser-reinstall prompt stops only on n, no or cancel.
 

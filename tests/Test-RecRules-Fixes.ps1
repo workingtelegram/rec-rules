@@ -1,4 +1,4 @@
-﻿# Regression tests for this round of fixes to REC Rule V12.3.3.
+﻿# Regression tests for the REC Rules script (V12.3.5).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -48,6 +48,8 @@ function T([string]$Kind, [string]$Group, [string]$Name, [scriptblock]$Body) {
     }
     $ok = $false; $msg = ''; $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try { Reset-State; $r = & $Body; $ok = ($r -is [bool] -and $r); if (-not $ok) { $msg = "returned: $r" } } catch { $msg = $_.Exception.Message }
+    # a stand-in that a test put in place of a shipped function never reaches the next test, whatever the order
+    foreach ($n in @($script:Shipped.Keys)) { if (-not [object]::ReferenceEquals((Get-Item "function:$n").ScriptBlock, $script:Shipped[$n])) { Set-Item "function:script:$n" $script:Shipped[$n]; $script:Shipped[$n] = (Get-Item "function:$n").ScriptBlock } }
     [void]$script:Results.Add([PSCustomObject]@{ Kind = $Kind; Group = $Group; Name = $Name; Passed = $ok; Message = $msg; Ms = [int]$clock.ElapsedMilliseconds })
 }
 
@@ -88,6 +90,11 @@ function Update-CloseUndo {}
 function Invoke-DesktopOpen { $global:DesktopOpened += @([string]$args[0]); return $false }
 # what is running on the tester's PC must not change a result: by default the tests see no running programs
 function Get-Process {}
+# the reports folder of every test is in the sandbox: the Desktop of the person who runs the tests is never used
+function Get-AcFolder { $d = Join-Path $sandbox 'ac'; New-Item -ItemType Directory $d -Force | Out-Null; $d }
+# the functions that some helpers below replace for the whole file; T puts them back after every test
+$script:Shipped = @{}
+foreach ($n in @('Assert-SingleDisplay', 'Test-SecurityRules', 'Get-SystemStateLines', 'Assert-SingleDesktop', 'Assert-TaskbarVisible', 'Assert-NoStoreRoblox', 'Invoke-InstallCheck', 'Show-InstallVerification', 'Register-InstallVerification', 'Get-AcFolder', 'Get-ReinstallExplanation', 'Confirm-TypedAction', 'Request-SystemChange', 'Remove-FolderSafely', 'Wait-RobloxInstalled', 'Test-DownloadedRobloxInstaller', 'Start-AutoRobloxInstall') + @($top | Where-Object { $_.Name -like 'Step-*' } | ForEach-Object { $_.Name })) { $script:Shipped[$n] = (Get-Item "function:$n").ScriptBlock }
 
 function Reset-State {
     $global:TestNotes = New-Object System.Collections.ArrayList
@@ -1315,7 +1322,8 @@ T executed libhistory 'a program from a USB stick that was pulled out is reporte
     . $lib; New-LibContext; FInit
     [void](FAnalyzeExec @([PSCustomObject]@{ Source = 'BAM'; Path = '\Device\HarddiskVolume9\tool.exe'; Time = (Get-Date).AddHours(-1); Detail = '' }) 14); @(Get-LibTitles) -like '*drive that is not connected now*' | ForEach-Object { return $true } }
 T executed libhistory 'the Roblox installer that this script removes is not reported as a deleted program' {
-    . $lib; (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\Roblox\RobloxPlayerInstaller_A1\RobloxPlayerInstaller.exe') -and (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\RobloxPlayerInstaller (1).exe') -and -not (FIsInstallerNoise 'C:\Users\a\Downloads\RobloxCheat.exe') }
+    . $lib; (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\Roblox\RobloxPlayerInstaller_A1\RobloxPlayerInstaller.exe') -and (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\RobloxPlayerInstaller (1).exe') -and -not (FIsInstallerNoise 'C:\Users\a\Downloads\RobloxCheat.exe') -and
+    (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\RecAutoruns_20261224_030000_1234\autorunsc64.exe') -and -not (FIsInstallerNoise 'C:\Users\a\Downloads\RecAutoruns_20261224_030000_1234\autorunsc64.exe') -and -not (FIsInstallerNoise 'C:\Users\a\AppData\Local\Temp\RecAutoruns_x\tool.exe') }
 
 T executed libdefender 'several Defender records about one file are one threat; bundled software is not called a threat' {
     . $lib; New-LibContext; $n = Get-Date; function Test-Path { $false }; function Get-MpPreference { throw 'no' }; function Get-MpThreat {}; function Get-MpThreatDetection {}
@@ -1643,7 +1651,7 @@ T executed refresh 'when the findings zip cannot be written the reports go into 
     $z = Save-PackageZip $w $sandbox '1'; $z -like '*-REPORTS.zip' -and $global:FindingsZip -eq $z -and $script:packed -contains 'x.txt' -and (Get-Content (Join-Path $w 'FINAL_OUTCOME.txt') -Raw) -match 'INCOMPLETE' }
 T executed refresh 'when the Desktop cannot be used, another folder is used and the player is told where' {
     $keep = $env:PUBLIC; $global:AcFolder = $null; $env:PUBLIC = Join-Path $sandbox 'public'; New-Item -ItemType Directory $env:PUBLIC -Force | Out-Null
-    $src = ${function:Get-AcFolder}.ToString() -replace '\[string\]\[Environment\]::GetFolderPath\(''Desktop''\)', '''Z:\no such place'''; Set-Item 'function:local:Get-AcFolder' ([scriptblock]::Create($src))
+    $src = @($top | Where-Object { $_.Name -eq 'Get-AcFolder' })[0].Body.GetScriptBlock().ToString() -replace '\[string\]\[Environment\]::GetFolderPath\(''Desktop''\)', '''Z:\no such place'''; Set-Item 'function:local:Get-AcFolder' ([scriptblock]::Create($src))
     try { $f = Get-AcFolder; $f -eq (Join-Path $env:PUBLIC 'AC-FINDINGS') -and (Test-Path -LiteralPath $f) -and @(Get-ChildItem -LiteralPath $f).Count -eq 0 -and (Get-AcPlace) -match 'public' -and ($global:TestNotes -join ' ') -match 'Desktop could not be used' } finally { $env:PUBLIC = $keep; $global:AcFolder = $null } }
 
 function New-Snap([hashtable]$More = @{}) { $s = @{ Label = 'x'; Time = Get-Date; Drivers = @{}; Services = @{}; Pnp = @{}; Pf = @{}; Run = @{}; Tasks = @{}; Certs = @{}; Hosts = 'h'; Displays = 1; VDesk = 1; Procs = @{}; ProcList = @(); Usn = $null; Vpn = @{}; Failed = @(); WinHttpProxy = 'a'; UserProxy = 'b' }; foreach ($k in $More.Keys) { $s[$k] = $More[$k] }; return $s }
@@ -2103,6 +2111,10 @@ T executed launchers 'a folder is not called a launcher because its name ends in
     foreach ($p in 'Newstrap\Settings.json', 'Oddstrap\Oddstrap.exe', 'Plain\Settings.json', 'Plain\State.json', 'Two\Settings.json') { [IO.File]::WriteAllText((Join-Path $r $p), '{}') }; function Get-ThirdPartyLauncherNames { @('Bloxstrap') }
     ((Find-UnlistedLauncherFolders @($r) | Sort-Object) -join ',') -eq 'Newstrap,Oddstrap,Plain' }
 T static launchers 'the tests leave no stand-in in the window they were started from' { ([IO.File]::ReadAllText($PSCommandPath) -split "`n" | Where-Object { $_ -match '^\s*(T |function |\$|foreach).*function:?\s?global:' -and $_ -notmatch "T static launchers" }).Count -eq 0 }
+
+T static version 'every place in the script gives the same version' {
+    $v = [regex]::Match($source, "(?m)^\`$global:ToolVersion = 'V([\d.]+)'").Groups[1].Value; $all = @([regex]::Matches($source, "(?m)^\`$global:HelperBuild = 'V([\d.]+)'|public const string Build = `"V([\d.]+)`"|^\`$global:BuildStamp = '([\d.]+) build") | ForEach-Object { $_.Groups[1].Value + $_.Groups[2].Value + $_.Groups[3].Value })
+    $file = [regex]::Match((Split-Path -Leaf $Script), '^recrules_v([\d.]+)\.ps1$').Groups[1].Value; $v -and $all.Count -ge 9 -and @($all | Where-Object { $_ -ne $v }).Count -eq 0 -and (-not $file -or $file -eq $v) }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
