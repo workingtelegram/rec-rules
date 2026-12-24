@@ -27,8 +27,8 @@ $libTree = [System.Management.Automation.Language.Parser]::ParseInput($libText, 
 # load the shipped functions (top level of the script only)
 $top = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] })
 foreach ($f in $top) { . ([scriptblock]::Create($f.Extent.Text)) }
-foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in @('FRun', 'FInit', 'FUserFolders', 'FCloudOnly', 'FWaitForRobloxIdle', 'FRobloxIsOpen', 'FYieldToRoblox', 'FBudgetUsed', 'FPartial', 'FSha') })) { . ([scriptblock]::Create($f.Extent.Text)) }
-foreach ($a in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -in '$global:FUserRx', '$global:FWinDir', '$global:FWinOwned' })) { . ([scriptblock]::Create($a.Extent.Text)) }
+foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in @('FRun', 'FTrusted', 'FInit', 'FUserFolders', 'FCloudOnly', 'FWaitForRobloxIdle', 'FRobloxIsOpen', 'FYieldToRoblox', 'FBudgetUsed', 'FPartial', 'FSha') })) { . ([scriptblock]::Create($f.Extent.Text)) }
+foreach ($a in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -in '$global:FTrustedSignerRx', '$global:FUserRx', '$global:FWinDir', '$global:FWinOwned' })) { . ([scriptblock]::Create($a.Extent.Text)) }
 # the script's own constant tables
 function Import-Assignment([string]$left) {
     foreach ($a in @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq $left })) { . ([scriptblock]::Create($a.Extent.Text)) }
@@ -55,6 +55,8 @@ $savedTemp = $env:TEMP
 $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('recfix_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 $savedLocal = $env:LOCALAPPDATA; $savedPf = $env:ProgramFiles; $savedPf86 = ${env:ProgramFiles(x86)}
+# from here to the end in one 'try': when the tests are stopped with Ctrl+C the folders of this window are put back too
+try {
 
 # ---- Windows-facing calls are stubbed ----
 function Write-Host {}
@@ -253,7 +255,10 @@ $origInstallCheck = ${function:Invoke-InstallCheck}; $origShow = ${function:Show
 # 'Remove-Item function:script:X' removes nothing on Windows (PowerShell 5.1 and 7.4), so the stand-in is removed by its plain name
 function Remove-DirTimes { Microsoft.PowerShell.Management\Remove-Item 'function:Get-ChildItem' -ErrorAction SilentlyContinue }
 T executed reinstall 'manual: success when only new folders exist' { Use-ReinstallStubs; [void](Use-ReinstallSandbox); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $true } finally { Remove-DirTimes } }
-T executed reinstall 'manual: an old version folder left beside a new one is NOT a clean reinstall' { Use-ReinstallStubs; [void](Use-ReinstallSandbox @() @('version-old', 'version-new')); Use-DirTimes; try { $global:Answers.Enqueue(''); (Invoke-RobloxManualReinstall) -eq $false } finally { Remove-DirTimes } }
+T executed reinstall 'manual: an old version folder left beside a new one is NOT a clean reinstall' { Use-ReinstallStubs; [void](Use-ReinstallSandbox @() @('version-old', 'version-new')); Use-DirTimes; try { 1..8 | ForEach-Object { $global:Answers.Enqueue('') }; (Invoke-RobloxManualReinstall) -eq $false -and (@($global:Findings | ForEach-Object { $_.Title }) -join '|') -match 'was not fully removed' } finally { Remove-DirTimes } }
+T executed reinstall 'manual: pressing Enter before the installer is finished only asks again' {
+    Use-ReinstallStubs; $vf = Use-ReinstallSandbox @() @('version-old'); Use-DirTimes; function Remove-Old { [IO.Directory]::Delete((Join-Path $vf 'version-old')) }
+    try { $global:Answers.Enqueue(''); $global:Answers.Enqueue({ Remove-Old; '' }); $global:Answers.Enqueue({ [void][IO.Directory]::CreateDirectory((Join-Path $vf 'version-new')); '' }); (Invoke-RobloxManualReinstall) -eq $true -and $global:Answers.Count -eq 0 } finally { Remove-DirTimes } }
 T executed reinstall 'manual: stops before any instruction if the old install cannot be examined' {
     Use-ReinstallStubs; [void](Use-ReinstallSandbox); function Invoke-InstallCheck { throw 'cannot read' }; (Invoke-RobloxManualReinstall) -eq $false }
 T executed reinstall 'backup fails if a saved copy cannot be fingerprinted' {
@@ -497,9 +502,8 @@ T executed review 'an allowed-list hit reads as staff review in the rule results
 # ===================== audit round: verified bugs =====================
 # earlier sections replace these two with empty stand-ins, so the shipped versions are loaded again
 foreach ($f in @($top | Where-Object { $_.Name -in 'Stop-SessionGuard', 'Assert-SingleDisplay' })) { . ([scriptblock]::Create($f.Extent.Text)) }
-function Use-NoDisplaySources { $global:NativeOk = $false; function global:Add-Type {}; function global:Get-CimInstance { throw 'WMI unavailable' } }
-function Clear-GlobalStubs { foreach ($n in 'Add-Type', 'Get-CimInstance') { Microsoft.PowerShell.Management\Remove-Item "function:global:$n" -ErrorAction SilentlyContinue } }
-T executed display 'when nothing can count the displays the answer is 0 (unknown), not 1' { try { Use-NoDisplaySources; function Get-FormsScreens { @() }; (Get-ActiveDisplayCount) -eq 0 } finally { Clear-GlobalStubs } }
+T executed display 'when nothing can count the displays the answer is 0 (unknown), not 1' {
+    $global:NativeOk = $false; function Add-Type {}; function Get-CimInstance { throw 'WMI unavailable' }; function Get-FormsScreens { @() }; (Get-ActiveDisplayCount) -eq 0 }
 T executed display 'WMI is not queried when Windows display paths answer' {
     class RecNative { static [object] DisplayPaths() { return @(1, 2) } }
     $global:NativeOk = $true; $global:Wmi = 0; function Get-CimInstance { $global:Wmi++ }
@@ -642,7 +646,7 @@ T executed upload 'one ZIP holds every file of this run, subfolders included, an
     $zip = New-UploadZip $src (Join-Path $sandbox 'up')
     $z = [System.IO.Compression.ZipFile]::OpenRead($zip); $n = @($z.Entries | ForEach-Object FullName | Sort-Object) -join ','; $z.Dispose()
     $n -eq 'FINDINGS-x.zip,history/h.json' }
-T executed upload 'an empty result is an error, not a success' { $src = Join-Path $sandbox 'empty'; New-Item -ItemType Directory $src -Force | Out-Null; try { New-UploadZip $src $sandbox; $false } catch { $true } }
+T executed upload 'an empty result is an error, not a success' { $src = Join-Path $sandbox 'empty'; New-Item -ItemType Directory $src -Force | Out-Null; try { New-UploadZip $src $sandbox; $false } catch { $_.Exception.Message -match '(?i)\bno\b.*\bfile|empty|nothing' } }
 T static upload 'every tier is told to submit the ZIP and an unlisted recording' { $source -match "Drag it into the ow-submissions channel" -and $source -match 'set it to UNLISTED' -and $source -notmatch 'Staff may ask for it' }
 T static tutorial 'the tutorial is gone' { $source -notmatch 'TierTutorial' }
 
@@ -879,7 +883,7 @@ T executed zips 'simulated whole package: seal, then post-seal check passes for 
     $out = Join-Path $sandbox 'p10out'; New-Item -ItemType Directory $out -Force | Out-Null
     Invoke-PostSealCheck $pk.Zip $out 'T'
     $t = (Get-Content (Join-Path $out 'QUALITY-CHECK-T.txt')) -join "`n"
-    $t -match 'Result: 0 problem' -and ($t -split "`n" | Where-Object { $_ -like '`[OK`] 1_PREFETCH*' }).Count -ge 0 -and $t -match '\[OK\] 3_PREFETCH_at_END.zip: 12 file' }
+    $t -match 'Result: 0 problem' -and $t -match '\[OK\] 1_PREFETCH' -and $t -match '\[OK\] 3_PREFETCH_at_END.zip: 12 file' }
 T executed zips 'simulated whole package: a damaged evidence zip is caught by the post-seal check and named in the report' {
     $pk = New-PackageFixture 'p11'
     $eh = Get-ZipEntryHashes $pk.Zip
@@ -1117,7 +1121,7 @@ T executed bugs 'Windows keeps no list with one virtual desktop, so a place with
     $global:NativeOk = $false; function Test-Path { $true }; function Get-ItemProperty { param($LiteralPath, $ErrorAction) [PSCustomObject]@{ Other = 1 } }; $one = Get-VirtualDesktopCount
     function Test-Path { $false }; $one -eq 1 -and $null -eq (Get-VirtualDesktopCount) }
 T executed bugs 'firewall: "no matching rules" means zero rules, not a failed read' {
-    function Get-NetFirewallRule { throw 'No matching MSFT_NetFirewallRule objects found by CIM query for instances of the root/standardcimv2/MSFT_NetFirewallRule class' }
+    function Get-NetFirewallRule { throw (New-Object System.Management.Automation.ErrorRecord ((New-Object Exception 'No matching MSFT_NetFirewallRule objects found by CIM query'), 'CmdletizationQuery_NotFound,Get-NetFirewallRule', 'ObjectNotFound', $null)) }
     Scan-FirewallRules 'T'; $n = $global:TestNotes -join ' '
     $n -match '0 enabled outbound block rule\(s\) read' -and $n -notmatch 'could not read' }
 T executed bugs 'firewall: a real read error is still reported as a failure' {
@@ -1699,7 +1703,7 @@ T static restart 'values from an earlier run in the same window are cleared at t
 function New-EndingAsync { $a = [PSCustomObject]@{}; $a | Add-Member ScriptProperty IsCompleted { $global:Polls++; $global:Polls -ge 2 }; return $a }
 function Stop-FakeGuard([scriptblock]$More) { Set-FakeGuard (New-EndingAsync); . $More; $global:Collectors = [ordered]@{}; $global:Polls = 0; Stop-SessionGuard }
 T executed watch 'a minute of the match that nobody watched is a gap; the same pause before the match is only shown' {
-    $n = Get-Date; $global:MatchStart = $n.AddMinutes(-20); $global:MatchEnd = $n
+    $n = Get-Date; $global:MatchStart = $n.AddMinutes(-20); $global:MatchEnd = $n; $global:RuleChecked = @{}
     Stop-FakeGuard { [void]$global:GuardCtl.Gaps.Add(@($n.AddMinutes(-40), $n.AddMinutes(-30))) }; $before = $global:Collectors.Contains('Session monitoring')
     Stop-FakeGuard { [void]$global:GuardCtl.Gaps.Add(@($n.AddMinutes(-10), $n.AddMinutes(-8.5))) }
     -not $before -and $global:Collectors['Session monitoring'].State -eq 'Failed' -and (Outcome) -eq 'INCOMPLETE' -and (Get-Titles) -match 'did not run for 20 seconds' }
@@ -1847,7 +1851,13 @@ T executed mouse 'a mouse watch without a result is not counted as complete; cli
     class RecMouse { static [object[]]$Answer = @(); static [object[]] Stop() { return [RecMouse]::Answer } }
     function Get-ProcTable {}; $global:MouseWatchOn = $true; Stop-MouseWatch; $none = $global:Collectors['Process input: injected-mouse monitor'].State
     [RecMouse]::Answer = @('S|60|100|5', 'FG|77|5|10:00|10:01'); $global:MatchRobloxPids = @(77); $global:MouseWatchOn = $true; Stop-MouseWatch; $global:MatchRobloxPids = @()
-    $none -eq 'Partially Completed' -and (Get-Titles) -match 'while Roblox was the active window' }
+    $first = $none -eq 'Partially Completed' -and (Get-Titles) -match 'while Roblox was the active window'; $global:Findings.Clear(); $global:FindingKeys = @{}
+    $t0 = (Get-Date).Date.AddHours(9); $global:InjectedTimes = New-Object System.Collections.ArrayList; $global:MatchStart = $t0; $global:MatchEnd = $t0.AddHours(1)
+    [RecMouse]::Answer = @('S|60|100|5|x|y', 'FG|77|5', 'FG|5|1', ('M|77|{0:yyyy-MM-dd HH:mm:ss}' -f $t0.AddMinutes(3)), ('M|5|{0:yyyy-MM-dd HH:mm:ss}' -f $t0.AddMinutes(4)), ('M|77|{0:yyyy-MM-dd HH:mm:ss}' -f $t0.AddMinutes(20)))
+    $global:MatchRobloxPids = @(77); $global:MouseWatchOn = $true; Stop-MouseWatch; $global:MatchRobloxPids = @(); $f = @($global:Findings | Where-Object { $_.Title -match 'while Roblox was the active' })[0]
+    $s = @([PSCustomObject]@{ Time = $t0.AddMinutes(1); Path = 'C:\a\x.exe' }, [PSCustomObject]@{ Time = $t0.AddMinutes(4); Path = 'C:\a\x.exe' }); $l = Test-Level3 $s @($global:InjectedTimes) '' 180 'C:\a\x.exe'
+    $q = @([PSCustomObject]@{ Time = $t0.AddSeconds(59); Path = 'C:\a\x.exe' }, [PSCustomObject]@{ Time = $t0.AddSeconds(61); Path = 'C:\a\x.exe' }); $two = Test-Level3 $q @([PSCustomObject]@{ Time = $t0.AddMinutes(1) }) '' 180 'C:\a\x.exe'
+    $first -and $global:InjectedTimes.Count -eq 2 -and $f.Time -eq $t0.AddMinutes(20) -and $f.Detail -match 'in 2 separate minute' -and $l.Qualifies -and $l.Linked.Count -eq 1 -and -not $two.Qualifies -and $two.SightingMinutes -eq 1 }
 
 # ===================== the script does the steps itself (camera steps, waits, start and end) =====================
 Import-Assignment '$global:StoppedByPlayer'
@@ -1982,6 +1992,118 @@ T executed fps 'the old FPS limit comes back without a question, a player withou
     $global:OldRobloxFpsCap = 300; Invoke-FpsUncap; $global:OldRobloxFpsCap = -1; Invoke-FpsUncap; $a = "$($script:set)/$($script:ch)"; $global:OldRobloxFpsCap = $null; $global:Answers.Enqueue(''); Invoke-FpsUncap; $b = "$($script:set)/$($script:ch)"
     $global:Answers.Enqueue('60'); $global:Answers.Enqueue('360'); Invoke-FpsUncap; $a -eq '300/1' -and $b -eq '300/1' -and "$($script:set)" -eq '300 360' }
 
+# ===================== event logs, links between records, small checks (report C08) =====================
+T executed fileref 'the file is found when Defender names several things, and temporary programs count as programs' {
+    (Get-FileRef 'file:_C:\d\tool.exe; process:_pid:1234') -eq 'C:\d\tool.exe' -and (Get-FileRef 'C:\d\a.exe; file:_C:\d\b.exe') -eq 'C:\d\a.exe' -and (Get-FileRef 'C:\Temp\loader.tmp') -eq 'C:\Temp\loader.tmp' -and $null -eq (Get-FileRef 'C:\Temp\readme.txt') }
+function New-LinkRec($kind, $log, $min, $file = 'C:\d\x1.exe') { [PSCustomObject]@{ Time = $script:lt.AddMinutes($min); TimeUtc = $script:lt; Log = $log; EventId = 1; RecordId = 1; Kind = $kind; File = $file; Leaf = 'x1.exe'; Detail = '' } }
+T executed links 'a program that is started every day is still linked to the minute in which it was flagged; two different files are not' {
+    $script:lt = (Get-Date).Date; $r = @((New-LinkRec 'Process created' 'Security' -3000), (New-LinkRec 'Process created' 'Security' 0), (New-LinkRec 'Defender detection' 'Defender' 1), (New-LinkRec 'Process created' 'Security' 40), (New-LinkRec 'Process created' 'Security' 2000))
+    $a = @(Get-Links $r 900); $b = @(Get-Links @((New-LinkRec 'Process created' 'Security' 0 'C:\other\x1.exe'), (New-LinkRec 'Defender detection' 'Defender' 1)) 900); $c = @(Get-Links @((New-LinkRec 'Process created' 'Security' 0), (New-LinkRec 'Defender detection' 'Defender' 16)) 900)
+    $a.Count -eq 1 -and $a[0].Strength -eq 'stronger' -and $a[0].SpanSec -eq 60 -and $a[0].Records.Count -eq 2 -and $b.Count -eq 0 -and $c.Count -eq 0 }
+function New-Pe([int]$id, [hashtable]$fields, [string]$prov = '') { $x = New-EvRec $id $fields (Get-Date).AddMinutes(-3) $script:rid 'x'; $script:rid++; $x | Add-Member Provider $prov; $x | Add-Member TimeUtc (Get-Date); $x | Add-Member Computer ''; $x | Add-Member XmlTruncated $false; $x }
+$corrStubs = { $script:rid = 1; $script:pe = @{}; $global:EventRecords = New-Object System.Collections.ArrayList; $global:Links = New-Object System.Collections.ArrayList; $global:LogStatus = @{}; $global:DupConflicts = @(); $global:DupEvents = 0
+    function Get-Parsed($k, $l, $i, $d, $m, $lv, $Skip) { if ($script:pe.ContainsKey($k)) { $script:pe[$k] } }; function Get-EventLogRecords {}; function Get-SchemaNotes {}; function Get-EffectiveScanMode { 'Standard' }; function Add-TL {}; function Add-RecordOnce($r, $list) { [void]$list.Add($r); $true } }
+T executed eventlog 'all parts of this script''s own text are left out, also the parts that do not name it; what the player ran is shown once' {
+    . $corrStubs; $raw = { param($id, $txt, $prc, $at) [PSCustomObject]@{ Properties = @(1, 1, $txt, $id, '' | ForEach-Object { [PSCustomObject]@{ Value = $_ } }); ProcessId = $prc; TimeCreated = $at } }
+    $all = @((& $raw 'own' 'REC Rules' 5 (Get-Date).AddDays(-1)), (& $raw 'own' 'only code' 5 (Get-Date).AddDays(-1)), (& $raw 'now' 'more code' $PID (Get-Date)), (& $raw 'liar' '# REC Rules' 6 (Get-Date)), (& $raw 'bad' 'SendInput' 7 (Get-Date)))
+    function Get-EventLogRecords { $all }; function Get-Parsed($k, $l, $i, $d, $m, $lv, $Skip) { if ($k -eq 'PowerShell') { foreach ($e in $all) { if (-not (& $Skip $e)) { New-Pe 4104 @{ ScriptBlockId = $e.Properties[3].Value; ScriptBlockText = $e.Properties[2].Value; MessageNumber = '1'; MessageTotal = '1'; Path = '' } } } } }
+    Scan-EventCorrelation; $t = @($global:Findings | Where-Object { $_.Title -match 'script block' } | ForEach-Object { $_.Detail }) -join "`n"; @($global:Findings).Count -eq 2 -and $t -match 'id liar;' -and $t -match 'id bad;.*SendInput' }
+T executed eventlog 'firewall changes are read with the numbers of Windows 11 too; only rules that block something become a flag' {
+    . $corrStubs; $p = 'C:\Users\a\AppData\Local\Temp\x.exe'; $script:pe['Firewall'] = @((New-Pe 2097 @{ RuleName = 'q'; ApplicationPath = 'C:\Users\a\AppData\Local\Roblox\Versions\v\RobloxPlayerBeta.exe'; Action = '2'; ModifyingApplication = 'C:\Windows\System32\svchost.exe' }), (New-Pe 2099 @{ RuleName = 'w'; ApplicationPath = $p; Action = '3'; ModifyingApplication = $p })
+        (New-Pe 2052 @{ RuleName = 'e'; ModifyingApplication = 'C:\ProgramData\Microsoft\Windows Defender\Platform\4\MsMpEng.exe' }), (New-Pe 2004 @{ RuleName = 'r'; ApplicationPath = 'C:\x\y.exe'; Action = '2'; ModifyingApplication = 'C:\Program Files\Z\z.exe' }), (New-Pe 2004 @{ RuleName = 't'; ApplicationPath = 'C:\x\y.exe'; Action = '2'; ModifyingApplication = 'C:\Program Filesx\z.exe' }))
+    Scan-EventCorrelation; $t = @($global:Findings | ForEach-Object { $_.Title + $_.Detail }) -join "`n"; @($global:Findings).Count -eq 2 -and $t -match "Firewall rule added that blocks[^\n]*rule 'q'" -and $t -match "rule 't'" -and $global:EventRecords.Count -eq 3 }
+T executed eventlog 'refused files, several files in one Defender record, and crash names in any language are read' {
+    . $corrStubs; $script:pe['CodeIntegrity'] = @(New-Pe 3033 @{ FileNameBuffer = 'C:\q\bad.dll'; ProcessNameBuffer = 'C:\q\app.exe'; ValidatedPolicy = '1' }); $script:pe['Defender'] = @(New-Pe 1116 @{ 'Threat Name' = 'T'; Path = 'file:_C:\d\a.exe; file:_C:\d\b.exe; process:_pid:12' })
+    $c = New-Pe 1026 @{} '.NET Runtime'; $c.Positional = @("Anwendung: tool.exe`nFrameworkversion: v4"); $script:pe['Application'] = @($c); Scan-EventCorrelation; ((@($global:EventRecords | ForEach-Object { $_.Leaf }) | Sort-Object) -join ',') -eq 'a.exe,b.exe,bad.dll,tool.exe' -and ($global:EventRecords | Where-Object { $_.Leaf -eq 'bad.dll' }).Detail -match 'app\.exe' }
+T executed process 'a list of programs that comes back empty is a list that could not be read' {
+    function Get-Process {}; function Get-CimInstance {}; function tasklist {}; $r = Get-ProcSources; Measure-Step 'Process consistency (x)' { function Start-Sleep {}; Scan-ProcessConsistency 'x' }; $null -eq $r.GP -and $null -eq $r.CIM -and $null -eq $r.TL -and (Outcome) -eq 'INCOMPLETE' }
+T executed process 'a program that only has the name of a Windows tool is not taken for one of this script''s helpers' {
+    $now = Get-Date; $mk = { param($p) @{ GP = @{ 900 = [PSCustomObject]@{ Name = 'conhost'; Path = $p; Start = $now.AddMinutes(-1) } }; CIM = @{ 901 = [PSCustomObject]@{ Name = 'x.exe'; Path = 'C:\x.exe'; PPID = 4; Start = $now } }; TL = $null; T = $now; T2 = $now } }
+    $global:SessionStart = $now.AddMinutes(-5); $a = & $mk 'C:\Users\a\conhost.exe'; $b = & $mk (Join-Path $env:WINDIR 'System32\conhost.exe'); $q = { param($id) '' }; $ra = Get-ProcDiscrepancies $a $a @('GP', 'CIM') 5 $q; $rb = Get-ProcDiscrepancies $b $b @('GP', 'CIM') 5 $q
+    @($ra.Items | Where-Object { $_.PID -eq 900 })[0].Class -eq 'Persistent' -and @($rb.Items | Where-Object { $_.PID -eq 900 })[0].Class -eq 'Tooling' }
+T executed persistence 'many harmless entries of one kind do not hide the entries of another; a refused read is a gap' {
+    function Get-BitsTransfer {}; function Get-SigInfo { [PSCustomObject]@{ Status = 'NotSigned'; Publisher = ''; Cn = '' } }; function Test-Path { $true }; function Get-ItemProperty { [PSCustomObject]@{ Driver = 'mon.dll' } }
+    function Get-ChildItem($LiteralPath) { if ($LiteralPath -match 'CLSID') { 1..60 | ForEach-Object { [PSCustomObject]@{ PSPath = "k$_"; PSChildName = "k$_" } } } else { [PSCustomObject]@{ PSPath = 'm' } } }
+    function Get-Item($LiteralPath) { $o = [PSCustomObject]@{ P = $LiteralPath }; $o | Add-Member ScriptMethod GetValueNames { 'a' }; $o | Add-Member ScriptMethod GetValue { param($n) $(if ($this.P -match 'AppCert') { 'C:\evil\c.dll' } elseif ($this.P -match 'NetSh') { 'C:\evil\n.dll' } else { 'C:\Users\a\x.dll' }) }; $o }
+    Measure-Step 'Extra persistence check (x)' { Scan-PersistenceExtra 'x' }; $t = Get-Titles; $n = @($global:Findings | Where-Object { $_.Title -match 'COM registration' }).Count; $ok = $t -match 'AppCertDLLs' -and $t -match 'netsh helper' -and $t -match 'print monitor' -and $n -eq 15 -and (Outcome) -ne 'INCOMPLETE'
+    function Get-Item { throw (New-Object System.Security.SecurityException 'no') }; Measure-Step 'Extra persistence check (x)' { Scan-PersistenceExtra 'x' }; $ok -and (Outcome) -eq 'INCOMPLETE' }
+T executed firewall 'no block rules is a valid answer in every language; rules that cannot be read are a gap unless the firewall is off' {
+    function Get-NetFirewallRule { $e = New-Object System.Management.Automation.ErrorRecord ((New-Object Exception 'Keine Objekte gefunden'), 'CmdletizationQuery_NotFound,Get-NetFirewallRule', 'ObjectNotFound', $null); throw $e }
+    Measure-Step 'Firewall rules (x)' { Scan-FirewallRules 'x' }; $a = Outcome; function Get-NetFirewallRule { throw 'broken' }; $script:sv = 'Stopped'; function Get-Service { [PSCustomObject]@{ Status = $script:sv } }; Measure-Step 'Firewall rules (x)' { Scan-FirewallRules 'x' }; $b = Outcome
+    $script:sv = 'Running'; Measure-Step 'Firewall rules (x)' { Scan-FirewallRules 'x' }; $a -eq 'CLEAN' -and $b -eq 'CLEAN' -and (Outcome) -eq 'INCOMPLETE' }
+T executed proxy 'a player without a proxy is not told that they had one, and the copy for 32-bit programs is put back too' {
+    $direct = [byte[]](0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0); $own = [byte[]](0x28, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0); $lock = [Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1'); $script:r32 = [byte[]](0x18, 0, 7)
+    function Get-ProxyValue32 { $script:r32 }; function Set-ProxyValue32($Bytes) { $script:r32 = $Bytes }; Set-FakeProxy $direct; Enable-ProxyLock; $script:r32 = $lock; $ok = Restore-ProxyBaseline
+    -not (Test-HasProxy $direct) -and (Test-HasProxy $own) -and -not (Test-HasProxy $null) -and $ok -and ($script:r32 -join ',') -eq '24,0,7' -and ($global:Reg -join ',') -eq ($direct -join ',') }
+T executed custody 'an entry that cannot be written to the live log waits and is written with the next one' {
+    . ([scriptblock]::Create(@($top | Where-Object { $_.Name -eq 'Add-Custody' })[0].Extent.Text)); $f = Join-Path $sandbox 'c.log'; $global:CustodyFile = $f; $global:Custody = New-Object System.Collections.ArrayList; $global:CustodySeq = 0; $global:CustodyPrev = 'GENESIS'; $global:CustodyFileFailed = $false; $global:CustodyWaiting = ''
+    Add-Custody 'one'; $l = [IO.File]::Open($f, 'Open', 'ReadWrite', 'None'); try { Add-Custody 'two'; Add-Custody 'three'; $bad = $global:CustodyFileFailed } finally { $l.Dispose() }; Add-Custody 'four'
+    $x = @([IO.File]::ReadAllLines($f)); $global:CustodyFile = $null; $bad -and -not $global:CustodyFileFailed -and $x.Count -eq 4 -and (@($x | ForEach-Object { ($_ -split "`t")[3] }) -join ',') -eq 'one,two,three,four' -and ($x[3] -split "`t")[6] -eq $global:CustodyPrev }
+T executed manifest 'a script that was run from memory still leaves the fingerprint of the text that ran' {
+    $f = @($top | Where-Object { $_.Name -in 'Get-ScriptTextInfo', 'Get-TextSha256' } | ForEach-Object { $_.Extent.Text }) -join "`n"; $code = $f + "`n" + '$r = Get-ScriptTextInfo; "$($r.Sha256)|$($r.Length)"'; $p = Join-Path $sandbox 'mem.txt'; [IO.File]::WriteAllText($p, $code)
+    $o = & $realPs -NoProfile -Command ("iex ([IO.File]::ReadAllText('{0}'))" -f $p); $h = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $p).Hash; "$o" -eq "$h|$($code.Length)" }
+T executed package 'a report that cannot be written makes the run incomplete' {
+    # in a window of its own, because the stand-ins of these tests hide the real Set-Content
+    $w = @($source -split "`n" | Where-Object { $_ -match '^\$global:WriteWatch = ' })[0]; $p = Join-Path $sandbox 'watch.ps1'
+    Set-Content -LiteralPath $p -Value ('$global:WriteErrors = New-Object System.Collections.ArrayList', $w, 'function One { Set-Content -LiteralPath (Join-Path $PSScriptRoot "none\a.txt") -Value 1; Set-Content -LiteralPath (Join-Path $PSScriptRoot "b.txt") -Value 1 }', '& { $PSDefaultParameterValues = $global:WriteWatch; One }', '"errors=$($global:WriteErrors.Count)"')
+    $o = & $realPs -NoProfile -ExecutionPolicy Bypass -File $p; $s = @($top | Where-Object { $_.Name -eq 'Save-FinalPackage' })[0].Extent.Text; "$o" -eq 'errors=1' -and (Test-Path -LiteralPath (Join-Path $sandbox 'b.txt')) -and $s.IndexOf('$PSDefaultParameterValues = $global:WriteWatch') -gt 0 -and $s.IndexOf("'Package step: report files' 'Failed'") -lt $s.IndexOf('Write-Health $work') }
+T executed package 'two entries with the same name in a zip are both looked at' {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem; $p = Join-Path $sandbox 'two.zip'; $z = [IO.Compression.ZipFile]::Open($p, 'Create'); foreach ($t in 'first', 'second') { $w = New-Object IO.StreamWriter ($z.CreateEntry('a.txt').Open()); $w.Write($t); $w.Dispose() }; $z.Dispose()
+    $h = Get-ZipEntryHashes $p; $h.Count -eq 2 -and $h['a.txt'] -eq (Get-TextSha256 'first') }
+
+# ===================== evidence links, process family, makers of a file, launcher folders =====================
+T executed anchors 'a path at the end of a sentence is found, and a file named with 64 characters is not taken for a fingerprint' {
+    $h = 'A' * 64; $n = 'b' * 64; $a = Get-Anchors "Started C:\a\one.exe. Then D:\b\two.dll: blocked"; $p = Get-HashPairs "file C:\q\$n.exe, SHA-256 $h; folder C:\q\$n was removed"
+    ($a.Paths -join '|') -eq 'C:\a\one.exe|D:\b\two.dll' -and @($p.Pairs).Count -eq 1 -and $p.Pairs[0].Hash -eq $h -and $p.Pairs[0].Path -eq "C:\q\$n.exe" -and @($p.Unpaired).Count -eq 0 }
+T executed anchors 'a file named by a flag is found in the raw records, and a record under the short name of its log' {
+    $w = Join-Path $sandbox 'refs'; [void][IO.Directory]::CreateDirectory($w); $global:RefText = @{}; $global:RawIdx = @{}; $full = 'Microsoft-Windows-Windows Defender/Operational'
+    [IO.File]::WriteAllText((Join-Path $w 'raw.jsonl'), '{"Log":"x","RecordId":5,"Path":"C:\\Tom\u0027s\\a.exe"}'); [IO.File]::WriteAllText((Join-Path $w 'corr.txt'), '[Defender / Defender event 1116 / record 77 / 10:00 / C:\z.exe]')
+    $global:EventRecords = @([PSCustomObject]@{ Log = 'Defender'; LogName = $full; EventId = 1116; RecordId = 77 }); $none = [PSCustomObject]@{ Paths = @(); Pids = @(); Records = @(); RecordRefs = @(); Hashes = @(); Endpoints = @() }
+    $j = $none.PSObject.Copy(); $j.Paths = @("C:\Tom's\a.exe"); $k = $none.PSObject.Copy(); $k.Records = @(77); $k.RecordRefs = @([PSCustomObject]@{ Log = $full; EventId = 1116; RecordId = 77 }); $o = $none.PSObject.Copy(); $o.Records = @(77); $o.RecordRefs = @([PSCustomObject]@{ Log = 'System'; EventId = 1116; RecordId = 77 })
+    $r = (Test-FileSupportsFlag $w 'raw.jsonl' $j) -match 'the file path' -and (Test-FileSupportsFlag $w 'corr.txt' $k) -match 'record 77' -and $null -eq (Test-FileSupportsFlag $w 'corr.txt' $o); $global:EventRecords = @(); $r }
+T executed anchors 'the rows of the evidence tables are searched as text that is built once' {
+    $global:ForensicText = @{}; $global:Reads = 0; $row = [PSCustomObject]@{ Name = 'x' }; $row | Add-Member ScriptProperty Path { $global:Reads++; 'C:\a\one.exe' }
+    $global:ForensicData = @{ '20_a' = @($row, [PSCustomObject]@{ Name = 'y'; Path = 'C:\a\one.exe.bak' }, [PSCustomObject]@{ Name = 'z'; Path = 'c:\A\ONE.exe' }); '21_b' = @([PSCustomObject]@{ Name = 'q' }) }
+    $an = [PSCustomObject]@{ Paths = @('C:\a\one.exe'); Hashes = @() }; $a = @(Get-ForensicHits $an); $b = @(Get-ForensicHits $an 1); $n = $global:Reads; $global:ForensicData = @{}; $global:ForensicText = @{}
+    $a.Count -eq 2 -and $a[0].File -eq '20_a.csv' -and $b.Count -eq 1 -and $n -eq 1 }
+T executed anchors 'the names in the package are compared without regard to capital letters, also when there is only one' {
+    $w = Join-Path $sandbox 'names'; [void][IO.Directory]::CreateDirectory($w); $global:FindingsZip = $null; $z = Get-PackageNames $w; $none = $z.Contains('a.txt'); [IO.File]::WriteAllText((Join-Path $w '00_GUARD_LOG.csv'), 'x'); $n = Get-PackageNames $w
+    -not $none -and $n.Contains('00_guard_log.csv') -and -not $n.Contains('GUARD') -and @($n | ForEach-Object { $_ }).Count -eq 1 }
+function New-PRow([int]$id, [string]$name, [string]$path, [string]$parent = '') {
+    $s = (Get-Date).AddMinutes(-20); return [PSCustomObject]@{ Key = "k$id"; Source = 'process list'; PID = $id; Name = $name; Path = $path; Start = $s; StartBasis = ''; PPID = 1; ParentKey = $parent; ParentName = ''; ParentPath = ''; ParentStart = $null; ParentState = ''
+        SigStatus = 'NotSigned'; Publisher = ''; Sha256 = ''; Gone = $true; GoneNotSeenAt = $null; GoneNotSeenScan = ''; FirstSeenAt = $s; FirstSeenScan = 'S'; LastSeenAt = $s; LastSeenScan = 'S'; ExitTime = $null; ExitBasis = ''; EventRefs = ''; GuardNote = ''; StartKnown = $true } }
+T executed family 'what Roblox started is judged by file and maker, not by its name; the first end after the start is the right one' {
+    $global:ProcRegistry = @{}; $global:GuardLog = @(); $global:EventRecords = @(); $global:LogStatus = @{}; $t = (Get-Date).AddMinutes(-20)
+    foreach ($r in (New-PRow 10 'RobloxPlayerBeta.exe' 'C:\r\RobloxPlayerBeta.exe'), (New-PRow 11 'msedgewebview2.exe' 'C:\pf\msedgewebview2.exe' 'k10'), (New-PRow 12 'RobloxCrashHandler.exe' 'C:\Temp\RobloxCrashHandler.exe' 'k10'), (New-PRow 13 'gone.exe' '' 'k10')) { $global:ProcRegistry[$r.Key] = $r }
+    function Get-ProcVerdict($n, $p) { [PSCustomObject]@{ Verified = ($n -eq 'msedgewebview2.exe'); Class = $(if ($n -eq 'msedgewebview2.exe') { 'MicrosoftOther' } else { 'Mismatch' }); Unreadable = (-not $p) } }
+    function Get-Parsed { @(@{ T = 15; R = 3 }, @{ T = 5; R = 2 }, @{ T = -5; R = 1 }) | ForEach-Object { [PSCustomObject]@{ Time = $t.AddMinutes($_.T); RecordId = $_.R; Fields = @{ ProcessId = '0xc' } } } }
+    Complete-ProcessRelationships; $f = @($global:Findings | Where-Object { $_.Title -match 'child program' }); $x = $global:ProcRegistry['k12'].ExitBasis; $global:ProcRegistry = @{}; $global:ProcRows = @()
+    $f.Count -eq 1 -and $f[0].Detail -match 'RobloxCrashHandler' -and @($global:TestNotes | Where-Object { $_ -match 'gone\.exe' }).Count -eq 1 -and $x -match 'record 2$' }
+T executed family 'a program outside the protected folders gets a fingerprint, and a parent whose path is hidden is looked up another way' {
+    $global:ProcRegistry = @{}; $d = (Get-Date).AddMinutes(-3); function Get-CimInstance { [PSCustomObject]@{ ProcessId = 50; ParentProcessId = 40; Name = 'a.exe'; ExecutablePath = 'C:\ProgramData\v\a.exe'; CreationDate = $d; CommandLine = '' }, [PSCustomObject]@{ ProcessId = 40; ParentProcessId = 4; Name = 'p.exe'; ExecutablePath = $null; CreationDate = $d.AddMinutes(-1); CommandLine = '' } }
+    function Get-ImagePathById($id) { if ($id -eq 40) { 'C:\Program Files\p\p.exe' } }; function Get-ProcVerdict($n) { [PSCustomObject]@{ Verified = $true; Class = 'Signed'; Location = $(if ($n -eq 'a.exe') { 'programdata' } else { 'programfiles' }) } }
+    function Get-CachedFileIdentity($p, $h) { [PSCustomObject]@{ Exists = $true; Sha256 = $(if ($h) { 'HASHED' } else { '' }); SigStatus = 'Valid'; Publisher = 'V'; FileVersion = ''; Company = ''; Size = 1; ModifiedLocal = '' } }
+    Scan-ProcessRelationships 'S'; $a = @($global:ProcRegistry.Values | Where-Object { $_.PID -eq 50 })[0]; $p = @($global:ProcRegistry.Values | Where-Object { $_.PID -eq 40 })[0]; $global:ProcRegistry = @{}
+    $a.Sha256 -eq 'HASHED' -and $a.ParentPath -eq 'C:\Program Files\p\p.exe' -and $p.Sha256 -match 'not hashed' }
+T executed family 'the reason why a list of loaded files cannot be read is kept' {
+    $f = (@($top | Where-Object { $_.Name -eq 'Get-ModuleList' })[0]).Extent.Text; $p = Join-Path $sandbox 'mods.ps1'; Set-Content -LiteralPath $p -Value ($f, '$a = Get-ModuleList (Get-Process -Id $PID); $b = Get-ModuleList (Get-Process -Id 4); "$($a.List.Count -gt 5)|$($b.List.Count)|$($b.Why)"')
+    $o = "$(& $realPs -NoProfile -ExecutionPolicy Bypass -File $p)"; $o -match '^True\|0\|.{5,}' -and $o -notmatch 'empty list' }
+T executed makers 'a maker is recognised by the start of the name of the signer, not by a word somewhere in the certificate' {
+    Import-Assignment '$global:VendorRx'; $s = { param($cn, $st = 'Valid') [PSCustomObject]@{ Status = $st; Cn = $cn; Subject = "CN=$cn, O=Microsoft Street, L=Intel" } }
+    $yes = 'Microsoft Windows', 'Intel(R) Software', 'NVIDIA Corporation', 'Discord Inc.', 'OBS Project, LLC', 'Valve Corp.', 'HP Inc.'; $no = 'Intelligent Tools Ltd', 'Cooperative Opera', 'Microsoft 3rd Party Application Component', 'Globsoft', 'Evil Cheats LLC'
+    @($yes | Where-Object { -not (FTrusted (& $s $_)) }).Count -eq 0 -and @($no | Where-Object { FTrusted (& $s $_) }).Count -eq 0 -and -not (FTrusted (& $s 'Microsoft Windows' 'HashMismatch')) -and -not (FTrusted $null) -and @($no | Where-Object { $_ -match $global:VendorRx }).Count -eq 0 -and @($yes[0..5] | Where-Object { $_ -notmatch $global:VendorRx }).Count -eq 0 }
+T executed makers 'the staff setting for script files works, and the gate stays closed for everything else' {
+    (Get-TierGate 2 0 0 0 @() 'x').Level -eq 1 -and (Get-TierGate 2 0 0 0 @() 'x' -StaffScriptRule).Level -eq 2 -and (Get-TierGate 3 0 0 0 @('Validated') 'Verified' -StaffScriptRule).Level -eq 1 -and (Get-TierGate 2 1 0 0 @() 'x').Level -eq 2 }
+T executed makers 'files with the same name are still linked when only one of them could be fingerprinted' {
+    $mk = { param($log, $id, $file, $sha) [PSCustomObject]@{ Kind = 'Service'; Log = $log; EventId = 1; RecordId = $id; Time = (Get-Date).AddMinutes(-$id); File = $file; Leaf = 'tool.exe'; Sha = $sha; Pub = '' } }; $global:CommonLeaves = '^setup$'; $s = 'A' * 64
+    $a = @(Get-Correlations @((& $mk 'System' 1 'C:\a\tool.exe' $s), (& $mk 'Defender' 2 'D:\b\tool.exe' '')) @()); $b = @(Get-Correlations @((& $mk 'System' 1 'C:\a\tool.exe' $s), (& $mk 'Defender' 2 'D:\b\tool.exe' $s)) @())
+    @($a | Where-Object { $_.Basis -match 'same file name' }).Count -eq 1 -and @($b | Where-Object { $_.Basis -match 'same file name' }).Count -eq 0 -and @($b | Where-Object { $_.Strength -eq 'Strong' }).Count -eq 1 }
+T executed launchers 'a folder is not called a launcher because its name ends in strap; the files of a launcher count' {
+    $r = Join-Path $sandbox 'straps'; foreach ($p in 'Bootstrap\css', 'Newstrap', 'Oddstrap', 'Plain\Modifications', 'Two\Modifications') { [void][IO.Directory]::CreateDirectory((Join-Path $r $p)) }
+    foreach ($p in 'Newstrap\Settings.json', 'Oddstrap\Oddstrap.exe', 'Plain\Settings.json', 'Plain\State.json', 'Two\Settings.json') { [IO.File]::WriteAllText((Join-Path $r $p), '{}') }; function Get-ThirdPartyLauncherNames { @('Bloxstrap') }
+    ((Find-UnlistedLauncherFolders @($r) | Sort-Object) -join ',') -eq 'Newstrap,Oddstrap,Plain' }
+T static launchers 'the tests leave no stand-in in the window they were started from' { ([IO.File]::ReadAllText($PSCommandPath) -split "`n" | Where-Object { $_ -match '^\s*(T |function |\$|foreach).*function:?\s?global:' -and $_ -notmatch "T static launchers" }).Count -eq 0 }
+
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
     $j = Get-Content -LiteralPath $env:RECTEST_FINDINGS -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2033,8 +2155,10 @@ if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS))
     $global:EvidenceInnerZips = $true
 }
 
-$env:LOCALAPPDATA = $savedLocal
-Microsoft.PowerShell.Management\Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+} finally {
+    $env:LOCALAPPDATA = $savedLocal; $env:TEMP = $savedTemp; $env:ProgramFiles = $savedPf; ${env:ProgramFiles(x86)} = $savedPf86
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+}
 $all = @($script:Results); $fail = @($all | Where-Object { -not $_.Passed })
 $ex = @($all | Where-Object Kind -eq 'executed'); $st = @($all | Where-Object Kind -eq 'static')
 foreach ($f in $fail) { Write-Output ('FAIL [{0}] {1}: {2}' -f $f.Group, $f.Name, $f.Message) }
