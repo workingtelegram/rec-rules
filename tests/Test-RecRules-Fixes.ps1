@@ -79,6 +79,10 @@ function Start-BitsTransfer { throw 'the tests never use the network (Start-Bits
 function Start-Process {}
 function Stop-Process {}
 function Set-Clipboard {}
+# the list of open changes belongs to a real run; the tests of that list load the shipped functions themselves, with a key of their own
+function Save-Pending {}
+function Clear-Pending {}
+function Update-CloseUndo {}
 function Invoke-DesktopOpen { $global:DesktopOpened += @([string]$args[0]); return $false }
 # what is running on the tester's PC must not change a result: by default the tests see no running programs
 function Get-Process {}
@@ -494,7 +498,7 @@ T executed review 'an allowed-list hit reads as staff review in the rule results
 foreach ($f in @($top | Where-Object { $_.Name -in 'Stop-SessionGuard', 'Assert-SingleDisplay' })) { . ([scriptblock]::Create($f.Extent.Text)) }
 function Use-NoDisplaySources { $global:NativeOk = $false; function global:Add-Type {}; function global:Get-CimInstance { throw 'WMI unavailable' } }
 function Clear-GlobalStubs { foreach ($n in 'Add-Type', 'Get-CimInstance') { Microsoft.PowerShell.Management\Remove-Item "function:global:$n" -ErrorAction SilentlyContinue } }
-T executed display 'when nothing can count the displays the answer is 0 (unknown), not 1' { try { Use-NoDisplaySources; (Get-ActiveDisplayCount) -eq 0 } finally { Clear-GlobalStubs } }
+T executed display 'when nothing can count the displays the answer is 0 (unknown), not 1' { try { Use-NoDisplaySources; function Get-FormsScreens { @() }; (Get-ActiveDisplayCount) -eq 0 } finally { Clear-GlobalStubs } }
 T executed display 'WMI is not queried when Windows display paths answer' {
     class RecNative { static [object] DisplayPaths() { return @(1, 2) } }
     $global:NativeOk = $true; $global:Wmi = 0; function Get-CimInstance { $global:Wmi++ }
@@ -509,7 +513,7 @@ T executed display 'a failing display scan is recorded and the scan pass carries
 
 function Set-FakeGuard($async) {
     $global:GuardBag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
-    $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; ProxyLock = $false; Checks = 100; MaxGapSec = 0; ProxyFix = 0; Errors = 0; Started = (Get-Date) })
+    $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; ProxyLock = $false; Checks = 100; MaxGapSec = 0; ProxyFix = 0; Errors = 0; Started = (Get-Date); LastBeat = (Get-Date); Gaps = (New-Object System.Collections.ArrayList); HandleRuns = 0; HandleFails = 0; NetFails = 0 })
     $global:GuardAsync = $async; $global:GuardRS = $null; $global:Calls = New-Object System.Collections.ArrayList
     $ps = [PSCustomObject]@{}; foreach ($m in 'Stop', 'Dispose') { $ps | Add-Member ScriptMethod $m ([scriptblock]::Create("[void]`$global:Calls.Add('$m')")) }
     $ps | Add-Member ScriptMethod BeginStop { param($a, $b) [void]$global:Calls.Add('BeginStop') }; $global:GuardPS = $ps
@@ -520,7 +524,7 @@ T executed guard 'records written while the worker is finishing are included' {
     # first look is the died-early check, so it must still read as running
     Stop-SessionGuard; @($global:GuardLog | Where-Object Kind -eq 'LAST').Count -eq 1 -and -not $global:Collectors.Contains('Session monitoring') }
 T executed guard 'a worker that never finishes is reported, not waited on or disposed' {
-    # the clock in this test moves on half a second at every look, so the ten-second limit is reached without sitting it out
+    # the clock in this test moves on half a second at every look, so the thirty-second limit is reached without sitting it out
     Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $false }); $global:Tick = 0; function Start-Sleep { [System.Threading.Thread]::Sleep(1) }; function Get-Date { $global:Tick++; [datetime]::Now.AddMilliseconds(500 * $global:Tick) }
     Stop-SessionGuard; $global:Collectors['Session monitoring'].State -eq 'Failed' -and ($global:Calls -join ',') -eq 'BeginStop' -and (Outcome) -eq 'INCOMPLETE' }
 T executed guard 'a guard that had already died cannot end Compliant' { Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $true }); Stop-SessionGuard; (Outcome) -eq 'INCOMPLETE' }
@@ -551,9 +555,9 @@ T executed proxy 'a failed restore says so, stays pending, and cannot end Compli
     (-not $first) -and $pending -and $o -eq 'INCOMPLETE' -and $second -and -not $global:ProxyChangedByUs -and (Outcome) -eq 'CLEAN' }
 T executed proxy 'a write that does not take effect is not reported as restored' { Set-FakeProxy ([byte[]](9, 8, 7)); Enable-ProxyLock; function Set-ItemProperty {}; -not (Restore-ProxyBaseline) }
 
-function Set-FakeAudit([int]$exit) { $global:AuditTouchedByUs = $true; $global:AuditEnabledByUs = $false; $global:AuditSaved = 'No Auditing'; $global:AuditCmdSaved = $null; $global:AuditGuid = '{x}'; $global:AuditExit = $exit; $global:AuditCalls = 0 }
-function auditpol { $global:AuditCalls++; $global:LASTEXITCODE = $global:AuditExit }
-T executed audit 'auditing is put back even when turning it on could not be confirmed' { Set-FakeAudit 0; function Get-ItemProperty { [PSCustomObject]@{} }; (Restore-ProcessAudit) -and $global:AuditCalls -eq 1 -and -not $global:AuditTouchedByUs }
+function Set-FakeAudit([int]$exit) { $global:AuditTouchedByUs = $true; $global:AuditEnabledByUs = $false; $global:AuditSaved = 0; $global:AuditCmdSaved = $null; $global:AuditGuid = '{x}'; $global:AuditExit = $exit; $global:AuditCalls = New-Object System.Collections.ArrayList }
+function auditpol { [void]$global:AuditCalls.Add(($args -join ' ')); $global:LASTEXITCODE = $global:AuditExit }
+T executed audit 'auditing is put back even when turning it on could not be confirmed' { Set-FakeAudit 0; function Get-ItemProperty { [PSCustomObject]@{} }; $ok = Restore-ProcessAudit; $set = @($global:AuditCalls | Where-Object { $_ -match '^/set' }); $ok -and $set.Count -eq 1 -and $set[0] -match '/success:disable /failure:disable$' -and -not $global:AuditTouchedByUs }
 T executed audit 'a failed audit restore is reported and stays pending' { Set-FakeAudit 5; (-not (Restore-ProcessAudit)) -and $global:AuditTouchedByUs -and (Outcome) -eq 'INCOMPLETE' }
 
 T executed tracing 'only a trace session with this run''s own name is started and stopped' {
@@ -1145,9 +1149,9 @@ T executed bugs 'Nearby Sharing settings that were read count as Completed, not 
 foreach ($n in '$global:SpareDiscord', '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:TrustRules', '$global:GameModuleSignerRx', '$global:AllowedVpnVendors', '$global:AllowedVpnSigners', '$global:VpnPartSigners', '$global:PseudoProcs', '$global:CoreWindowsNames', '$global:SoftwareClasses', '$global:HookMaxPerModule', '$global:UsedCommands', '$global:HelperBuild') { Import-Assignment $n }
 $realPs = $null; if ($env:OS -eq 'Windows_NT') { $realPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
 $helperBlocks = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-HelperType' }, $true) | ForEach-Object { [string]$_.CommandElements[1].Value })
-T static native 'all six helper classes carry the same build text, so a window used by another version is recognised' {
+T static native 'all seven helper classes carry the same build text, so a window used by another version is recognised' {
     $b = @($helperBlocks | ForEach-Object { [regex]::Matches($_, 'public const string Build = "([^"]+)"') } | ForEach-Object { $_.Groups[1].Value })
-    $b.Count -eq 6 -and @($b | Select-Object -Unique).Count -eq 1 -and $b[0] -eq $global:HelperBuild -and $source -notmatch 'Add-Type -TypeDefinition @' }
+    $b.Count -eq 7 -and $source -match "'RecHooks', 'RecClose' \|" -and @($b | Select-Object -Unique).Count -eq 1 -and $b[0] -eq $global:HelperBuild -and $source -notmatch 'Add-Type -TypeDefinition @' }
 T static native 'the helper code only uses C# that Windows PowerShell can compile' { @($helperBlocks | Where-Object { $_ -match '\bout var\b|\?\.\w|\$"|=> *\{? *$' -or $_ -match '\bnameof\(' }).Count -eq 0 }
 if ($realPs -and (Test-Path -LiteralPath $realPs)) {
     # runs in its own Windows PowerShell, so these classes do not stay behind in the window that runs the tests
@@ -1162,7 +1166,7 @@ $k = 0; foreach ($f in (Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'h*.cs'
     $set = $(if ($k++ % 2) { $bad } else { Join-Path $PSScriptRoot 'no-such-folder' }); $env:TEMP = $set; $env:TMP = $set
     Add-HelperType ([IO.File]::ReadAllText($f.FullName)); if ($env:TEMP -ne $set -or $env:TMP -ne $set) { 'TEMP was not put back' }
 }
-'builds=' + (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks' | ForEach-Object { [string]($_ -as [type])::Build } | Select-Object -Unique) -join ',')
+'builds=' + (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks', 'RecClose' | ForEach-Object { [string]($_ -as [type])::Build } | Select-Object -Unique) -join ',')
 $psi = New-Object Diagnostics.ProcessStartInfo ((Get-Process -Id $PID).Path), '-NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 40"'; $psi.CreateNoWindow = $true; $psi.UseShellExecute = $false
 $p = [Diagnostics.Process]::Start($psi)
 try {
@@ -1689,6 +1693,160 @@ T executed guardlog 'no recorded program start at all means the allowed-programs
 T static restart 'values from an earlier run in the same window are cleared at the start' {
     $lines = @($source -split "`n"); $at = 0; for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\$global:FindingsZip = \$null') { $at = $i; break } }; $blk = ($lines[$at..($at + 6)] -join "`n")
     $at -gt 0 -and @('FindingsZip', 'StartSealHash', 'UnpackedFolder', 'AcFolder', 'SessionUsn', 'MatchRobloxPids', 'StrapRemoved' | Where-Object { $blk -notmatch ('\$global:' + $_ + ' = ') }).Count -eq 0 }
+
+# ===================== live guard, trace, audit setting, undo list, Roblox logs =====================
+function New-EndingAsync { $a = [PSCustomObject]@{}; $a | Add-Member ScriptProperty IsCompleted { $global:Polls++; $global:Polls -ge 2 }; return $a }
+function Stop-FakeGuard([scriptblock]$More) { Set-FakeGuard (New-EndingAsync); . $More; $global:Collectors = [ordered]@{}; $global:Polls = 0; Stop-SessionGuard }
+T executed watch 'a minute of the match that nobody watched is a gap; the same pause before the match is only shown' {
+    $n = Get-Date; $global:MatchStart = $n.AddMinutes(-20); $global:MatchEnd = $n
+    Stop-FakeGuard { [void]$global:GuardCtl.Gaps.Add(@($n.AddMinutes(-40), $n.AddMinutes(-30))) }; $before = $global:Collectors.Contains('Session monitoring')
+    Stop-FakeGuard { [void]$global:GuardCtl.Gaps.Add(@($n.AddMinutes(-10), $n.AddMinutes(-8.5))) }
+    -not $before -and $global:Collectors['Session monitoring'].State -eq 'Failed' -and (Outcome) -eq 'INCOMPLETE' -and (Get-Titles) -match 'did not run for 20 seconds' }
+T executed watch 'when the screens could never be counted during the run, the one-display rule is not called checked' {
+    $global:RuleChecked = @{ Display = $true }; Stop-FakeGuard { $global:GuardCtl.Checks = 0; $global:GuardCtl.Started = (Get-Date).AddMinutes(-5) }
+    $global:Collectors['Session monitoring'].State -eq 'Failed' -and -not $global:RuleChecked.ContainsKey('Display') -and (Outcome) -eq 'INCOMPLETE' }
+T executed watch 'looks at the programs with access to Roblox: all failed is a gap, one failed is a note' {
+    Stop-FakeGuard { $global:GuardCtl.HandleRuns = 4; $global:GuardCtl.HandleFails = 1; $global:GuardCtl.HandleWhy = 'x' }; $one = $global:Collectors.Count
+    Stop-FakeGuard { $global:GuardCtl.HandleRuns = 4; $global:GuardCtl.HandleFails = 4; $global:GuardCtl.HandleWhy = 'x' }
+    $one -eq 0 -and $global:TestNotes.Count -ge 2 -and (Outcome) -eq 'INCOMPLETE' }
+T static watch 'an earlier run''s changes are undone before new ones are made, and the trace is compared when the list of program starts is complete' {
+    $a = $source.IndexOf("`nRestore-LeftoverChanges`n"); $b = $source.IndexOf("`nif (`$global:FullChecks) { Enable-ProcessAudit }`n"); $c = $source.IndexOf("`n    Convert-GuardLog`n"); $d = $source.IndexOf("`n    Test-EtwAgainstGuard`n")
+    $a -gt 0 -and $b -gt $a -and $c -gt 0 -and $d -gt $c -and $source -match 'More than one display was active when the match started' }
+
+T executed access 'a program that is still there and unknown counts; one that closed at once, or a part of Windows that cannot be read, is only shown' {
+    function Add-AccessObservation {}; function Get-AccessText { 'read' }; function Get-RecognisedTool {}; function Get-ImagePathById { '' }; function Test-ProcessThere { $script:there }
+    function Get-ProcVerdict($n, $p, $i) { [PSCustomObject]@{ Class = $(if ($n -match 'svc') { 'Windows' } else { 'Unverified' }); Verified = $false; Reason = 'r' } }
+    $script:there = $false; Report-HandleHit 900 1 '0x10' '' ''; $script:there = $true; Report-HandleHit 901 1 '0x10' '' ''; Report-HandleHit 902 1 '0x10' 'svc.exe' 'C:\Windows\svc.exe'; Report-HandleHit 903 1 '0x10' 'tool.exe' 'D:\tool.exe'
+    (@($global:Findings | ForEach-Object { (Get-FindingInfo $_).Pri }) -join ',') -eq '2,1,2,1' }
+T executed listen 'a server is judged by who can reach it, who made it and whether it is a web page' {
+    function Test-PortOwner { $true }; function Test-LocalPortHttp { $script:web }; $script:web = $null
+    function Get-ProcVerdict($n, $p, $i) { [PSCustomObject]@{ Class = $(if ($n -eq 'win.exe') { 'Windows' } else { 'Signed' }); Verified = ($n -match 'win|sig'); Unreadable = ($n -eq 'shy.exe'); Reason = 'r' } }
+    Report-ListenEntry '0.0.0.0' 1 11 'win.exe' 'x'; $none = $global:Findings.Count
+    Report-ListenEntry '127.0.0.1' 2 12 'sig.exe' 'x'; Report-ListenEntry '0.0.0.0' 3 12 'sig.exe' 'x'; Report-ListenEntry '0.0.0.0' 4 13 'shy.exe' 'x'; Report-ListenEntry '::' 5 14 'bad.exe' 'x'; Report-ListenEntry '::1' 6 14 'bad.exe' 'x'; $script:web = 'HTTP/1.0 200 OK'; Report-ListenEntry '0.0.0.0' 7 14 'bad.exe' 'x'
+    $p = (@($global:Findings | ForEach-Object { (Get-FindingInfo $_).Pri }) -join ','); $none -eq 0 -and $p -match '^[23],[23],2,2,1,1$' -and $global:Findings[5].Title -match 'web page that other devices can open' }
+T executed listen 'every address is looked at, once for each program and port, and a port whose program has closed is named' {
+    $global:EnableForensics = $true; $script:seen = @(); function Get-ProcTable { [PSCustomObject]@{ PID = 10; Name = 'a.exe'; Path = 'D:\a.exe' } }; function Report-ListenEntry($a, $p, $i, $n) { $script:seen += ('{0}:{1}' -f $a, $p) }; function Test-ProcessThere { $false }
+    function Get-NetTCPConnection { foreach ($x in @('127.0.0.1', 80, 10), @('0.0.0.0', 80, 10), @('::1', 81, 10), @('0.0.0.0', 99, 4444)) { [PSCustomObject]@{ LocalAddress = $x[0]; LocalPort = $x[1]; OwningProcess = $x[2] } } }
+    Scan-Localhost 'X'; ($script:seen -join ' ') -eq '0.0.0.0:80 ::1:81' -and (Get-Titles) -match 'still open although the program that opened it has closed' }
+T executed listen 'the question for a web page goes to the right address and reads the title' {
+    $l = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0; $l.Start(); $port = $l.LocalEndpoint.Port
+    $w = [powershell]::Create().AddScript({ param($l) $c = $l.AcceptTcpClient(); $s = $c.GetStream(); $b = New-Object byte[] 500; [void]$s.Read($b, 0, 500); $o = [Text.Encoding]::ASCII.GetBytes("HTTP/1.0 200 OK`r`n`r`n<title>My Radar</title>"); $s.Write($o, 0, $o.Length); $c.Close() }).AddArgument($l); [void]$w.BeginInvoke()
+    try { (Test-LocalPortHttp $port '0.0.0.0') -eq "HTTP/1.0 200 OK title 'My Radar'" } finally { $l.Stop(); $w.Dispose() } }
+T executed display 'the check for one screen stops waiting after its limit, says so, and confirms nothing' {
+    $global:NativeOk = $false; $global:DisplayLockedAt = $null; $script:mins = 0; function Get-ActiveDisplayCount { 2 }; function Get-MonitorNames {}; function Get-Date { $script:mins++; [datetime]::Now.AddMinutes($script:mins) }
+    Assert-SingleDisplay 5; $null -eq $global:DisplayLockedAt -and ($global:TestNotes -join ' ') -match '2 displays were still connected when the display check gave up' }
+
+function New-RobloxLogs([hashtable]$Files) {
+    $r = Join-Path $sandbox ('rl' + [guid]::NewGuid().ToString('N').Substring(0, 6)); $d = Join-Path $r 'Roblox\logs'; New-Item -ItemType Directory $d -Force | Out-Null
+    foreach ($k in $Files.Keys) { $p = Join-Path $d $k; [System.IO.File]::WriteAllText($p, [string]$Files[$k][1]); [System.IO.File]::SetCreationTime($p, $Files[$k][0]); [System.IO.File]::SetLastWriteTime($p, $Files[$k][0]) }
+    return $r
+}
+T executed robloxlog 'the game''s own log is read from its first line to its last, also when smaller logs are newer' {
+    $n = Get-Date; $global:SessionStart = $n.AddMinutes(-60); $global:RobloxUserId = ''; $at = $n.AddMinutes(-30).ToUniversalTime(); $line = $at.ToString('yyyy-MM-ddTHH:mm:ss') + '.135Z,{0}.5,6f98,6,Warning [FLog::X] something hooked {0} times'
+    $big = "$($at.ToString('yyyy-MM-ddTHH:mm:ss')).001Z,0.1,6f98,6 [FLog::Net] userId: 123456789`n" + (('x' * 120 + "`n") * 45000) + ($line -f 1) + "`n" + ($line -f 2) + "`n" + 'the last line was hooked and has no end'
+    $f = @{ '0.1_20261224T010203Z_Player_AAAAA_last.log' = @($n.AddMinutes(-20), $big); '0.1_20261224T010203Z_Studio_BBBBB_last.log' = @($n, 'dll injected') }; foreach ($i in 1..4) { $f["0.1_20261224T010203Z_Player_S$i`_last.log"] = @($n.AddMinutes(-$i), 'start') }
+    $keep = $env:LOCALAPPDATA; $env:LOCALAPPDATA = New-RobloxLogs $f; try { Scan-RobloxLogs 'END-OF-MATCH' } finally { $env:LOCALAPPDATA = $keep }
+    $h = @($global:Findings); $global:RobloxUserId -eq '123456789' -and $h.Count -eq 2 -and [math]::Abs(($h[0].Time - $n.AddMinutes(-30)).TotalSeconds) -lt 2 -and $h[1].Detail -match 'the last line was hooked' -and (Get-Titles) -match 'an injection / tamper word' }
+T executed robloxlog 'a game that ran and left no log is a gap; no log when Roblox did not run is not' {
+    $global:RobloxUserId = '5'; $keep = $env:LOCALAPPDATA; $env:LOCALAPPDATA = New-RobloxLogs @{ '0.1_20261224T010203Z_Player_OLD_last.log' = @((Get-Date).AddDays(-3), ('old ' * 9000)) }
+    try { $global:MatchRobloxPids = @(); $global:StepName = 'Scan-RobloxLogs (END-OF-MATCH)'; Scan-RobloxLogs 'END-OF-MATCH'; $a = Outcome; $global:MatchRobloxPids = @(77); Scan-RobloxLogs 'END-OF-MATCH'; $a -eq 'CLEAN' -and (Outcome) -eq 'INCOMPLETE' } finally { $env:LOCALAPPDATA = $keep; $global:StepName = ''; $global:MatchRobloxPids = @() } }
+T executed robloxlog 'a line that repeats with other numbers is one line, and what is left out is counted' {
+    $global:SessionStart = (Get-Date).AddHours(-1); $global:RobloxUserId = '5'; $txt = (1..40 | ForEach-Object { "2026-12-24T05:15:54.135Z,$_.5,6f98,6 [A] hooked $_" }) + ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h' | ForEach-Object { "2026-12-24T05:15:54.135Z,1.5,6f98,6 [A] hooked by $_" })
+    $keep = $env:LOCALAPPDATA; $env:LOCALAPPDATA = New-RobloxLogs @{ 'x_Player_1_last.log' = @((Get-Date), ($txt -join "`n")) }; try { Scan-RobloxLogs 'END-OF-MATCH' } finally { $env:LOCALAPPDATA = $keep }
+    $global:Findings.Count -eq 6 -and $global:Findings[0].Detail -match 'and 3 more line\(s\) like it' }
+
+T executed tracing 'a trace that cannot start is shown in the scan health and is no gap' {
+    function logman { $global:LASTEXITCODE = 5; 'no' }; $global:AllowEtwTrace = $true; $global:EtwStarted = $false; Start-EtwTrace
+    $global:Collectors['Extra program trace (ETW)'].State -eq 'Unavailable' -and -not $global:EtwStarted -and (Outcome) -eq 'CLEAN' }
+T executed tracing 'a trace that something else stopped before the end is a finding' {
+    function logman { $global:LASTEXITCODE = -2144337918 }; function Read-EtwStarts {}; $global:EtwName = 'RecEtw_1_abcdef'; $global:EtwStarted = $true; $global:EtwFile = Join-Path $sandbox 'trace.etl'; [System.IO.File]::WriteAllText($global:EtwFile, 'x')
+    $d = Join-Path $sandbox 'tracedir'; New-Item -ItemType Directory $d -Force | Out-Null; Stop-EtwTrace $d; $global:EtwFile = $null
+    (Get-Titles) -match 'trace of this script had been stopped by something else' -and -not $global:EtwStarted -and $global:Collectors['Extra program trace (ETW)'].State -eq 'Completed' }
+T executed tracing 'program starts are read with name, number and time' {
+    function ConvertTo-DosPath($p) { $p -replace '^\\Device\\HarddiskVolume3', 'C:' }
+    function Get-WinEvent { $e = [PSCustomObject]@{ TimeCreated = [datetime]'2026-12-24 01:02:03' }; $e | Add-Member ScriptMethod ToXml { '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><EventData><Data Name="ProcessID">42</Data><Data Name="ImageName">\Device\HarddiskVolume3\a\b.exe</Data></EventData></Event>' }; $e }
+    $r = @(Read-EtwStarts 'x.etl'); $r.Count -eq 1 -and $r[0].PID -eq 42 -and $r[0].Path -eq 'C:\a\b.exe' -and $r[0].Time.Hour -eq 1 }
+T executed tracing 'only a start during the match that no other record has is reported' {
+    $n = Get-Date; $global:RuleStart = $null; $global:MatchStart = $n.AddMinutes(-10); $global:MatchEnd = $n; $in = $n.AddMinutes(-5)
+    $global:GuardLog = @([PSCustomObject]@{ Kind = 'PROC'; Name = 'averylongprogr'; Path = '' }); $global:ProcAuditRows = @([PSCustomObject]@{ Path = 'D:\b\other.exe' })
+    $global:EtwStarts = @(@($in, 'D:\a\averylongprogramname.exe'), @($in, 'D:\b\other.exe'), @($in, 'C:\Windows\System32\x.exe'), @($n.AddMinutes(-20), 'D:\c\early.exe'), @($in, 'D:\c\missed.exe') | ForEach-Object { [PSCustomObject]@{ Time = $_[0]; PID = 1; Path = $_[1] } })
+    Test-EtwAgainstGuard; $global:EtwStarts = @(); $global:ProcAuditRows = @(); $global:GuardLog = @()
+    $global:Findings.Count -eq 1 -and $global:Findings[0].Detail -match '^1 program start\(s\).*missed\.exe' -and (Get-FindingInfo $global:Findings[0]).Pri -eq 2 }
+
+$script:auditGuid = '{0CCE922B-69AE-11D9-BED3-505054503030}'
+T executed audit 'the audit setting is read as a number, whatever the language of Windows' {
+    $global:AuditGuid = $script:auditGuid; $other = 'PC,System,Prozessbeendigung,{0cce922c-69ae-11d9-bed3-505054503030},Keine,,0'; $mk = { param($w, $n) @($other, "PC,System,Prozesserstellung,{0cce922b-69ae-11d9-bed3-505054503030},$w,,$n") }
+    (ConvertFrom-AuditBackup (& $mk 'Erfolg' 1)) -eq 1 -and (ConvertFrom-AuditBackup (& $mk 'Erfolg und Fehler' 3)) -eq 3 -and (ConvertFrom-AuditBackup (& $mk 'Keine' '"0"')) -eq 0 -and (ConvertFrom-AuditBackup @($other)) -eq -1 }
+function Use-FakeAuditPolicy([int]$start, [string]$word) {
+    $global:AuditGuid = $script:auditGuid; $global:AuditNow = $start; $global:AuditWord = $word; $global:AllowSystemChanges = $true; $global:AuditTouchedByUs = $false; $global:AuditEnabledByUs = $false; $global:AuditSets = 0
+}
+$script:auditStubs = {
+    function Get-AuditNumber { $global:AuditNow }; function Get-AuditWords { $global:AuditWord }; function Get-ItemProperty { [PSCustomObject]@{} }; function New-ItemProperty {}; function New-Item {}; function Remove-ItemProperty {}
+    function auditpol { $a = $args -join ' '; $global:LASTEXITCODE = 0; if ($a -match '^/set') { $global:AuditSets++; foreach ($x in @('success', 1), @('failure', 2)) { if ($a -match "/$($x[0]):enable") { $global:AuditNow = $global:AuditNow -bor $x[1] } elseif ($a -match "/$($x[0]):disable") { $global:AuditNow = $global:AuditNow -band (3 - $x[1]) } } } }
+}
+T executed audit 'the player''s own audit setting is the same after the run, also on a Windows in another language' {
+    . $script:auditStubs; $r = @(); foreach ($n in 0..3) { Use-FakeAuditPolicy $n 'Erfolg'; Enable-ProcessAudit; $on = ($global:AuditNow -band 1) -and $global:AuditEnabledByUs; [void](Restore-ProcessAudit); $r += "$n$([int]$on)$($global:AuditNow)" }
+    ($r -join ' ') -eq '010 111 212 313' }
+T executed audit 'an audit setting that cannot be read is left alone' { . $script:auditStubs; Use-FakeAuditPolicy -1 ''; Enable-ProcessAudit; $global:AuditSets -eq 0 -and -not $global:AuditTouchedByUs -and $global:ProcAuditInfo -match 'left unchanged' }
+T executed audit 'program starts that cannot be read from the Security log are a gap when they should be there' {
+    function Get-WinEvent { throw 'access denied' }; $global:AuditEnabledByUs = $false; $global:AuditObserved = $false; [void](Get-ProcessAuditEvents (Get-Date).AddHours(-1) (Get-Date)); $a = Outcome
+    $global:AuditEnabledByUs = $true; [void](Get-ProcessAuditEvents (Get-Date).AddHours(-1) (Get-Date)); $global:AuditEnabledByUs = $false; $a -eq 'CLEAN' -and (Outcome) -eq 'INCOMPLETE' }
+
+$script:pendingFns = (@($top | Where-Object { $_.Name -in 'Save-Pending', 'Clear-Pending', 'Update-CloseUndo' }) | ForEach-Object { $_.Extent.Text }) -join "`n"
+if ($env:OS -eq 'Windows_NT') {
+    # these use a registry key of their own under HKEY_CURRENT_USER and remove it again
+    T executed undo 'changes of a run that crashed are put back at the next start, but only what is still as the script left it' {
+        . ([scriptblock]::Create($script:pendingFns)); $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true; $global:AuditGuid = $script:auditGuid
+        function Get-AuditNumber { $script:auditNow }; function Read-ProxyValue { [PSCustomObject]@{ Ok = $true; Bytes = [Text.Encoding]::ASCII.GetBytes($script:proxyNow) } }; function logman { $global:LASTEXITCODE = 0 }
+        function Restore-ProcessAudit { $script:did += "audit $($global:AuditSaved) $($global:AuditCmdSaved)"; $true }; function Restore-ProxyBaseline { $script:did += "proxy $($global:ProxyBaseline.Bytes -join '-')"; $true }
+        $crash = { Save-Pending 'Audit' 2; Save-Pending 'AuditCmd' '1' 'String'; Save-Pending 'Proxy' ([Convert]::ToBase64String([byte[]](9, 8, 7))) 'String'; Save-Pending 'Etw' 'RecEtw_12_0a1b2c' 'String'; Microsoft.PowerShell.Management\New-ItemProperty -LiteralPath $global:PendingKey -Name Owner -Value '999999|1' -PropertyType String -Force | Out-Null }
+        try {
+            $script:did = @(); $script:auditNow = 3; $script:proxyNow = 'xx127.0.0.1:1'; . $crash; Restore-LeftoverChanges; $a = $script:did -join '; '; $gone = -not (Test-Path -LiteralPath $global:PendingKey)
+            $script:did = @(); $script:auditNow = 0; $script:proxyNow = 'xx10.0.0.1:80'; . $crash; Restore-LeftoverChanges
+            $a -eq 'audit 2 1; proxy 9-8-7' -and $gone -and $script:did.Count -eq 0 -and -not (Test-Path -LiteralPath $global:PendingKey) -and -not $global:AuditTouchedByUs -and -not $global:ProxyChangedByUs
+        } finally { if (Test-Path -LiteralPath $global:PendingKey) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $global:PendingKey -Recurse -Force } } }
+    T executed undo 'a change that could not be put back stays on the list' {
+        . ([scriptblock]::Create($script:pendingFns)); $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true; function Get-AuditNumber { 1 }; function Restore-ProcessAudit { $false }
+        try { Save-Pending 'Audit' 0; Restore-LeftoverChanges; $v = Read-Pending; $v['Audit'] -eq 0 -and $v['Owner'] -like "$PID|*" } finally { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $global:PendingKey -Recurse -Force } }
+    T executed undo 'while another window of the check is open its changes are left alone, and the player is asked to close it' {
+        . ([scriptblock]::Create($script:pendingFns)); $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true; function Test-PendingOwner { $true }; foreach ($i in 1..3) { $global:Answers.Enqueue('') }
+        try { Save-Pending 'Audit' 0; Restore-LeftoverChanges; $global:Answers.Count -eq 0 -and (Read-Pending).ContainsKey('Audit') -and ($global:TestNotes -join ' ') -match 'Another window' } finally { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $global:PendingKey -Recurse -Force } }
+}
+T executed undo 'the owner of the list is recognised by number and start time' {
+    $me = [System.Diagnostics.Process]::GetCurrentProcess(); $o = @([System.Diagnostics.Process]::GetProcesses() | Where-Object { $_.Id -ne $PID } | ForEach-Object { try { '{0}|{1}' -f $_.Id, $_.StartTime.ToFileTimeUtc() } catch {} })[0]
+    (Test-PendingOwner $o) -and -not (Test-PendingOwner ($o -replace '\|.*', '|1')) -and -not (Test-PendingOwner "$PID|$($me.StartTime.ToFileTimeUtc())") -and -not (Test-PendingOwner '') }
+T executed undo 'closing the window undoes exactly what is changed at that moment' {
+    class RecClose {
+        static [string[]]$Cmds; static [object[]]$Val
+        static [void] SetCommands([string[]]$list) { [RecClose]::Cmds = $list }
+        static [void] SetValue([bool]$user, [string]$key, [string]$name, [byte[]]$bytes) { [RecClose]::Val = @($user, $key, $name, $bytes) }
+        static [void] SetPendingKey([string]$key) { }
+        static [string] Start() { return 'OK' }
+    }
+    . ([scriptblock]::Create($script:pendingFns)); $global:CloseNativeOk = $true; $global:CloseWatchOn = $false; $global:PendingKey = 'HKLM:\p'; $global:ProxyRegKey = 'HKLM:\a\b'; $global:AuditGuid = '{g}'
+    $global:AuditTouchedByUs = $true; $global:AuditSaved = 2; $global:AuditCmdSaved = $null; $global:EtwStarted = $true; $global:EtwName = 'RecEtw_1_abcdef'; $global:EtwFile = 'C:\t\x y.etl'; $global:ProxyChangedByUs = $true; $global:ProxyBaseline = [PSCustomObject]@{ Bytes = [byte[]](1, 2) }
+    Update-CloseUndo; $c = [RecClose]::Cmds -join ' ; '; $v = [RecClose]::Val; $on = $global:CloseWatchOn
+    $global:AuditTouchedByUs = $false; $global:EtwStarted = $false; $global:ProxyChangedByUs = $false; Update-CloseUndo; $global:CloseNativeOk = $false; $global:EtwFile = $null
+    $on -and $c -match 'auditpol\.exe ; /set /subcategory:\{g\} /success:disable /failure:enable ; ' -and $c -match 'reg\.exe ; delete "HKLM\\' -and $c -match 'stop RecEtw_1_abcdef -ets' -and $c -match 'del /q "C:\\t\\x y\.etl"' -and $v[1] -eq 'a\b' -and ($v[3] -join '') -eq '12' -and @([RecClose]::Cmds).Count -eq 0 -and [RecClose]::Val[1] -eq '' }
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    T executed undo 'the helper for a closed window really puts back a value, runs the undo commands and clears the list' {
+        $dir = Join-Path $sandbox 'closing'; New-Item -ItemType Directory -Path $dir -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $dir 'h.cs'), @($helperBlocks | Where-Object { $_ -match 'class RecClose' })[0])
+        [IO.File]::WriteAllText((Join-Path $dir 'run.ps1'), ($top | Where-Object { $_.Name -eq 'Add-HelperType' }).Extent.Text + "`n" + @'
+Add-HelperType ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'h.cs'))); $n = 'Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $k = "HKCU:\$n"
+try {
+    [void](New-Item -Path $k -Force); [void](New-Item -Path "$k-list" -Force); New-ItemProperty -LiteralPath $k -Name V -PropertyType Binary -Value ([byte[]](9, 9)) | Out-Null
+    [RecClose]::SetValue($true, $n, 'V', [byte[]](1, 2, 3)); [RecClose]::SetCommands([string[]]@("$env:SystemRoot\System32\cmd.exe", ('/d /c echo x>"{0}"' -f (Join-Path $PSScriptRoot 'did it.txt')))); [RecClose]::SetPendingKey("$n-list")
+    $r = [RecClose]::Undo(); $a = (Get-ItemProperty -LiteralPath $k).V -join ','; [RecClose]::SetValue($true, $n, 'V', $null); [void][RecClose]::Undo(); $b = $null -eq (Get-ItemProperty -LiteralPath $k).V
+    "$r|$a|$b|$(Test-Path "$k-list")|$(Test-Path (Join-Path $PSScriptRoot 'did it.txt'))"
+} finally { Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath "$k-list" -Recurse -Force -ErrorAction SilentlyContinue }
+'@)
+        (@(& $realPs -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'run.ps1')) -join "`n") -eq 'OK|1,2,3|True|False|True' }
+}
+T executed mouse 'a mouse watch without a result is not counted as complete; clicks made by software in Roblox still belong to Roblox when the game has closed since' {
+    class RecMouse { static [object[]]$Answer = @(); static [object[]] Stop() { return [RecMouse]::Answer } }
+    function Get-ProcTable {}; $global:MouseWatchOn = $true; Stop-MouseWatch; $none = $global:Collectors['Process input: injected-mouse monitor'].State
+    [RecMouse]::Answer = @('S|60|100|5', 'FG|77|5|10:00|10:01'); $global:MatchRobloxPids = @(77); $global:MouseWatchOn = $true; Stop-MouseWatch; $global:MatchRobloxPids = @()
+    $none -eq 'Partially Completed' -and (Get-Titles) -match 'while Roblox was the active window' }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {

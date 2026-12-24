@@ -16,7 +16,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
     return
 }
 # Helper code cannot be replaced once a window has loaded it, so a window that ran another version of this check would run without its memory checks.
-if (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks' | ForEach-Object { $t = $_ -as [type]; if ($t -and [string]$t::Build -ne $global:HelperBuild) { $_ } }).Count -gt 0) {
+if (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks', 'RecClose' | ForEach-Object { $t = $_ -as [type]; if ($t -and [string]$t::Build -ne $global:HelperBuild) { $_ } }).Count -gt 0) {
     Write-Host "This PowerShell window was already used for another version of the check. Close it, open a NEW PowerShell window as Administrator, and run the check again. Nothing was changed." -ForegroundColor Red
     return
 }
@@ -146,7 +146,7 @@ function Show-LoadingBar($label, $color, $steps = 24, $delayMs = 20) {
 # functions before the real commands) or change how they behave. Whatever would do that is removed for this run, reported later, and put back at
 # the end. Everything else the player set up in this window is left alone.
 # =========================================================================
-$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
+$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Unregister-Event Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
 $global:ShadowRemoved = [System.Collections.ArrayList]::new()
 $global:ShadowNotes = [System.Collections.ArrayList]::new()
 $global:SessionSaved = @{ ModulePath = $env:PSModulePath; Path = $env:Path; Defaults = @{}; Aliases = @(); Functions = @(); ErrorAction = $ErrorActionPreference; WhatIf = $WhatIfPreference; Confirm = $ConfirmPreference; Progress = $ProgressPreference }
@@ -273,6 +273,38 @@ public static class RecNative {
     delegate bool WinProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(WinProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint what);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+    // Programs with a window: "process number|title", one line per program. All windows are asked for once (asking every program for its window, which
+    // .NET does, goes through all windows again for each program). The window of a Store app belongs to a Windows program that draws its frame, so the
+    // app inside the frame is named; a frame that Windows hides belongs to an app that is asleep.
+    public static string[] TopWindows() {
+        System.Collections.Generic.List<string> res = new System.Collections.Generic.List<string>();
+        System.Collections.Generic.HashSet<int> seen = new System.Collections.Generic.HashSet<int>();
+        WinProc cb = delegate(IntPtr h, IntPtr l) {
+            try {
+                if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+                StringBuilder t = new StringBuilder(260);
+                if (GetWindowText(h, t, 260) <= 0) return true;
+                int pid; GetWindowThreadProcessId(h, out pid);
+                StringBuilder c = new StringBuilder(128); GetClassName(h, c, 128);
+                if (c.ToString() == "ApplicationFrameWindow") {
+                    int hidden = 0; try { DwmGetWindowAttribute(h, 14, out hidden, 4); } catch (Exception) { hidden = 0; }
+                    if (hidden != 0) return true;
+                    IntPtr inner = FindWindowEx(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+                    int ip; if (inner != IntPtr.Zero) { GetWindowThreadProcessId(inner, out ip); if (ip > 0) pid = ip; }
+                }
+                if (pid > 0 && seen.Add(pid)) res.Add(pid + "|" + t.ToString());
+            } catch (Exception) { }
+            return true;
+        };
+        try { EnumWindows(cb, IntPtr.Zero); } finally { GC.KeepAlive(cb); }
+        return res.ToArray();
+    }
     [ComImport, Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDesktops {
         [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr h, out int on);
@@ -1441,7 +1473,7 @@ $global:ExtraVuln         = @()
 $global:RobloxUserId      = ''
 $global:SamplerCtx = [hashtable]::Synchronized(@{ Stop = $false; Hard = $false; MatchStart = $null; SelfPid = $PID; Removable = [hashtable]::Synchronized(@{})})
 $global:EtwFile = $null
-$global:EtwImages = @()
+$global:EtwStarts = @()
 $global:EnableMouseCheck = $true
 $global:ForensicNativeOk = $false; $global:ForensicNativeErr = ''
 try {
@@ -1810,6 +1842,8 @@ public static class RecMouse
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+    [DllImport("kernel32.dll")] static extern bool SetThreadPriority(IntPtr thread, int priority);
 
     static HookProc proc;
     static IntPtr hook = IntPtr.Zero;
@@ -1868,6 +1902,9 @@ public static class RecMouse
         try
         {
             tid = GetCurrentThreadId();
+            // Windows holds back every mouse movement until this thread has answered. The script runs at low priority during the match, so without
+            // this a busy processor could make the mouse feel late in the game. The thread does next to nothing per movement.
+            SetThreadPriority(GetCurrentThread(), 15);
             proc = new HookProc(Callback);
             IntPtr mod = GetModuleHandle(null);
             hook = SetWindowsHookEx(14, proc, mod, 0);
@@ -1924,6 +1961,92 @@ public static class RecMouse
 '@
     $global:ForensicNativeOk = $true
 } catch { $global:ForensicNativeOk = $false; $global:ForensicNativeErr = $_.Exception.Message }
+
+# ---- puts back what the script changed when its window is closed with the X (or Windows signs out). PowerShell does not run "finally" then. ----
+$global:CloseNativeOk = $false; $global:CloseNativeErr = ''
+try {
+    Add-HelperType @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+public static class RecClose
+{
+    public const string Build = "V12.3.5";
+    delegate bool Handler(uint type);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
+    static Handler keep;
+    static readonly object lk = new object();
+    static bool user; static string key; static string name; static byte[] before; static bool armed;
+    static List<string[]> commands = new List<string[]>();
+    static string pending;
+
+    public static string Start()
+    {
+        lock (lk)
+        {
+            if (keep != null) return "OK";
+            keep = new Handler(On);
+            if (SetConsoleCtrlHandler(keep, true)) return "OK";
+            keep = null; return "ERR|" + Marshal.GetLastWin32Error();
+        }
+    }
+    // the registry value to put back (no bytes = there was none), or key = null for nothing
+    public static void SetValue(bool currentUser, string regKey, string valueName, byte[] oldBytes)
+    {
+        lock (lk) { user = currentUser; key = regKey; name = valueName; before = oldBytes; armed = !string.IsNullOrEmpty(regKey); }
+    }
+    // short Windows commands that undo the other changes: program, arguments, program, arguments ...
+    public static void SetCommands(string[] pairs)
+    {
+        lock (lk) { commands.Clear(); for (int i = 0; pairs != null && i + 1 < pairs.Length; i += 2) commands.Add(new string[] { pairs[i], pairs[i + 1] }); }
+    }
+    // the list of open changes that is thrown away when all of them are undone
+    public static void SetPendingKey(string regKey) { lock (lk) { pending = regKey; } }
+
+    // true from the moment the window is being closed: nothing may be switched on again
+    public static volatile bool Closing;
+    static bool On(uint type) { if (type == 2 || type == 5 || type == 6) { Closing = true; Undo(); } return false; }
+
+    public static string Undo()
+    {
+        lock (lk)
+        {
+            string bad = "";
+            RegistryKey root = user ? Registry.CurrentUser : Registry.LocalMachine;
+            if (armed)
+            {
+                try
+                {
+                    using (RegistryKey k = root.OpenSubKey(key, true))
+                    {
+                        if (k == null) bad += "key not found; ";
+                        else if (before != null && before.Length > 0) k.SetValue(name, before, RegistryValueKind.Binary);
+                        else k.DeleteValue(name, false);
+                    }
+                    armed = false;
+                }
+                catch (Exception ex) { bad += ex.Message + "; "; }
+            }
+            foreach (string[] c in commands)
+            {
+                try
+                {
+                    ProcessStartInfo i = new ProcessStartInfo(c[0], c[1]); i.UseShellExecute = false; i.CreateNoWindow = true;
+                    using (Process p = Process.Start(i)) { if (p == null) bad += c[0] + " did not start; "; else if (!p.WaitForExit(1200)) bad += c[0] + " is still running; "; else if (p.ExitCode != 0) bad += c[0] + " ended with " + p.ExitCode + "; "; }
+                }
+                catch (Exception ex) { bad += ex.Message + "; "; }
+            }
+            commands.Clear();
+            if (bad == "" && !string.IsNullOrEmpty(pending)) { try { root.DeleteSubKey(pending, false); } catch (Exception) { } }
+            return bad == "" ? "OK" : bad;
+        }
+    }
+}
+'@
+    $global:CloseNativeOk = $true
+} catch { $global:CloseNativeOk = $false; $global:CloseNativeErr = $_.Exception.Message }
 
 # ---- memory / identity helpers (added): separate block, so a problem here cannot disable the helpers above ----
 $global:MemNativeOk = $false; $global:MemNativeErr = ''
@@ -4536,43 +4659,81 @@ $global:ForensicCover = New-Object System.Collections.ArrayList
 $global:MouseWatchOn = $false
 
 # =========================================================================
-# ROBLOX LOG CHECK - reads only the tail of the newest logs. Wording differs between Roblox versions,
+# ROBLOX LOG CHECK - reads every game log of this session and the last three before it. Wording differs between Roblox versions,
 # so every hit is a pattern match for staff to read, not a conclusion.
 # =========================================================================
 function Scan-RobloxLogs([string]$label) {
-    $dir = "$env:LOCALAPPDATA\Roblox\logs"
-    if (-not (Test-Path $dir)) { Add-Note 'Roblox logs folder not found; log check skipped.'; return }
+    $dir = Join-Path $env:LOCALAPPDATA 'Roblox\logs'; $ss = $global:SessionStart; $all = @(); $end = ($label -eq 'END-OF-MATCH')
+    if (Test-Path -LiteralPath $dir) {
+        try { $all = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction Stop | Where-Object { $_.Name -match '_Player_' -and $_.Extension -eq '.log' } | Sort-Object LastWriteTime -Descending) }
+        catch { Add-StepLimit 'access' ('the folder with Roblox''s logs could not be read: ' + $_.Exception.Message); return }
+    }
+    # Roblox writes a tiny log for every start of its launcher as well, so "the newest three files" can all miss the game. Every log of this session is read, and
+    # the last three real ones from before it. (The time of a file that is still being written to can lag behind, so the creation time counts too.)
+    $now = @($all | Where-Object { $ss -and ($_.LastWriteTime -ge $ss -or $_.CreationTime -ge $ss) } | Select-Object -First 25)
+    $old = @($all | Where-Object { $now -notcontains $_ -and $_.Length -ge 30KB } | Select-Object -First 3)
+    if ($now.Count -eq 0) {
+        if ($end -and @($global:MatchRobloxPids).Count -gt 0) { Add-StepLimit 'access' ('Roblox was running, but it left no log of this session in {0}, so its own messages could not be checked' -f $dir) }
+        elseif ($all.Count -eq 0) { Add-Note 'Roblox logs: none were found.' }
+    }
     $pats = @(
         @{ Name = 'a client settings override file'; Rx = '(?i)ClientAppSettings|ClientSettings\\' },
         @{ Name = 'an injection / tamper word';       Rx = '(?i)\b(inject(ed|ion)?|tamper(ed|ing)?|hooked|debugger attached)\b' },
         @{ Name = 'an anti-cheat violation word';     Rx = '(?i)(hyperion|byfron|anti-?cheat).{0,60}(violation|detected|blocked|fail)' },
-        @{ Name = 'a fast-flag override';             Rx = '(?i)(FFlag|DFFlag|FInt|DFInt)[A-Za-z0-9_]+\s*(=|:)\s*\S+.{0,40}(override|user|manual)' }
+        @{ Name = 'a fast-flag override';             Rx = '(?i)(FFlag|DFFlag|FInt|DFInt)[A-Za-z0-9_]+[ \t]*(=|:)[ \t]*\S{1,200}.{0,40}(override|user|manual)' }
     )
-    $logs = @(Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
-    $seen = @{}
-    foreach ($lf in $logs) {
-        $txt = ''
+    # a line made to be slow to search gives an error after 5 seconds instead of holding up the check
+    foreach ($p in $pats) { $p.Re = New-Object System.Text.RegularExpressions.Regex($p.Rx, [System.Text.RegularExpressions.RegexOptions]::None, [timespan]::FromSeconds(5)) }
+    $stop = (Get-Date).AddSeconds(25); $cut = $false; $read = 0; $bad = @(); $ids = @()
+    foreach ($lf in @($now + $old)) {
+        if ((Get-Date) -gt $stop) { $cut = $true; break }
+        $fs = $null; $hits = @{}; $more = @{}; $id = ''
         try {
-            $fs = New-Object System.IO.FileStream($lf.FullName, 'Open', 'Read', 'ReadWrite')
-            try {
-                $len = [int][math]::Min($fs.Length, 4MB); [void]$fs.Seek(-$len, 'End'); $buf = New-Object byte[] $len
-                $got = $fs.Read($buf, 0, $len); $txt = [System.Text.Encoding]::UTF8.GetString($buf, 0, $got)
-            } finally { $fs.Dispose() }
-        } catch { continue }
-        if (-not $global:RobloxUserId) {
-            $m = [regex]::Match($txt, '(?i)user_?id["\s:=]+(\d{5,12})')
-            if ($m.Success) { $global:RobloxUserId = $m.Groups[1].Value; Add-TL 'ROBLOX' ("Roblox user id seen in log {0}: {1}" -f $lf.Name, $global:RobloxUserId) }
-        }
+            # Roblox still has its newest log open for writing
+            $fs = New-Object System.IO.FileStream($lf.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+            $rd = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8); $buf = New-Object 'char[]' 1000000; $rest = ''; $last = $false
+            while (-not $last) {
+                $n = $rd.Read($buf, 0, $buf.Length); $txt = $rest; if ($n -gt 0) { $txt += (New-Object System.String($buf, 0, $n)) } else { $last = $true }
+                # only whole lines; the rest waits for the next part
+                if (-not $last) { $nl = $txt.LastIndexOf("`n"); if ($nl -lt 0) { $rest = $txt; continue }; $rest = $txt.Substring($nl + 1); $txt = $txt.Substring(0, $nl) }
+                if (-not $id) { $m = [regex]::Match($txt, '(?i)user_?id["\s:=]+(\d{5,12})'); if ($m.Success) { $id = $m.Groups[1].Value } }
+                foreach ($p in $pats) {
+                    if (-not $hits.ContainsKey($p.Name)) { $hits[$p.Name] = [ordered]@{}; $more[$p.Name] = 0 }
+                    $from = 0
+                    while ($from -lt $txt.Length) {
+                        $m = $p.Re.Match($txt, $from); if (-not $m.Success) { break }
+                        $a = 0; if ($m.Index -gt 0) { $a = $txt.LastIndexOf("`n", $m.Index - 1) + 1 }; $b = $txt.IndexOf("`n", $m.Index); if ($b -lt 0) { $b = $txt.Length }
+                        $line = $txt.Substring($a, $b - $a).Trim(); $from = $b + 1
+                        # the same message with another time or number is one line
+                        $k = ($line -replace '^\S+Z,[\d.]+,[0-9a-f]+,\d+(,\w+)?\s*', '') -replace '\d+', '#'
+                        if ($hits[$p.Name].Contains($k)) { continue }
+                        if ($hits[$p.Name].Count -ge 6) { $more[$p.Name]++; if ($more[$p.Name] -ge 500) { break }; continue }
+                        $hits[$p.Name][$k] = $line
+                    }
+                }
+                if ((Get-Date) -gt $stop) { $cut = $true; break }
+            }
+            $read++
+        } catch { $bad += ('{0}: {1}' -f $lf.Name, $_.Exception.Message); continue } finally { if ($fs) { $fs.Dispose() } }
+        if ($id) { $ids += [PSCustomObject]@{ Id = $id; Now = ($now -contains $lf); Log = $lf.Name } }
         foreach ($p in $pats) {
-            $lines = @(($txt -split "`n") | Where-Object { $_ -match $p.Rx } | Select-Object -Unique -First 6)
-            foreach ($ln in $lines) {
-                $t = $ln.Trim(); if ($t.Length -gt 220) { $t = $t.Substring(0, 220) }
-                $k = $p.Name + '|' + $t; if ($seen[$k]) { continue }; $seen[$k] = $true
-                Add-Finding 'CHECK' 'Roblox log' ("A Roblox log line contains {0} (pattern match)" -f $p.Name) ("{0}: {1}" -f $lf.Name, $t) $lf.LastWriteTime
+            if (-not $hits.ContainsKey($p.Name)) { continue }
+            foreach ($line in @($hits[$p.Name].Values)) {
+                # every line starts with its own time (UTC)
+                $when = $lf.LastWriteTime; if ($line -match '^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z') { try { $when = [datetime]::ParseExact($matches[1], 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal') } catch {} }
+                Add-Finding 'CHECK' 'Roblox log' ("A Roblox log line contains {0} (pattern match)" -f $p.Name) ("{0}: {1}{2}" -f $lf.Name, (Get-OneLine $line 220), $(if ($more[$p.Name]) { ' (and {0} more line(s) like it in this file)' -f $more[$p.Name] } else { '' })) $when
             }
         }
     }
-    Add-Note ("Roblox log check: {0} log file(s) read (last 4 MB of each).{1}" -f $logs.Count, $(if ($global:RobloxUserId) { " User id from log: $($global:RobloxUserId)." } else { ' No user id found in the logs.' }))
+    # the account that played now counts, not one from an older log
+    $mine = @($ids | Where-Object { $_.Now }); $pick = $(if ($mine.Count) { $mine[0] } elseif (-not $global:RobloxUserId -and $ids.Count) { $ids[0] } else { $null })
+    if ($pick -and [string]$global:RobloxUserId -ne $pick.Id) {
+        if ($global:RobloxUserId) { Add-Note ('Roblox logs: an older log names user id {0}; the log of this session names {1}.' -f $global:RobloxUserId, $pick.Id) }
+        $global:RobloxUserId = $pick.Id; Add-TL 'ROBLOX' ("Roblox user id seen in log {0}: {1}" -f $pick.Log, $pick.Id)
+    }
+    if ($bad.Count) { if ($end -and $read -eq 0) { Add-StepLimit 'access' ('no Roblox log could be read: ' + $bad[0]) } else { Add-Note ('Roblox logs that could not be read: ' + ($bad -join '; ')) } }
+    if ($cut) { Add-Note 'Roblox logs: they are very big, so reading them stopped after 25 seconds.' }
+    Add-Note ("Roblox log check ({0}): {1} log file(s) read, {2} of them from this session.{3}" -f $label, $read, $now.Count, $(if ($global:RobloxUserId) { " User id from log: $($global:RobloxUserId)." } else { ' No user id found in the logs.' }))
 }
 
 # =========================================================================
@@ -4582,14 +4743,26 @@ $global:EtwStarted = $false
 function Start-EtwTrace {
     if (-not $global:FullChecks) { return }
     if (-not $global:AllowEtwTrace) { Add-Note 'Process trace (ETW) is switched off in the staff settings.'; return }
+    $step = 'Extra program trace (ETW)'; $why = ''
     try {
-        $global:EtwFile = Join-Path $env:TEMP ("recetw_{0}.etl" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+        $global:EtwFile = Join-Path $env:TEMP ("recetw_{0}_{1}.etl" -f (Get-Date -Format 'yyyyMMdd_HHmmss'), $PID)
         # a name of our own for this run, so a session that something else created is never touched
         $global:EtwName = ('RecEtw_{0}_{1}' -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 6))
+        Save-Pending 'Etw' $global:EtwName 'String'; Save-Pending 'EtwFile' $global:EtwFile 'String'
+        $global:LASTEXITCODE = 0
         $o = (& logman create trace $global:EtwName -p 'Microsoft-Windows-Kernel-Process' 0x10 0xff -o $global:EtwFile -ets -max 32 -f bincirc 2>&1 | Out-String)
-        if ($LASTEXITCODE -ne 0) { $global:EtwFile = $null; Add-Note ("Process trace (ETW) could not start: " + $o.Trim()) }
-        else { $global:EtwStarted = $true; Add-Custody 'Logging session started (temporary ETW trace, file in %TEMP%; stopped and deleted at the end)' ('{0} {1}' -f $global:EtwName, $global:EtwFile); Add-TL 'ETW' 'Kernel process trace started (separate file; event-log clearing cannot remove it)' }
-    } catch { $global:EtwFile = $null; Add-Note "Process trace (ETW) could not start: $($_.Exception.Message)" }
+        if ($LASTEXITCODE -ne 0) { $why = ('exit code {0}: {1}' -f $LASTEXITCODE, (Get-OneLine $o.Trim() 200)) }
+        else {
+            $global:EtwStarted = $true; Update-CloseUndo
+            Add-Custody 'Logging session started (temporary ETW trace, file in %TEMP%; stopped and deleted at the end)' ('{0} {1}' -f $global:EtwName, $global:EtwFile)
+            Add-TL 'ETW' 'Kernel process trace started (separate file; event-log clearing cannot remove it)'
+        }
+    } catch { $why = $_.Exception.Message }
+    if ($why) {
+        $global:EtwFile = $null; Clear-Pending 'Etw', 'EtwFile'
+        # an extra on top of the live watcher and the Security log, so its absence is shown but leaves no gap
+        Add-Note "Process trace (ETW) could not start: $why"; Set-Collector $step 'Unavailable' "it could not be started: $why"
+    }
 }
 
 # Stops the session and deletes the temporary file if the normal end-of-match path did not run (early exit, error, Ctrl+C).
@@ -4597,47 +4770,70 @@ function Stop-EtwTraceQuiet {
     if (-not $global:EtwStarted) { return }
     try { & logman stop $global:EtwName -ets 2>&1 | Out-Null } catch {}
     try { if ($global:EtwFile) { Remove-Item -LiteralPath $global:EtwFile -Force -ErrorAction SilentlyContinue } } catch {}
-    $global:EtwStarted = $false
+    $global:EtwStarted = $false; Clear-Pending 'Etw', 'EtwFile'; Update-CloseUndo
     Add-Custody 'Logging session stopped and temporary file removed (cleanup after early exit)' ''
 }
 
 function Stop-EtwTrace([string]$destDir) {
     if (-not $global:EtwFile) { return }
+    $step = 'Extra program trace (ETW)'; $file = [string]$global:EtwFile; $csv = Join-Path $env:TEMP "recetw_dump_$PID.csv"; $sum = Join-Path $env:TEMP "recetw_sum_$PID.txt"
     try {
-        & logman stop $global:EtwName -ets 2>&1 | Out-Null
+        $global:LASTEXITCODE = 0
+        $o = (& logman stop $global:EtwName -ets 2>&1 | Out-String); $rc = $LASTEXITCODE
+        # -2144337918 = Windows has no such session any more. Its name is made up for this run, so somebody has to have looked for it and stopped it.
+        if ($rc -eq -2144337918) { Add-Finding 'CHECK' 'Tampering evidence' 'The separate program trace of this script had been stopped by something else before the end' $global:EtwName }
+        elseif ($rc -ne 0) { Add-Note ('Process trace (ETW): stopping it gave exit code {0}: {1}' -f $rc, (Get-OneLine $o.Trim() 200)) }
         if ($global:EtwStarted) { $global:EtwStarted = $false; Add-Custody 'Logging session stopped (temporary ETW trace)' $global:EtwName }
-        if (-not (Test-Path $global:EtwFile)) { Add-Note 'Process trace file was not found at the end.'; return }
-        Copy-Item $global:EtwFile (Join-Path $destDir 'process_trace.etl') -Force -ErrorAction SilentlyContinue
-        $csv = Join-Path $env:TEMP 'recetw_dump.csv'
-        Remove-Item $csv -Force -ErrorAction SilentlyContinue
-        & tracerpt $global:EtwFile -o $csv -of CSV -y -summary (Join-Path $env:TEMP 'recetw_sum.txt') 2>&1 | Out-Null
-        $imgs = @{}
-        if (Test-Path $csv) {
-            Copy-Item $csv (Join-Path $destDir 'process_trace_events.csv') -Force -ErrorAction SilentlyContinue
+        Clear-Pending 'Etw', 'EtwFile'; Update-CloseUndo
+        if (-not (Test-Path -LiteralPath $file)) { Add-Note 'Process trace file was not found at the end.'; Set-Collector $step 'Unavailable' 'its file was not there at the end'; return }
+        Copy-Item -LiteralPath $file -Destination (Join-Path $destDir 'process_trace.etl') -Force -ErrorAction SilentlyContinue
+        $rows = @(); $how = 'read directly'
+        try { $rows = @(Read-EtwStarts $file) }
+        catch {
+            # second way: the text export of Windows. Only the program names are certain there, the times are not used.
+            $how = 'from the text export, without times'; Remove-Item -LiteralPath $csv, $sum -Force -ErrorAction SilentlyContinue
+            & tracerpt $file -o $csv -of CSV -y -summary $sum 2>&1 | Out-Null
+            if (-not (Test-Path -LiteralPath $csv)) { throw }
+            $imgs = @{}
             foreach ($ln in [System.IO.File]::ReadLines($csv)) {
                 if ($ln -notmatch '(?i)process_?start|ProcessStart') { continue }
                 $m = [regex]::Match($ln, '(?i)((?:\\Device\\HarddiskVolume\d+|[A-Za-z]:)\\[^,"\r\n]+?\.exe)')
-                if ($m.Success) { $imgs[$m.Groups[1].Value.ToLower()] = $m.Groups[1].Value }
+                if ($m.Success) { $imgs[$m.Groups[1].Value.ToLower()] = ConvertTo-DosPath $m.Groups[1].Value }
             }
+            $rows = @($imgs.Values | ForEach-Object { [PSCustomObject]@{ Time = $null; PID = 0; Path = [string]$_ } })
         }
-        $global:EtwImages = @($imgs.Values)
-        Add-Note ("Process trace (ETW): {0} distinct program image(s) seen starting (the parse of the trace text is best effort); raw trace and text export are in the package." -f $global:EtwImages.Count)
-        Remove-Item $global:EtwFile, $csv, (Join-Path $env:TEMP 'recetw_sum.txt') -Force -ErrorAction SilentlyContinue
-    } catch { Add-Note "Process trace (ETW) could not be read: $($_.Exception.Message)" }
+        $global:EtwStarts = $rows
+        $rows | Select-Object @{ n = 'Time'; e = { if ($_.Time) { ([datetime]$_.Time).ToString('yyyy-MM-dd HH:mm:ss.fff') } } }, PID, Path | Export-Csv -LiteralPath (Join-Path $destDir 'process_trace_events.csv') -NoTypeInformation -Encoding UTF8
+        Add-Note ("Process trace (ETW): {0} program start(s) in it ({1}); the raw trace and the list are in the package." -f $rows.Count, $how)
+        Set-Collector $step 'Completed' ('{0} program start(s)' -f $rows.Count)
+    } catch { Add-Note "Process trace (ETW) could not be read: $($_.Exception.Message)"; Set-Collector $step 'Unavailable' ('it could not be read: ' + $_.Exception.Message) }
+    finally { Remove-Item -LiteralPath $file, $csv, $sum -Force -ErrorAction SilentlyContinue }
+}
+# The program starts in a trace file. Each record names the program, its number and the time, in every Windows language.
+function Read-EtwStarts([string]$Path) {
+    $ev = @(); try { $ev = @(Get-WinEvent -Path $Path -Oldest -FilterXPath '*[System[EventID=1]]' -ErrorAction Stop) } catch { if ([string]$_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw } }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($e in $ev) {
+        $img = ''; $id = 0
+        try { foreach ($n in @(([xml]$e.ToXml()).Event.EventData.Data)) { if ($n.Name -eq 'ImageName') { $img = [string]$n.'#text' } elseif ($n.Name -eq 'ProcessID') { $id = [int]$n.'#text' } } } catch {}
+        if ($img) { [void]$out.Add([PSCustomObject]@{ Time = $e.TimeCreated; PID = $id; Path = [string](ConvertTo-DosPath $img) }) }
+    }
+    return @($out)
 }
 
 # Compares the trace with what the live guard recorded: short-lived programs the guard missed.
 function Test-EtwAgainstGuard {
-    if (-not $global:EtwImages -or @($global:EtwImages).Count -eq 0) { return }
-    $names = @{}
-    foreach ($g in @($global:GuardLog)) { if ($g.Name) { $names[([string]$g.Name).ToLower()] = 1 }; if ($g.Path) { $names[(Split-Path ([string]$g.Path) -Leaf).ToLower()] = 1 } }
+    $st = @($global:EtwStarts | Where-Object { $_ -and $_.Path }); if ($st.Count -eq 0) { return }
+    # Windows cuts long names off in some of its records, so the first 14 letters are compared
+    $names = @{}; $short = { param($n) $l = ([string]$n).ToLower(); $l.Substring(0, [math]::Min(14, $l.Length)) }
+    foreach ($g in @($global:GuardLog | Where-Object { $_.Kind -eq 'PROC' })) { if ($g.Name) { $names[(& $short $g.Name)] = 1 }; if ($g.Path) { $names[(& $short (Split-Path ([string]$g.Path) -Leaf))] = 1 } }
+    foreach ($a in @($global:ProcAuditRows)) { if ($a -and $a.Path) { $names[(& $short (Split-Path ([string]$a.Path) -Leaf))] = 1 } }
     $miss = @()
-    foreach ($img in $global:EtwImages) {
-        if ($img -match '(?i)\\windows\\|\\program files') { continue }
-        $leaf = ($img -split '\\')[-1].ToLower()
-        if (-not $names.ContainsKey($leaf)) { $miss += $img }
+    foreach ($s in $st) {
+        if (($s.Time -and -not (Test-RuleWindow $s.Time)) -or $s.Path -match '(?i)\\windows\\|\\program files') { continue }
+        if (-not $names.ContainsKey((& $short (Split-Path $s.Path -Leaf)))) { $miss += ('{0}{1}' -f $(if ($s.Time) { ([datetime]$s.Time).ToString('HH:mm:ss') + ' ' } else { '' }), $s.Path) }
     }
-    if ($miss.Count -gt 0) { Add-Finding 'CHECK' 'Software' 'The process trace shows programs starting that the live guard did not record (short-lived programs; text parse is best effort)' ("{0} program(s); first: {1}" -f $miss.Count, (($miss | Select-Object -First 8) -join ' | ')) }
+    if ($miss.Count -gt 0) { Add-Finding 'CHECK' 'Software' 'The process trace shows programs starting that neither the live guard nor the Security log recorded' ("{0} program start(s); first: {1}" -f $miss.Count, (($miss | Select-Object -Unique -First 8) -join ' | ')) }
 }
 
 # A drive that was seen as removable during the session, and programs the guard saw running from it.
@@ -4762,16 +4958,32 @@ function Get-AccessText([string]$hex) {
     return (($t -join ', ') + " ($hex)")
 }
 
+# Is there a program with this number right now? $null = could not be found out.
+function Test-ProcessThere([int]$procId) {
+    if ($procId -le 0) { return $null }
+    try { if ($global:MemNativeOk) { return [bool]([RecMem]::ProcessExists($procId)) } } catch {}
+    try { [void][System.Diagnostics.Process]::GetProcessById($procId); return $true } catch [System.ArgumentException] { return $false } catch { return $null }
+}
 function Report-HandleHit([int]$ownerPid, [int]$targetPid, [string]$hex, [string]$ownerName, [string]$ownerPath, $when = $null) {
+    $gone = $false
+    if (-not $ownerPath) {
+        # the program list can be some seconds old: ask Windows now before saying that a program is unknown or has closed
+        $now = [string](Get-ImagePathById $ownerPid); $leaf = $(if ($now) { [string](Split-Path $now -Leaf) } else { '' })
+        if ($now -and (-not $ownerName -or (Get-BaseName $now) -ieq ($ownerName -replace '(?i)\.exe$', ''))) { $ownerPath = $now; if (-not $ownerName) { $ownerName = $leaf } }
+        elseif (-not $now) { $gone = ((Test-ProcessThere $ownerPid) -eq $false) }
+    }
     try { Add-AccessObservation $ownerPid $targetPid $hex $ownerName $ownerPath $when } catch {}
     $v = $null
     if ($ownerName -or $ownerPath) { $v = Get-ProcVerdict $ownerName $ownerPath $ownerPid }
     $acc = Get-AccessText $hex
-    if ($v -and $v.Class -in $global:LiveOkClasses) { Add-TL 'MEMORY' ("{0} (process number {1}) [{2}] holds a handle to Roblox process number {3}: {4}" -f $ownerName, $ownerPid, $v.Class, $targetPid, $acc) $when; return }
+    if ($v -and $v.Verified -and $v.Class -in $global:LiveOkClasses) { Add-TL 'MEMORY' ("{0} (process number {1}) [{2}] holds a handle to Roblox process number {3}: {4}" -f $ownerName, $ownerPid, $v.Class, $targetPid, $acc) $when; return }
     if ($v) { $rec = Get-RecognisedTool $v $ownerName $ownerPath; if ($rec) { Add-TL 'MEMORY' ("{0} (process number {1}) [{2}] holds a handle to Roblox process number {3}: {4}" -f $ownerName, $ownerPid, $rec, $targetPid, $acc) $when; Add-RecognisedNote 'Handle to Roblox' $ownerName $rec; return } }
-    $who = if ($ownerName) { "$ownerName (PID $ownerPid) $ownerPath" } else { "PID $ownerPid (already exited)" }
+    $who = $(if ($ownerName) { "$ownerName (PID $ownerPid) $ownerPath" } else { "PID $ownerPid" }) + $(if ($gone) { ' (it has closed since)' } else { '' })
     $why = if ($v) { "identity: $($v.Class); $($v.Reason)" } else { 'identity unknown' }
-    Add-Finding 'CHECK' 'Memory' 'A program outside the Windows/Roblox/recorder classes holds a handle to Roblox that allows reading or writing its memory' ("{0} -> Roblox process number {1}; rights: {2}; {3}" -f $who, $targetPid, $acc, $why) $when
+    $d = ("{0} -> Roblox process number {1}; rights: {2}; {3}" -f $who, $targetPid, $acc, $why)
+    # a program that closed at once, or a Windows program whose file cannot be read, says little; one that is still running and unknown says a lot
+    if (($gone -and -not $ownerPath) -or ($v -and $v.Class -eq 'Windows')) { Add-Finding 'CHECK' 'Memory' 'A program that could not be identified had Roblox open in a way that allows reading or writing its memory' $d $when; return }
+    Add-Finding 'CHECK' 'Memory' 'A program outside the Windows/Roblox/recorder classes holds a handle to Roblox that allows reading or writing its memory' $d $when
 }
 
 function Report-OverlayLine([string]$line, [string]$ownerName, [string]$ownerPath, $when = $null) {
@@ -4791,34 +5003,44 @@ function Report-OverlayLine([string]$line, [string]$ownerName, [string]$ownerPat
 
 function Report-ListenEntry([string]$addr, [int]$port, [int]$lpid, [string]$name, [string]$path, $when = $null) {
     $v = Get-ProcVerdict $name $path $lpid
-    if ($v.Class -in @('Windows', 'MicrosoftOther', 'Roblox', 'OBS', 'NVIDIA', 'AMD', 'Malwarebytes', 'Discord', 'VPN', 'Package', 'Browser')) { return }
+    if ($v.Verified -and $v.Class -in @('Windows', 'MicrosoftOther', 'Roblox', 'OBS', 'NVIDIA', 'AMD', 'Malwarebytes', 'Discord', 'VPN', 'Package', 'Browser')) { return }
+    $own = ($addr -match '^(127\.|::1$)')   # only programs on this PC can reach it
     $isScript = ($name -match '(?i)^(python|pythonw|node|java|javaw|dotnet|go|ruby|php|deno|bun)(\.exe)?$')
     $d = "{0}:{1} <- {2} (process number {3}) {4} | identity: {5}; {6}" -f $addr, $port, $name, $lpid, $path, $v.Class, $v.Reason
-    if ($v.Verified -and -not $isScript) { Add-Finding 'CHECK' 'Localhost' 'A signed third-party program is listening on a localhost port' $d $when; return }
-    $probe = Test-LocalPortHttp $port
+    if ($v.Unreadable) { Add-Finding 'CHECK' 'Localhost' 'A program whose file could not be read waits for connections on this PC' $d $when; return }
+    if ($v.Verified -and [string]$v.Cn -eq 'Microsoft Corporation' -and -not $isScript) { return }   # OneDrive and the like, which Microsoft installs in the player's own folder
+    if ($v.Verified -and -not $isScript) { Add-Finding 'CHECK' 'Localhost' $(if ($own) { 'A signed third-party program is listening on a localhost port' } else { 'A signed third-party program waits for connections from other devices' }) $d $when; return }
+    # the port is only asked when the same program still has it; after the match it can belong to another one
+    $probe = $null; if (Test-PortOwner $lpid $port) { $probe = Test-LocalPortHttp $port $addr }
     if ($probe) { $d += " | HTTP answer: $probe" }
-    Add-Finding 'CHECK' 'Localhost' 'A program with no verified identity (or a script interpreter) is listening on a localhost port (typical of web radars and local cheat servers)' $d $when
+    if ($own) { Add-Finding 'CHECK' 'Localhost' 'A program with no verified identity (or a script interpreter) is listening on a localhost port (typical of web radars and local cheat servers)' $d $when }
+    elseif ($probe -match '^HTTP/') { Add-Finding 'CHECK' 'Localhost' 'A program with no verified identity (or a script interpreter) runs a web page that other devices can open (typical of web radars)' $d $when }
+    else { Add-Finding 'CHECK' 'Localhost' 'An unsigned program (or a script interpreter) waits for connections from other devices' $d $when }
+}
+function Test-PortOwner([int]$procId, [int]$port) {
+    try { return (@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Where-Object { [int]$_.OwningProcess -eq $procId }).Count -gt 0) } catch { return $false }
 }
 
-function Test-LocalPortHttp([int]$port) {
+function Test-LocalPortHttp([int]$port, [string]$addr = '127.0.0.1') {
+    $c = $null
     try {
-        $c = New-Object System.Net.Sockets.TcpClient
-        $iar = $c.BeginConnect('127.0.0.1', $port, $null, $null)
-        if (-not $iar.AsyncWaitHandle.WaitOne(700)) { $c.Close(); return $null }
+        $ip = [System.Net.IPAddress]::Loopback; if ($addr -and $addr -notin @('0.0.0.0', '::')) { $ip = [System.Net.IPAddress]::Parse($addr) }
+        $c = New-Object System.Net.Sockets.TcpClient($ip.AddressFamily)
+        $iar = $c.BeginConnect($ip, $port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne(700)) { return $null }
         $c.EndConnect($iar)
         $s = $c.GetStream(); $s.ReadTimeout = 800; $s.WriteTimeout = 800
         $req = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.0`r`nHost: localhost`r`n`r`n")
         $s.Write($req, 0, $req.Length)
         $buf = New-Object byte[] 600; $n = 0
         try { $n = $s.Read($buf, 0, $buf.Length) } catch {}
-        $c.Close()
         if ($n -le 0) { return 'connected, no answer' }
         $txt = [Text.Encoding]::ASCII.GetString($buf, 0, $n)
         $first = ($txt -split "`r?`n")[0]
         $title = ''; if ($txt -match '(?i)<title>([^<]{1,80})') { $title = " title '$($matches[1])'" }
         if ($first -match '^HTTP/') { return ($first.Trim() + $title) }
         return 'connected, not HTTP'
-    } catch { return $null }
+    } catch { return $null } finally { if ($c) { try { $c.Close() } catch {} } }
 }
 
 # ---------- live scans (added to Invoke-AllScans) ----------
@@ -4892,16 +5114,18 @@ function Scan-Localhost([string]$label = 'SCAN') {
     if (-not $global:EnableForensics) { return }
     try {
         $pm = @{}; foreach ($p in (Get-ProcTable)) { $pm[[int]$p.PID] = $p }
-        foreach ($c in (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalAddress -in @('127.0.0.1', '::1') })) {
+        # every address counts: a web radar that is opened on a phone waits on all of them, not only on 127.0.0.1. One line per program and port, the widest first.
+        $seen = @{}
+        foreach ($c in @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Sort-Object { [string]$_.LocalAddress -match '^(127\.|::1$)' })) {
+            $k = ('{0}|{1}' -f $c.OwningProcess, $c.LocalPort); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
             $p = $pm[[int]$c.OwningProcess]
             if (-not $p) {
                 $facts = ("{0}:{1} owner process number {2}" -f $c.LocalAddress, $c.LocalPort, $c.OwningProcess)
                 # it may have started after the program list was read; or it closed and left the port to a program it had started
                 $q = Get-Process -Id ([int]$c.OwningProcess) -ErrorAction SilentlyContinue
                 if ($q) { $qp = ''; try { $qp = [string]$q.Path } catch {}; Report-ListenEntry $c.LocalAddress ([int]$c.LocalPort) ([int]$q.Id) ($q.Name + '.exe') $qp; continue }
-                $there = $true; try { $there = [RecMem]::ProcessExists([int]$c.OwningProcess) } catch {}
-                if ($there) { Add-Finding 'CHECK' 'Localhost' 'A localhost port is listening but its owning process cannot be found (process hidden or just exited)' $facts }
-                else { Add-Finding 'CHECK' 'Localhost' 'A localhost port is still open although the program that opened it has closed (a program it started can keep the port)' $facts }
+                if ((Test-ProcessThere ([int]$c.OwningProcess)) -eq $true) { Add-Finding 'CHECK' 'Localhost' 'A port of this PC is open but its owning process cannot be found (process hidden or just exited)' $facts }
+                else { Add-Finding 'CHECK' 'Localhost' 'A port of this PC is still open although the program that opened it has closed (a program it started can keep the port)' $facts }
                 continue
             }
             Report-ListenEntry $c.LocalAddress ([int]$c.LocalPort) ([int]$p.PID) $p.Name $p.Path
@@ -4927,33 +5151,40 @@ function Start-MouseWatch {
     if (-not $global:EnableForensics -or -not $global:EnableMouseCheck) { return }
     $r = 'ERR|the helper could not be compiled on this PC: ' + $global:ForensicNativeErr
     if ($global:ForensicNativeOk) { try { $r = [RecMouse]::Start() } catch { $r = 'ERR|' + $_.Exception.Message } }
-    if ($r -eq 'OK') { $global:MouseWatchOn = $true; Add-TL 'INPUT' 'Injected-mouse monitor started'; return }
+    if ($r -eq 'OK') {
+        $global:MouseWatchOn = $true; Add-TL 'INPUT' 'Injected-mouse monitor started'
+        # .NET stops every thread while it tidies up its memory, this one too, and Windows waits for it at every mouse movement
+        try { [System.Runtime.GCSettings]::LatencyMode = 'SustainedLowLatency' } catch {}
+        return
+    }
     Add-Note "Injected-mouse monitor did not start: $r"
     Set-Collector 'Process input: injected-mouse monitor' 'Unavailable' ('it did not start: ' + ([string]$r -replace '^ERR\|', ''))
 }
 
 function Stop-MouseWatch {
     if (-not $global:MouseWatchOn) { return }
-    $global:MouseWatchOn = $false
+    $global:MouseWatchOn = $false; $step = 'Process input: injected-mouse monitor'
+    try { [System.Runtime.GCSettings]::LatencyMode = 'Interactive' } catch {}
     try {
         $lines = @([RecMouse]::Stop())
         $s = ($lines | Where-Object { $_ -like 'S|*' } | Select-Object -First 1)
-        if (-not $s) { return }
+        if (-not $s) { throw 'it gave no summary' }
         $f = $s.Split('|'); $secs = [int]$f[1]; $all = [long]$f[2]; $inj = [long]$f[3]
         Add-Note ("Injected-mouse monitor ran {0} s and saw {1} mouse events, {2} flagged by Windows as software-injected." -f $secs, $all, $inj)
         if ($inj -le 0) { return }
         $pt = @{}; foreach ($p in (Get-ProcTable)) { $pt[[int]$p.PID] = $p }
-        $rb = @(Get-Process RobloxPlayerBeta -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
         $samples = @($lines | Where-Object { $_ -like 'E|*' } | ForEach-Object { $_.Substring(2) } | Select-Object -First 6) -join ' ;; '
         foreach ($l in ($lines | Where-Object { $_ -like 'FG|*' })) {
             $g = $l.Split('|'); $fpid = [int]$g[1]; $cnt = [long]$g[2]
-            $nm = if ($pt.ContainsKey($fpid)) { $pt[$fpid].Name } elseif ($fpid -le 0) { '(no foreground window)' } else { "PID $fpid (exited)" }
-            $isRb = ($nm -match '(?i)^RobloxPlayerBeta')
+            $nm = ''; $isRb = ($global:MatchRobloxPids -contains $fpid)   # Roblox can have closed or crashed by now
+            if ($isRb) { $nm = 'RobloxPlayerBeta.exe' } elseif ($fpid -le 0) { $nm = '(no foreground window)' } elseif ($pt.ContainsKey($fpid)) { $nm = [string]$pt[$fpid].Name }
+            else { $gw = $null; try { $gw = @($global:GuardBag.ToArray() | Where-Object { [int]$_.PID -eq $fpid -and $_.Name })[0] } catch {}; $nm = $(if ($gw) { [string]$gw.Name + ' (closed since)' } else { "PID $fpid (closed since)" }) }
+            if ($nm -match '(?i)^RobloxPlayerBeta') { $isRb = $true }
             $d = "{0} injected mouse event(s) of {1} total while '{2}' was the active window; first {3}, last {4}; samples: {5}" -f $cnt, $all, $nm, $f[4], $f[5], $samples
             if ($isRb) { Add-Finding 'CHECK' 'Input' 'Software-injected mouse input was recorded while Roblox was the active window (software moved or clicked the mouse)' $d }
             else { Add-Finding 'CHECK' 'Input' 'Software-injected mouse input was recorded while another program was the active window (also caused by remote-desktop, accessibility and some mouse software)' $d }
         }
-    } catch { Add-Note "Injected-mouse monitor result could not be read: $($_.Exception.Message)" }
+    } catch { Add-Note "Injected-mouse monitor result could not be read: $($_.Exception.Message)"; Set-Collector $step 'Partially Completed' ('its result could not be read: ' + $_.Exception.Message) }
 }
 
 # =========================================================================
@@ -4980,6 +5211,18 @@ function Get-MonitorNames {
     return $ev
 }
 
+# The screens as Windows Forms sees them. It is asked in a thread of its own: Windows Forms makes a hidden window there that answers messages sent to all
+# programs. On the script's own thread that window would not answer while the script waits for the player, and installers and Settings would hang on it.
+function Get-FormsScreens([int]$WaitSec = 10) {
+    $rs = $null; $ps = $null; $rows = @(); $done = $true
+    try {
+        $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'MTA'; $rs.Open(); $ps = [powershell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript('Add-Type -AssemblyName System.Windows.Forms; foreach ($s in [System.Windows.Forms.Screen]::AllScreens) { [PSCustomObject]@{ DeviceName = $s.DeviceName; Primary = $s.Primary; Bounds = ("{0}x{1} @ {2},{3}" -f $s.Bounds.Width, $s.Bounds.Height, $s.Bounds.X, $s.Bounds.Y) } }')
+        $a = $ps.BeginInvoke(); $done = $a.AsyncWaitHandle.WaitOne($WaitSec * 1000)
+        if ($done) { $rows = @($ps.EndInvoke($a)) } else { [void]$ps.BeginStop($null, $null) }
+    } catch {} finally { if ($done) { try { if ($ps) { $ps.Dispose() }; if ($rs) { $rs.Dispose() } } catch {} } }
+    return $rows
+}
 # Largest of: monitors Windows is driving (display paths), Windows screens, monitors the
 # hardware reports. Path count catches mirrored screens that Windows merges into one.
 function Get-ActiveDisplayCount {
@@ -4988,21 +5231,12 @@ function Get-ActiveDisplayCount {
     # A laptop whose own screen is off (lid closed or disabled) plus one external monitor = 1.
     if ($global:NativeOk) { try { $t = [RecNative]::DisplayPaths(); if ($null -ne $t -and @($t).Count -gt 0) { return @($t).Count } } catch {} }
     $n = 0; $w = 0
-    try { Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue; $n = [System.Windows.Forms.Screen]::AllScreens.Count } catch {}
+    $n = @(Get-FormsScreens).Count
     try { $w = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | Where-Object { $_.Active }).Count } catch {}
     return [int][Math]::Max([int]$n, [int]$w)
 }
 
-function Get-DisplayDetail {
-    $rows = @()
-    try {
-        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-        foreach ($s in [System.Windows.Forms.Screen]::AllScreens) {
-            $rows += [PSCustomObject]@{ DeviceName = $s.DeviceName; Primary = $s.Primary; Bounds = "$($s.Bounds.Width)x$($s.Bounds.Height) @ $($s.Bounds.X),$($s.Bounds.Y)" }
-        }
-    } catch {}
-    return $rows
-}
+function Get-DisplayDetail { return @(Get-FormsScreens) }
 
 # How many virtual desktops Windows has on its list for this player. Windows only makes that list (VirtualDesktopIDs, 16 bytes for each desktop) when a
 # second desktop is added, so on a PC with one desktop the value is missing. Older versions of Windows keep it per sign-in session, newer ones next to
@@ -5072,28 +5306,132 @@ $global:AuditCmdSaved = $null
 $global:AuditEnabledByUs = $false
 $global:AuditTouchedByUs = $false
 
-function Enable-ProcessAudit {
-    if (-not (Request-SystemChange 'Turn on process-creation auditing (auditpol + command-line registry value)' 'Security 4688')) { Read-ProcessAuditState; return }
+# The words auditpol shows for the setting. They are in the language of Windows and are only compared with each other.
+function Get-AuditWords {
     try {
-        $raw = (& auditpol /get /subcategory:$global:AuditGuid /r 2>&1 | Out-String)
-        $line = ($raw -split "`r?`n" | Where-Object { $_ -match [regex]::Escape($global:AuditGuid) } | Select-Object -First 1)
-        $setting = ''
-        if ($line) { $setting = ($line.Split(',')[4]) }
-        if (-not $line) { $global:ProcAuditInfo = 'could not read the current audit setting, so it was left unchanged'; return }
-        $global:AuditSaved = $setting
+        $global:LASTEXITCODE = 0
+        $l = @(& auditpol /get /subcategory:$global:AuditGuid /r 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_ -match [regex]::Escape($global:AuditGuid) })[0]
+        if ($LASTEXITCODE -eq 0 -and $l) { $m = [regex]::Match($l, [regex]::Escape($global:AuditGuid) + '"?,\s*"?([^",]*)'); if ($m.Success) { return $m.Groups[1].Value.Trim() } }
+    } catch {}
+    return ''
+}
+# The setting as a number: 0 nothing, 1 successes, 2 failures, 3 both, -1 not known. The file that "auditpol /backup" writes ends every line with it, whatever the
+# language. Reading only the English words "Success" and "Failure" turned the player's own auditing off for good on a Windows in another language.
+function ConvertFrom-AuditBackup($Lines) {
+    foreach ($l in @($Lines)) {
+        if ([string]$l -notmatch [regex]::Escape($global:AuditGuid)) { continue }
+        $c = ([string]$l).Split(','); $v = $c[$c.Count - 1].Trim(' ', '"', "`r"); if ($c.Count -ge 6 -and $v -match '^[0-3]$') { return [int]$v }
+    }
+    return -1
+}
+function Get-AuditNumber {
+    $f = Join-Path $env:SystemRoot ('Temp\recaudit_{0}.csv' -f [guid]::NewGuid().ToString('N')); $n = -1
+    try { $global:LASTEXITCODE = 0; & auditpol /backup /file:$f 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { $n = ConvertFrom-AuditBackup ([System.IO.File]::ReadAllLines($f)) } }
+    catch {} finally { try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } } catch {} }
+    if ($n -ge 0) { return $n }
+    switch (Get-AuditWords) { 'No Auditing' { return 0 } 'Success' { return 1 } 'Failure' { return 2 } 'Success and Failure' { return 3 } }
+    return -1
+}
+# ---------- changes that still have to be undone ----------
+# They are also written down in the registry, where only administrators can write. When a run ends in a crash or a power cut, the next start puts them back.
+# The owner is this window: a second window must not undo what a run that is still going on needs.
+$global:PendingKey = 'HKLM:\SOFTWARE\RecRulesPending'
+$global:CloseWatchOn = $false
+function Save-Pending([string]$Name, $Value, [string]$Type = 'DWord') {
+    try {
+        if (-not (Test-Path -LiteralPath $global:PendingKey)) { [void](New-Item -Path $global:PendingKey -Force -ErrorAction Stop) }
+        New-ItemProperty -LiteralPath $global:PendingKey -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $global:PendingKey -Name 'Owner' -Value ('{0}|{1}' -f $PID, [System.Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()) -PropertyType 'String' -Force -ErrorAction Stop | Out-Null
+    } catch { Add-Note ('The list of changes to undo could not be saved: ' + $_.Exception.Message) }
+}
+function Clear-Pending([string[]]$Names) {
+    try {
+        if (-not (Test-Path -LiteralPath $global:PendingKey)) { return }
+        foreach ($n in $Names) { Remove-ItemProperty -LiteralPath $global:PendingKey -Name $n -Force -ErrorAction SilentlyContinue }
+        if (@((Get-Item -LiteralPath $global:PendingKey -ErrorAction Stop).GetValueNames() | Where-Object { $_ -ne 'Owner' }).Count -eq 0) { Remove-Item -LiteralPath $global:PendingKey -Recurse -Force -ErrorAction Stop }
+    } catch {}
+}
+# Tells the helper that runs when this window is closed with the X what has to be put back at this moment.
+function Update-CloseUndo {
+    if (-not $global:CloseNativeOk) { return }
+    try {
+        $sys = Join-Path $env:SystemRoot 'System32'; $c = @()
+        if ($global:AuditTouchedByUs -and $null -ne $global:AuditSaved -and [int]$global:AuditSaved -ge 0) {
+            $n = [int]$global:AuditSaved
+            $c += (Join-Path $sys 'auditpol.exe'); $c += ('/set /subcategory:{0} /success:{1} /failure:{2}' -f $global:AuditGuid, $(if ($n -band 1) { 'enable' } else { 'disable' }), $(if ($n -band 2) { 'enable' } else { 'disable' }))
+            $ck = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
+            $c += (Join-Path $sys 'reg.exe'); $c += $(if ($null -eq $global:AuditCmdSaved) { 'delete "{0}" /v ProcessCreationIncludeCmdLine_Enabled /f' -f $ck } else { 'add "{0}" /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d {1} /f' -f $ck, [int]$global:AuditCmdSaved })
+        }
+        if ($global:EtwStarted) { $c += (Join-Path $sys 'logman.exe'); $c += "stop $($global:EtwName) -ets"; $c += (Join-Path $sys 'cmd.exe'); $c += ('/d /c del /q "{0}"' -f $global:EtwFile) }
+        [RecClose]::SetCommands([string[]]$c)
+        if ($global:ProxyChangedByUs -and $global:ProxyBaseline) { [RecClose]::SetValue($false, ($global:ProxyRegKey -replace '^HKLM:\\', ''), 'WinHttpSettings', [byte[]]$global:ProxyBaseline.Bytes) } else { [RecClose]::SetValue($false, '', '', $null) }
+        [RecClose]::SetPendingKey(($global:PendingKey -replace '^HKLM:\\', ''))
+        if (-not $global:CloseWatchOn -and ($c.Count -gt 0 -or $global:ProxyChangedByUs)) { $r = [RecClose]::Start(); $global:CloseWatchOn = ($r -eq 'OK'); if ($r -ne 'OK') { Add-Note ('The clean-up for a closed window could not be prepared: ' + $r) } }
+    } catch { Add-Note ('The clean-up for a closed window could not be prepared: ' + $_.Exception.Message) }
+}
+# The window that made the changes in the list: is it still open?
+function Test-PendingOwner([string]$Owner) {
+    $o = $Owner.Split('|'); if ($o.Count -ne 2 -or $o[0] -notmatch '^\d{1,9}$' -or $o[0] -eq [string]$PID) { return $false }
+    try { return [bool]([System.Diagnostics.Process]::GetProcessById([int]$o[0]).StartTime.ToFileTimeUtc() -eq [long]$o[1]) } catch { return $false }
+}
+function Read-Pending {
+    $v = @{}; try { $k = Get-Item -LiteralPath $global:PendingKey -ErrorAction Stop; foreach ($n in $k.GetValueNames()) { $v[$n] = $k.GetValue($n) } } catch {}; return $v
+}
+# At the start: puts back what an earlier run could not (it crashed, or the PC lost power).
+function Restore-LeftoverChanges {
+    $v = Read-Pending; if ($v.Count -eq 0) { return }
+    $tries = 0
+    while (Test-PendingOwner ([string]$v['Owner'])) {
+        if ($tries -ge 3) { Add-Note 'Another window of this script was still open when this run started, so its changes were left alone.'; return }
+        $tries++; Write-Host 'Another window of this check is still open. Two at once get in each other''s way. Close the OTHER window now.' -ForegroundColor Yellow
+        [void](Read-Host 'When it is closed, press Enter'); $v = Read-Pending; if ($v.Count -eq 0) { return }
+    }
+    if (-not (Request-SystemChange 'Put back settings that an earlier, unfinished run of this script had changed' 'audit setting, network lock, program trace')) { return }
+    $ok = @(); $bad = @()
+    # only a setting that is still the way this script left it is put back; anything else was changed by somebody since then
+    if ([string]$v['Audit'] -match '^[0-3]$' -and (Get-AuditNumber) -eq ([int]$v['Audit'] -bor 1)) {
+        $global:AuditSaved = [int]$v['Audit']; $global:AuditCmdSaved = $(if ([string]$v['AuditCmd'] -match '^\d{1,9}$') { [int]$v['AuditCmd'] } else { $null }); $global:AuditTouchedByUs = $true
+        if (Restore-ProcessAudit) { $ok += 'the audit setting' } else { $bad += 'the audit setting' }
+        $global:AuditSaved = $null; $global:AuditCmdSaved = $null; $global:AuditTouchedByUs = $false
+    }
+    if ([string]$v['Etw'] -match '^RecEtw_\d+_[0-9a-f]{6}$') {
+        $global:LASTEXITCODE = 0; try { & logman stop $v['Etw'] -ets 2>&1 | Out-Null } catch {}
+        if ($LASTEXITCODE -eq 0) { $ok += 'the program trace' }
+        if ([string]$v['EtwFile'] -match '\\recetw_[\d_]+\.etl$') { Remove-Item -LiteralPath ([string]$v['EtwFile']) -Force -ErrorAction SilentlyContinue }
+    }
+    if ([string]$v['Proxy']) {
+        $now = Read-ProxyValue
+        if ($now.Ok -and (Test-OwnProxyLock $now.Bytes)) {
+            $b = $null; if ([string]$v['Proxy'] -ne 'none') { try { $b = [Convert]::FromBase64String([string]$v['Proxy']) } catch {} }
+            $global:ProxyBaseline = [PSCustomObject]@{ Bytes = $b; Text = $(if ($b) { [BitConverter]::ToString([byte[]]$b) } else { 'not set' }) }; $global:ProxyChangedByUs = $true
+            if (Restore-ProxyBaseline) { $ok += 'the network setting' } else { $bad += 'the network setting' }
+            $global:ProxyBaseline = $null; $global:ProxyChangedByUs = $false
+        }
+    }
+    if ($bad.Count -eq 0) { Clear-Pending 'Audit', 'AuditCmd', 'Etw', 'EtwFile', 'Proxy' }
+    if ($ok.Count) { Write-Host ('An earlier run of this check ended early. Put back now: ' + ($ok -join ', ') + '.') -ForegroundColor Green; Add-Note ('An earlier, unfinished run had left changes behind; put back at the start: ' + ($ok -join ', ')) }
+    if ($bad.Count) { Write-Host ('This could not be put back after an earlier run: ' + ($bad -join ', ') + '. Tell staff.') -ForegroundColor Red }
+}
+function Enable-ProcessAudit {
+    $what = 'Turn on process-creation auditing (auditpol + command-line registry value)'
+    if (-not $global:AllowSystemChanges) { [void](Request-SystemChange $what 'Security 4688'); Read-ProcessAuditState; return }
+    try {
+        $before = Get-AuditNumber
+        # without the old setting it could not be put back
+        if ($before -lt 0) { $global:ProcAuditInfo = 'could not read the current audit setting, so it was left unchanged'; Add-Custody 'Process-creation auditing NOT turned on' $global:ProcAuditInfo; return }
+        [void](Request-SystemChange $what 'Security 4688')
         $cmdKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
         $cur = $null
         try { $cur = (Get-ItemProperty -Path $cmdKey -Name ProcessCreationIncludeCmdLine_Enabled -ErrorAction Stop).ProcessCreationIncludeCmdLine_Enabled } catch {}
-        $global:AuditCmdSaved = $cur
+        $global:AuditSaved = $before; $global:AuditCmdSaved = $cur
+        Save-Pending 'Audit' $before; Save-Pending 'AuditCmd' $(if ($null -eq $cur) { 'none' } else { [string][int]$cur }) 'String'
         $global:AuditTouchedByUs = $true   # from here on there is something to put back, even if enabling cannot be confirmed
+        Update-CloseUndo
         & auditpol /set /subcategory:$global:AuditGuid /success:enable 2>&1 | Out-Null
         if (-not (Test-Path $cmdKey)) { New-Item -Path $cmdKey -Force | Out-Null }
         New-ItemProperty -Path $cmdKey -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force | Out-Null
-        $raw2 = (& auditpol /get /subcategory:$global:AuditGuid /r 2>&1 | Out-String)
-        $line2 = ($raw2 -split "`r?`n" | Where-Object { $_ -match [regex]::Escape($global:AuditGuid) } | Select-Object -First 1)
-        $setting2 = ''; if ($line2) { $setting2 = ([string]$line2.Split(',')[4]).Trim() }
-        $global:AuditOnText = $setting2
-        if ($raw2 -match '(?i)Success' -or ($setting2 -and $setting2 -ne ([string]$setting).Trim())) { $global:AuditEnabledByUs = $true; $global:ProcAuditInfo = 'enabled for this session (Security event 4688 with command lines)' }
+        $after = Get-AuditNumber; $global:AuditOnText = Get-AuditWords
+        if ($after -ge 0 -and ($after -band 1)) { $global:AuditEnabledByUs = $true; $global:ProcAuditInfo = 'enabled for this session (Security event 4688 with command lines)' }
         else { $global:ProcAuditInfo = 'could not be enabled (policy may be enforced by the system)' }
     } catch { $global:ProcAuditInfo = "could not be enabled: $($_.Exception.Message)" }
 }
@@ -5101,13 +5439,12 @@ function Enable-ProcessAudit {
 function Restore-ProcessAudit {
     if (-not $global:AuditTouchedByUs) { return $true }
     try {
-        $s = [string]$global:AuditSaved
-        $succ = 'disable'; $fail = 'disable'
-        if ($s -match '(?i)Success') { $succ = 'enable' }
-        if ($s -match '(?i)Failure') { $fail = 'enable' }
+        $n = [int]$global:AuditSaved
+        $succ = $(if ($n -band 1) { 'enable' } else { 'disable' }); $fail = $(if ($n -band 2) { 'enable' } else { 'disable' })
         $global:LASTEXITCODE = 0
         & auditpol /set /subcategory:$global:AuditGuid /success:$succ /failure:$fail 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "auditpol ended with code $LASTEXITCODE" }
+        $now = Get-AuditNumber; if ($now -ge 0 -and $now -ne $n) { throw "the setting is $now after putting back $n" }
         $cmdKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit'
         if ($null -eq $global:AuditCmdSaved) {
             $has = $null; try { $has = (Get-ItemProperty -Path $cmdKey -ErrorAction Stop).ProcessCreationIncludeCmdLine_Enabled } catch {}
@@ -5116,6 +5453,7 @@ function Restore-ProcessAudit {
         else { New-ItemProperty -Path $cmdKey -Name ProcessCreationIncludeCmdLine_Enabled -Value $global:AuditCmdSaved -PropertyType DWord -Force -ErrorAction Stop | Out-Null }
         Add-Custody 'SYSTEM CHANGE REVERTED' 'process-creation auditing put back to the saved setting'
         $global:AuditTouchedByUs = $false   # AuditEnabledByUs stays set: the report still reads the records made while it was on
+        Clear-Pending 'Audit', 'AuditCmd'; Update-CloseUndo
         if ($global:Collectors.Contains('Audit setting restore')) { Set-Collector 'Audit setting restore' 'Completed' 'restored on a later attempt' }
         return $true
     } catch {
@@ -5129,7 +5467,7 @@ function Get-ProcessAuditEvents([datetime]$from, [datetime]$to) {
     $rows = @()
     if (-not ($global:AuditEnabledByUs -or $global:AuditObserved)) { return $rows }
     try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688; StartTime = $from; EndTime = $to } -ErrorAction Stop)) {
+        foreach ($e in @(Read-Events @{ LogName = 'Security'; Id = 4688; StartTime = $from; EndTime = $to } 0 'program starts (event 4688)')) {
             try {
                 $x = [xml]$e.ToXml(); $d = @{}
                 foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
@@ -5162,9 +5500,11 @@ $global:GuardStats = $null
 
 function Start-SessionGuard {
     $global:GuardBag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
-    $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; Full = [bool]$global:FullChecks; ProxyLock = $false
+    $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; Full = [bool]$global:FullChecks; ProxyLock = $false; NewWindow = $false
         VDeskCode = [string]${function:Get-VDeskListCount}
-        DispAlert = ''; Checks = 0; MaxGapSec = 0; Started = (Get-Date); LastBeat = (Get-Date); ProxyFix = 0; NativeOk = [bool]$global:NativeOk; Audit = [bool]$global:AuditEnabledByUs; AuditGuid = [string]$global:AuditGuid; AuditOnText = [string]$global:AuditOnText; Errors = 0; ForensicF = [bool]($global:EnableForensics -and $global:ForensicNativeOk) })
+        DispAlert = ''; Checks = 0; Slow = $false; MaxGapSec = 0; Gaps = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); Started = (Get-Date); LastBeat = (Get-Date); ProxyFix = 0
+        NativeOk = [bool]$global:NativeOk; Audit = [bool]$global:AuditEnabledByUs; AuditGuid = [string]$global:AuditGuid; AuditOnText = [string]$global:AuditOnText
+        Errors = 0; LastError = ''; HandleRuns = 0; HandleFails = 0; HandleWhy = ''; NetFails = 0; NetWhy = ''; ForensicF = [bool]($global:EnableForensics -and $global:ForensicNativeOk) })
     try {
         $rs = [runspacefactory]::CreateRunspace()
         $rs.Open()
@@ -5173,13 +5513,22 @@ function Start-SessionGuard {
         $ps = [powershell]::Create()
         $ps.Runspace = $rs
         $code = {
-            function Rec($kind, $name, $procId, $ppid, $path, $detail, $sig, $signer, $sha, $size = $null, $modTicks = $null) {
-                [void]$bag.Add([PSCustomObject]@{ Time = (Get-Date); Kind = $kind; Name = $name; PID = $procId; PPID = $ppid; Path = $path; Detail = $detail; Sig = $sig; Signer = $signer; Sha256 = $sha; Size = $size; ModifiedUtcTicks = $modTicks })
+            function Rec($kind, $name, $procId, $ppid, $path, $detail, $sig, $signer, $sha, $size = $null, $modTicks = $null, $when = $null) {
+                if ($null -eq $when) { $when = Get-Date }
+                [void]$bag.Add([PSCustomObject]@{ Time = $when; Kind = $kind; Name = $name; PID = $procId; PPID = $ppid; Path = $path; Detail = $detail; Sig = $sig; Signer = $signer; Sha256 = $sha; Size = $size; ModifiedUtcTicks = $modTicks })
             }
-            function Count-Displays {
-                $pc = $null
-                if ($ctl.NativeOk) { try { $t = [RecNative]::DisplayPaths(); if ($null -ne $t) { $pc = @($t) } } catch {} }
-                return $pc
+            # The displays Windows drives right now, how many and of which kind. $null = this could not be found out.
+            function Get-Paths {
+                if (-not $ctl.NativeOk) { return $null }
+                try { $t = [RecNative]::DisplayPaths(); if ($null -eq $t) { return $null }; return [PSCustomObject]@{ N = @($t).Count; Kinds = (@($t) -join ',') } } catch { return $null }
+            }
+            function Get-ScreenNames {
+                $o = @(); try { foreach ($m in (Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | Where-Object { $_.Active })) { $nm = ''; try { $nm = -join ($m.UserFriendlyName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ }) } catch {}; $o += ("'{0}' [{1}]" -f $nm, $m.InstanceName) } } catch {}
+                return ($o -join '; ')
+            }
+            function Get-DeviceNames {
+                $h = @{}; try { foreach ($d in (Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $h[[string]$d.InstanceId] = [string]$d.FriendlyName } } catch { return $null }
+                if ($h.Count -eq 0) { return $null }; return $h
             }
             $vdeskCode = [scriptblock]::Create([string]$ctl.VDeskCode)
             function Count-VDesk {
@@ -5187,12 +5536,58 @@ function Start-SessionGuard {
                 if ($n -gt 0) { return $n }
                 return $null
             }
+            function Get-FileOf([int]$id) {
+                $p = $null; if ($ctl.NativeOk) { try { $p = [RecNative]::ImagePath($id) } catch {} }
+                if (-not $p) { try { $p = [System.Diagnostics.Process]::GetProcessById($id).MainModule.FileName } catch {} }
+                return $p
+            }
+            function Get-NameOf([int]$id) { try { return ([System.Diagnostics.Process]::GetProcessById($id).ProcessName + '.exe') } catch { return $null } }
             try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal } catch {}
             $userRx = '(?i)^[a-z]:\\users\\[^\\]+\\(downloads|desktop|documents|appdata\\local\\temp|appdata\\roaming|onedrive[^\\]*)\\|^[a-z]:\\users\\public\\|\\temp\\|\\\$recycle\.bin\\'
             $sysRx  = '(?i)^[a-z]:\\(windows|program files|program files \(x86\))\\'
-            # a file fingerprint is recorded for every program started from outside Windows / Program Files (files over 50 MB outside the user folders are not
-            # fingerprinted, to keep the guard responsive); the same file is fingerprinted once. A sighting without a fingerprint has an uncertain identity.
-            $shaMemo = @{}; $shaBudget = 150; $shaBudgetNoted = $false
+            $localRx = '^(127\.|::1$|::$|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|f[cd][0-9a-f]{2}:|0\.)'
+            # Program starts wait in this list until their signature has been read. That happens in small portions: a big file can take seconds, and the
+            # display check must go on. The signature and the fingerprint of the same unchanged file are read once. (Files over 50 MB outside the user
+            # folders get no fingerprint; a sighting without one has an uncertain identity.)
+            $todo = New-Object System.Collections.Queue; $sigMemo = @{}; $shaMemo = @{}; $left = @{ Sha = 150; Told = $false }
+            function Receive-Starts {
+                $evs = @(); try { $evs = @(Get-Event -SourceIdentifier 'RecProcStart' -ErrorAction SilentlyContinue) } catch {}
+                foreach ($ev in $evs) {
+                    try {
+                        $n = $ev.SourceEventArgs.NewEvent; $id = [int]$n.ProcessID; $nm = [string]$n.ProcessName
+                        # the moment Windows gives for the start, not the moment this loop came round to it
+                        $at = $ev.TimeGenerated; try { $x = [DateTime]::FromFileTime([long]$n.TIME_CREATED); if ([math]::Abs(($x - $at).TotalMinutes) -lt 30) { $at = $x } } catch {}
+                        # the number can already belong to the next program: the file must fit the name that Windows reported (it cuts long names off)
+                        $path = Get-FileOf $id
+                        if ($path -and $nm) { $leaf = [IO.Path]::GetFileName($path); $k = [math]::Min(14, [math]::Min($leaf.Length, $nm.Length)); if ($leaf.Substring(0, $k) -ne $nm.Substring(0, $k)) { $path = $null } }
+                        $cmd = $null
+                        if (-not $ctl.Audit -and ((-not $path) -or ($path -notmatch $sysRx))) { try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop).CommandLine } catch {} }
+                        $todo.Enqueue(@{ Name = $nm; Id = $id; Parent = [int]$n.ParentProcessID; Path = $path; Cmd = $cmd; At = $at })
+                    } catch {}
+                    try { Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue } catch {}
+                }
+            }
+            function Complete-Start($s, [bool]$read = $true) {
+                $sig = $null; $signer = $null; $sha = $null; $size = $null; $mod = $null; $path = $s.Path
+                if ($read -and $path -and ($path -match $userRx -or $path -notmatch $sysRx)) {
+                    $fi = $null; try { $fi = New-Object System.IO.FileInfo($path) } catch {}
+                    if ($fi -and $fi.Exists) {
+                        $size = $fi.Length; $mod = $fi.LastWriteTimeUtc.Ticks; $mk = ('{0}|{1}|{2}' -f $path.ToLower(), $size, $mod)
+                        try {
+                            if (-not $sigMemo.ContainsKey($mk)) { $g = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop; $sigMemo[$mk] = @([string]$g.Status, $(if ($g.SignerCertificate) { [string]$g.SignerCertificate.Subject } else { $null })) }
+                            $sig = $sigMemo[$mk][0]; $signer = $sigMemo[$mk][1]
+                        } catch {}
+                        try {
+                            if ($shaMemo.ContainsKey($mk)) { $sha = $shaMemo[$mk] }
+                            elseif ($size -le $(if ($path -match $userRx) { 200MB } else { 50MB })) {
+                                if ($left.Sha -gt 0) { $left.Sha--; $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash; $shaMemo[$mk] = $sha }
+                                elseif (-not $left.Told) { $left.Told = $true; Rec 'INFO' 'guard' 0 0 $null 'the file fingerprint budget is used up: later program starts are logged without a fingerprint, so their identity is uncertain' $null $null $null }
+                            }
+                        } catch {}
+                    }
+                }
+                Rec 'PROC' $s.Name $s.Id $s.Parent $path $s.Cmd $sig $signer $sha $size $mod $s.At
+            }
             $procW = $null; $devW = $null
             if ($ctl.Full) {
                 try {
@@ -5208,52 +5603,67 @@ function Start-SessionGuard {
                     $devW.Start()
                 } catch { Rec 'INFO' 'guard' 0 0 $null "device-change trace unavailable: $($_.Exception.Message)" $null $null $null; $devW = $null }
             }
-            $lastDisp = $null; $lastVd = $null
-            $lastCheck = Get-Date; $lastProxy = Get-Date '2000-01-01'; $lastConn = Get-Date '2000-01-01'
-            $lastWin = Get-Date '2000-01-01'; $lastBeat = Get-Date '2000-01-01'; $lastWmi = Get-Date '2000-01-01'; $lastAudit = Get-Date
-            $knownPnp = $null; $pnpDirty = $null; $knownConn = @{}; $knownWin = @{}; $proxyFails = 0
-            $d0 = Count-Displays
-            if ($null -ne $d0) { $lastDisp = @($d0).Count }
-            $lastVd = Count-VDesk
+            $never = Get-Date '2000-01-01'; $lastGood = Get-Date; $lastAudit = $lastGood
+            $lastCheck = $never; $lastWmi = $never; $lastProxy = $never; $lastNet = $never; $lastWin = $never; $lastPnp = $never; $lastOvl = $never; $lastHnd = $never
+            $lastDisp = $null; $lastWmiN = $null; $lastVd = $null
+            $knownPnp = $null; $pnpDirty = $null; $knownConn = @{}; $knownWin = @{}; $knownOvl = @{}; $knownHnd = @{}; $knownLis = @{}; $proxyFails = 0; $auditFails = 0
+            try {
             while (-not $ctl.Stop) {
               try {
                 $now = Get-Date
-                # ---- process starts (event driven) ----
-                if ($procW) {
-                    $evs = @(); try { $evs = @(Get-Event -SourceIdentifier 'RecProcStart' -ErrorAction SilentlyContinue) } catch {}
-                    foreach ($ev in $evs) {
+                # ---- displays and virtual desktops, every second. This comes first in every round, so nothing below can hold it up for long. ----
+                if (($now - $lastCheck).TotalSeconds -ge 1) {
+                    $lastCheck = $now; $counted = $false
+                    $dp = Get-Paths
+                    if ($dp -and $dp.N -gt 1 -and $null -ne $lastDisp -and $dp.N -ne $lastDisp) {
+                        # a monitor that wakes up or changes its mode can be listed twice for a moment; a second look decides
+                        Start-Sleep -Milliseconds 400; $d2 = Get-Paths
+                        if ($d2 -and $d2.N -ne $dp.N) { Rec 'INFO' 'displays' 0 0 $null ("for less than half a second Windows listed {0} displays instead of {1}" -f $dp.N, $d2.N) $null $null $null }
+                        $dp = $d2
+                    }
+                    if ($dp) {
+                        $counted = $true
+                        if ($null -eq $lastDisp) { $lastDisp = $dp.N }
+                        elseif ($dp.N -ne $lastDisp) {
+                            Rec 'DISPLAY' 'displays' 0 0 $null ("active display paths {0} -> {1}; output types {2}; monitors: {3}" -f $lastDisp, $dp.N, $dp.Kinds, (Get-ScreenNames)) $null $null $null
+                            if ($dp.N -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
+                            $lastDisp = $dp.N
+                        }
+                    }
+                    elseif (($now - $lastWmi).TotalSeconds -ge 5) {
+                        # the slower source counts differently on some PCs, so its numbers are only compared with each other
+                        $lastWmi = $now
                         try {
-                            $n = $ev.SourceEventArgs.NewEvent
-                            $pidv = [int]$n.ProcessID; $ppidv = [int]$n.ParentProcessID
-                            $path = $null
-                            if ($ctl.NativeOk) { try { $path = [RecNative]::ImagePath($pidv) } catch {} }
-                            if (-not $path) { try { $path = [System.Diagnostics.Process]::GetProcessById($pidv).MainModule.FileName } catch {} }
-                            $sig = $null; $signer = $null; $sha = $null; $cmd = $null; $gSize = $null; $gMod = $null
-                            if ($path -and ($path -match $userRx -or $path -notmatch $sysRx)) {
-                                try { $s = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop; $sig = [string]$s.Status; if ($s.SignerCertificate) { $signer = $s.SignerCertificate.Subject } } catch {}
-                                try {
-                                    $gfi = New-Object System.IO.FileInfo($path)
-                                    if ($gfi.Exists) {
-                                        $gSize = $gfi.Length; $gMod = $gfi.LastWriteTimeUtc.Ticks
-                                        $gcap = 50MB; if ($path -match $userRx) { $gcap = 200MB }
-                                        if ($gfi.Length -le $gcap) {
-                                            $gmk = ('{0}|{1}|{2}' -f $path.ToLower(), $gfi.Length, $gMod)
-                                            if ($shaMemo.ContainsKey($gmk)) { $sha = $shaMemo[$gmk] }
-                                            elseif ($shaBudget -gt 0) { $shaBudget--; $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; $shaMemo[$gmk] = $sha }
-                                            elseif (-not $shaBudgetNoted) { $shaBudgetNoted = $true; Rec 'INFO' 'guard' 0 0 $null 'the file fingerprint budget is used up: later program starts are logged without a fingerprint, so their identity is uncertain' $null $null $null }
-                                        }
-                                    }
-                                } catch {}
+                            $wc = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | Where-Object { $_.Active }).Count
+                            $counted = $true; $ctl.Slow = $true
+                            if ($null -ne $lastWmiN -and $wc -ne $lastWmiN) {
+                                Rec 'DISPLAY' 'displays' 0 0 $null ("active monitors (WMI) {0} -> {1}" -f $lastWmiN, $wc) $null $null $null
+                                if ($wc -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
                             }
-                            if (-not $ctl.Audit -and ((-not $path) -or ($path -notmatch $sysRx))) {
-                                try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$pidv" -ErrorAction Stop).CommandLine } catch {}
-                            }
-                            Rec 'PROC' $n.ProcessName $pidv $ppidv $path $cmd $sig $signer $sha $gSize $gMod
+                            $lastWmiN = $wc
                         } catch {}
-                        try { Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue } catch {}
+                    }
+                    if ($counted) {
+                        $ctl.Checks = $ctl.Checks + 1; $gap = ($now - $lastGood).TotalSeconds
+                        if ($gap -gt $ctl.MaxGapSec) { $ctl.MaxGapSec = [math]::Round($gap, 1) }
+                        if ($gap -ge 20) { [void]$ctl.Gaps.Add(@($lastGood, $now)) }
+                        $lastGood = $now
+                    }
+                    $vd = Count-VDesk
+                    if ($null -ne $vd -and $null -eq $lastVd) { $lastVd = $vd }
+                    elseif ($null -ne $vd -and $vd -ne $lastVd) {
+                        Rec 'VDESKTOP' 'virtual desktops' 0 0 $null ("virtual desktop count {0} -> {1}" -f $lastVd, $vd) $null $null $null
+                        if ($vd -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
+                        $lastVd = $vd
                     }
                 }
-                # ---- device changes (event driven; the device list is read only after a change) ----
+                # ---- program starts ----
+                if ($procW) {
+                    Receive-Starts
+                    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                    while ($todo.Count -gt 0 -and $sw.ElapsedMilliseconds -lt 700) { Complete-Start $todo.Dequeue() }
+                }
+                # ---- device changes (Windows reports that something changed; the device list is read only then) ----
                 if ($devW) {
                     $evs = @(); try { $evs = @(Get-Event -SourceIdentifier 'RecDevChange' -ErrorAction SilentlyContinue) } catch {}
                     if ($evs.Count -gt 0) {
@@ -5261,183 +5671,124 @@ function Start-SessionGuard {
                         foreach ($ev in $evs) { try { Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue } catch {} }
                     }
                     if ($null -eq $knownPnp) {
-                        $knownPnp = @{}
-                        try { foreach ($d in (Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $knownPnp[[string]$d.InstanceId] = [string]$d.FriendlyName } } catch {}
+                        # an empty first list would make every device look new later on
+                        if (($now - $lastPnp).TotalSeconds -ge 15) { $lastPnp = $now; $knownPnp = Get-DeviceNames }
                     } elseif ($pnpDirty -and (($now - $pnpDirty).TotalSeconds -ge 3)) {
-                        $pnpDirty = $null
-                        $cur = @{}
-                        try { foreach ($d in (Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $cur[[string]$d.InstanceId] = [string]$d.FriendlyName } } catch {}
-                        if ($cur.Count -gt 0) {
+                        $pnpDirty = $null; $cur = Get-DeviceNames
+                        if ($null -ne $cur) {
                             foreach ($k in $cur.Keys) { if (-not $knownPnp.ContainsKey($k)) { Rec 'PNP' $cur[$k] 0 0 $k 'device appeared' $null $null $null } }
                             foreach ($k in @($knownPnp.Keys)) { if (-not $cur.ContainsKey($k)) { Rec 'PNPGONE' $knownPnp[$k] 0 0 $k 'device disappeared' $null $null $null } }
                             $knownPnp = $cur
-                        }
-                    }
-                }
-                # ---- display + virtual desktops, every second ----
-                if (($now - $lastCheck).TotalSeconds -ge 1) {
-                    $gap = ($now - $lastCheck).TotalSeconds
-                    if ($gap -gt $ctl.MaxGapSec) { $ctl.MaxGapSec = [math]::Round($gap, 1) }
-                    $lastCheck = $now
-                    $ctl.Checks = $ctl.Checks + 1
-                    $dp = Count-Displays
-                    if ($null -ne $dp) {
-                        $cnt = @($dp).Count
-                        if ($null -eq $lastDisp -or $cnt -ne $lastDisp) {
-                            $mon = @()
-                            try {
-                                foreach ($m in (Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | Where-Object { $_.Active })) {
-                                    $nm = ''; try { $nm = -join ($m.UserFriendlyName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ }) } catch {}
-                                    $mon += ("'{0}' [{1}]" -f $nm, $m.InstanceName)
-                                }
-                            } catch {}
-                            Rec 'DISPLAY' 'displays' 0 0 $null ("active display paths {0} -> {1}; output types {2}; monitors: {3}" -f $lastDisp, $cnt, ((@($dp) | ForEach-Object { [string]$_ }) -join ','), ($mon -join '; ')) $null $null $null
-                            if ($cnt -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
-                            $lastDisp = $cnt
-                        }
-                    }
-                    elseif (-not $ctl.NativeOk -and (($now - $lastWmi).TotalSeconds -ge 5)) {
-                        $lastWmi = $now
-                        try {
-                            $wc = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | Where-Object { $_.Active }).Count
-                            if ($null -eq $lastDisp -or $wc -ne $lastDisp) {
-                                Rec 'DISPLAY' 'displays' 0 0 $null ("active monitors (WMI) {0} -> {1}" -f $lastDisp, $wc) $null $null $null
-                                if ($wc -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
-                                $lastDisp = $wc
-                            }
-                        } catch {}
-                    }
-                    $vd = Count-VDesk
-                    if ($null -ne $vd -and ($null -eq $lastVd -or $vd -ne $lastVd)) {
-                        Rec 'VDESKTOP' 'virtual desktops' 0 0 $null ("virtual desktop count {0} -> {1}" -f $lastVd, $vd) $null $null $null
-                        if ($vd -gt 1) { $ctl.DispAlert = (Get-Date).ToString('HH:mm:ss') }
-                        $lastVd = $vd
+                        } else { $pnpDirty = $now }
                     }
                 }
                 # ---- WinHTTP proxy lock: reads the registry; runs netsh only if the value changed ----
                 if ($ctl.ProxyLock -and (($now - $lastProxy).TotalSeconds -ge 3)) {
-                    $lastProxy = $now
-                    $okp = $false
+                    $lastProxy = $now; $okp = $false
                     try {
                         $b = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections' -Name WinHttpSettings -ErrorAction Stop).WinHttpSettings
-                        if ([System.Text.Encoding]::ASCII.GetString($b) -match '127\.0\.0\.1:1') { $okp = $true }
+                        if ([System.Text.Encoding]::ASCII.GetString($b) -match '127\.0\.0\.1:1(?!\d)') { $okp = $true }
                     } catch {}
                     if ($okp) { $proxyFails = 0 }
                     elseif ($proxyFails -lt 3) {
                         $proxyFails++
-                        if ($ctl.ProxyLock) { try { & netsh winhttp set proxy 127.0.0.1:1 | Out-Null } catch {} }   # not while the lock is being removed
+                        $closing = $false; try { $closing = [RecClose]::Closing } catch {}
+                        if ($ctl.ProxyLock -and -not $closing) { try { & netsh winhttp set proxy 127.0.0.1:1 | Out-Null } catch {} }   # not while the lock is being removed
                         $ctl.ProxyFix = $ctl.ProxyFix + 1
-                        Rec 'PROXY' 'winhttp' 0 0 $null 'WinHTTP proxy was not the locked value; it was set again' $null $null $null
+                        if ($proxyFails -eq 1) { Rec 'PROXY' 'winhttp' 0 0 $null 'WinHTTP proxy was not the locked value; it was set again' $null $null $null }
+                        elseif ($proxyFails -eq 3) { Rec 'PROXY' 'winhttp' 0 0 $null 'WinHTTP proxy was still not the locked value after 3 attempts to set it again' $null $null $null }
                     }
                 }
                 # ---- process-creation auditing must stay on (turning it off would hide program starts) ----
-                if ($ctl.Audit -and $ctl.AuditOnText -and (($now - $lastAudit).TotalSeconds -ge 20)) {
+                if ($ctl.Audit -and $ctl.AuditOnText -and $auditFails -lt 3 -and (($now - $lastAudit).TotalSeconds -ge 20)) {
                     $lastAudit = $now
                     try {
-                        $ao = (& auditpol /get /subcategory:$($ctl.AuditGuid) /r 2>&1 | Out-String)
-                        if ($ao -notmatch [regex]::Escape([string]$ctl.AuditOnText)) {
+                        $global:LASTEXITCODE = 0
+                        $ao = @(& auditpol /get /subcategory:$($ctl.AuditGuid) /r 2>&1 | ForEach-Object { [string]$_ }); $rc = $LASTEXITCODE
+                        $al = @($ao | Where-Object { $_ -match [regex]::Escape([string]$ctl.AuditGuid) })[0]
+                        # only a readable answer with another state counts; a question that Windows did not answer says nothing
+                        $as = ''; if ($rc -eq 0 -and $al) { $am = [regex]::Match($al, [regex]::Escape([string]$ctl.AuditGuid) + '"?,\s*"?([^",]*)'); if ($am.Success) { $as = $am.Groups[1].Value.Trim() } }
+                        if ($as -and $as -ne [string]$ctl.AuditOnText) {
+                            $auditFails++
                             & auditpol /set /subcategory:$($ctl.AuditGuid) /success:enable 2>&1 | Out-Null
-                            Rec 'AUDITOFF' 'auditpol' 0 0 $null 'Process-creation auditing was not in the state the script set; it was set again' $null $null $null
-                        }
+                            Rec 'AUDITOFF' 'auditpol' 0 0 $null ("Process-creation auditing was in the state '{0}', not in the state the script set; it was set again" -f $as) $null $null $null
+                        } elseif ($as) { $auditFails = 0 }
                     } catch {}
                 }
                 if ($ctl.Full) {
-                    # ---- visible windows, every 10 s ----
+                    # ---- programs with a window, every 10 s; all of them again when the allowed-programs rule starts, because one that was left open counts too ----
+                    if ($ctl.NewWindow) { $ctl.NewWindow = $false; $knownWin.Clear(); $lastWin = $never }
                     if (($now - $lastWin).TotalSeconds -ge 10) {
-                        $lastWin = $now
-                        try {
-                            foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
-                                try {
-                                    if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle -and $p.MainWindowTitle -ne 'Program Manager') {
-                                        $wk = [string]$p.Id
-                                        if (-not $knownWin.ContainsKey($wk)) {
-                                            $knownWin[$wk] = 1
-                                            $title = $p.MainWindowTitle
-                                            if ($p.ProcessName -match '(?i)^(chrome|msedge|firefox|brave|opera|vivaldi|discord)$') { $title = '(title not recorded for browsers/Discord)' }
-                                            $wp = $null; if ($ctl.NativeOk) { try { $wp = [RecNative]::ImagePath($p.Id) } catch {} }
-                                            Rec 'WINDOW' $p.ProcessName $p.Id 0 $wp $title $null $null $null
-                                        }
-                                    }
-                                } catch {}
-                            }
-                        } catch {}
+                        $lastWin = $now; $wins = $null
+                        if ($ctl.NativeOk) { try { $wins = @([RecNative]::TopWindows()) } catch {} }
+                        if ($null -eq $wins) { $wins = @(foreach ($p in [System.Diagnostics.Process]::GetProcesses()) { try { if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle) { '{0}|{1}' -f $p.Id, $p.MainWindowTitle } } catch {} }) }
+                        foreach ($w in $wins) {
+                            $c = $w.IndexOf('|'); $id = [int]$w.Substring(0, $c); $title = $w.Substring($c + 1); if ($title -eq 'Program Manager') { continue }
+                            $wn = $null; try { $wn = [System.Diagnostics.Process]::GetProcessById($id).ProcessName } catch {}
+                            $wk = ('{0}|{1}' -f $id, $wn); if ($knownWin.ContainsKey($wk)) { continue }; $knownWin[$wk] = 1
+                            if ($wn -match '(?i)^(chrome|msedge|firefox|brave|opera|vivaldi|discord)$') { $title = '(title not recorded for browsers/Discord)' }
+                            Rec 'WINDOW' $wn $id 0 (Get-FileOf $id) $title $null $null $null
+                        }
                     }
-                    # ---- new internet connections, every 30 s ----
-                    if (($now - $lastConn).TotalSeconds -ge 30) {
-                        $lastConn = $now
-                        try {
-                            foreach ($c in (Get-NetTCPConnection -State Established -ErrorAction Stop)) {
-                                $ra = $c.RemoteAddress
-                                if ($ra -match '^(127\.|::1|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])|fe80|0\.)') { continue }
-                                $key = "$($c.OwningProcess)|$ra|$($c.RemotePort)"
-                                if (-not $knownConn.ContainsKey($key)) {
-                                    $knownConn[$key] = 1
-                                    $pn = $null; try { $pn = (Get-Process -Id $c.OwningProcess -ErrorAction Stop).ProcessName } catch {}
-                                    $cp = $null; if ($ctl.NativeOk) { try { $cp = [RecNative]::ImagePath([int]$c.OwningProcess) } catch {} }
-                                    Rec 'CONN' $pn ([int]$c.OwningProcess) 0 $cp ("{0}:{1}" -f $ra, $c.RemotePort) $null $null $null
-                                }
+                    # ---- new internet connections and programs that wait for connections, every 30 s (one question to Windows for both) ----
+                    if (($now - $lastNet).TotalSeconds -ge 30) {
+                        $lastNet = $now; $tcp = @(); try { $tcp = @(Get-NetTCPConnection -State Established, Listen -ErrorAction Stop) } catch { $ctl.NetFails = $ctl.NetFails + 1; $ctl.NetWhy = [string]$_.Exception.Message }
+                        foreach ($c in $tcp) {
+                            $op = [int]$c.OwningProcess
+                            if ([string]$c.State -eq 'Listen') {
+                                if (-not $ctl.ForensicF) { continue }
+                                $key = "$op|$($c.LocalPort)"; if ($knownLis.ContainsKey($key)) { continue }; $knownLis[$key] = 1
+                                Rec 'LISTEN' (Get-NameOf $op) $op 0 (Get-FileOf $op) ("{0}|{1}" -f $c.LocalAddress, $c.LocalPort) $null $null $null
+                            } else {
+                                $ra = ([string]$c.RemoteAddress) -replace '^::ffff:', ''; if ($ra -match $localRx) { continue }
+                                $key = "$op|$ra|$($c.RemotePort)"; if ($knownConn.ContainsKey($key)) { continue }; $knownConn[$key] = 1
+                                Rec 'CONN' (Get-NameOf $op) $op 0 (Get-FileOf $op) ("{0}:{1}" -f $ra, $c.RemotePort) $null $null $null
                             }
-                        } catch {}
+                        }
                     }
                 }
-                # ---- added forensic checks (overlay windows 15 s, memory handles to Roblox 60 s, localhost listeners 30 s) ----
+                # ---- windows that lie over the game (15 s) and programs that opened Roblox's memory (60 s) ----
                 if ($ctl.Full -and $ctl.ForensicF) {
-                    if (-not $knownOvl) { $knownOvl = @{}; $knownHnd = @{}; $knownLis = @{}; $lastOvl = $now; $lastHnd = $now; $lastLis = $now }
                     if (($now - $lastOvl).TotalSeconds -ge 15) {
                         $lastOvl = $now
                         try {
                             foreach ($ln in @([RecForensic]::Overlays())) {
                                 $pp = $ln.Split('|'); if ($pp.Count -lt 9) { continue }
-                                $key = $pp[0] + '|' + $pp[3]
-                                if ($knownOvl.ContainsKey($key)) { continue }
-                                $knownOvl[$key] = 1
-                                $op = $null; if ($ctl.NativeOk) { try { $op = [RecNative]::ImagePath([int]$pp[0]) } catch {} }
-                                $on = $null; try { $on = (Get-Process -Id ([int]$pp[0]) -ErrorAction Stop).ProcessName + '.exe' } catch {}
-                                Rec 'OVERLAY' $on ([int]$pp[0]) 0 $op $ln $null $null $null
+                                $key = $pp[0] + '|' + $pp[3]; if ($knownOvl.ContainsKey($key)) { continue }; $knownOvl[$key] = 1
+                                Rec 'OVERLAY' (Get-NameOf ([int]$pp[0])) ([int]$pp[0]) 0 (Get-FileOf ([int]$pp[0])) $ln $null $null $null
                             }
                         } catch {}
                     }
                     if (($now - $lastHnd).TotalSeconds -ge 60) {
                         $lastHnd = $now
-                        try {
-                            $rbp = @(Get-Process RobloxPlayerBeta -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-                            if ($rbp.Count -gt 0) {
-                                foreach ($ln in @([RecForensic]::HandleScan([int[]]$rbp))) {
-                                    $pp = $ln.Split('|'); if ($pp[0] -ne 'H') { continue }
-                                    $key = $pp[1] + '|' + $pp[2] + '|' + $pp[3]
-                                    if ($knownHnd.ContainsKey($key)) { continue }
-                                    $knownHnd[$key] = 1
-                                    $op = $null; if ($ctl.NativeOk) { try { $op = [RecNative]::ImagePath([int]$pp[1]) } catch {} }
-                                    $on = $null; try { $on = (Get-Process -Id ([int]$pp[1]) -ErrorAction Stop).ProcessName + '.exe' } catch {}
-                                    Rec 'HANDLE' $on ([int]$pp[1]) 0 $op ($pp[2] + '|' + $pp[3]) $null $null $null
-                                }
+                        $rbp = @(Get-Process RobloxPlayerBeta -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+                        if ($rbp.Count -gt 0) {
+                            $ctl.HandleRuns = $ctl.HandleRuns + 1; $hl = @(); try { $hl = @([RecForensic]::HandleScan([int[]]$rbp)) } catch { $hl = @('ERR|' + $_.Exception.Message) }
+                            $he = @($hl | Where-Object { $_ -like 'ERR|*' })[0]; if ($he) { $ctl.HandleFails = $ctl.HandleFails + 1; $ctl.HandleWhy = $he.Substring(4) }
+                            foreach ($ln in $hl) {
+                                $pp = $ln.Split('|'); if ($pp[0] -ne 'H') { continue }
+                                $key = $pp[1] + '|' + $pp[2] + '|' + $pp[3]; if ($knownHnd.ContainsKey($key)) { continue }; $knownHnd[$key] = 1
+                                Rec 'HANDLE' (Get-NameOf ([int]$pp[1])) ([int]$pp[1]) 0 (Get-FileOf ([int]$pp[1])) ($pp[2] + '|' + $pp[3]) $null $null $null
                             }
-                        } catch {}
-                    }
-                    if (($now - $lastLis).TotalSeconds -ge 30) {
-                        $lastLis = $now
-                        try {
-                            foreach ($c in (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalAddress -in @('127.0.0.1', '::1') })) {
-                                $key = "$($c.OwningProcess)|$($c.LocalPort)"
-                                if ($knownLis.ContainsKey($key)) { continue }
-                                $knownLis[$key] = 1
-                                $on = $null; try { $on = (Get-Process -Id $c.OwningProcess -ErrorAction Stop).ProcessName + '.exe' } catch {}
-                                $op = $null; if ($ctl.NativeOk) { try { $op = [RecNative]::ImagePath([int]$c.OwningProcess) } catch {} }
-                                Rec 'LISTEN' $on ([int]$c.OwningProcess) 0 $op ("{0}|{1}" -f $c.LocalAddress, $c.LocalPort) $null $null $null
-                            }
-                        } catch {}
+                        }
                     }
                 }
-                if (($now - $lastBeat).TotalSeconds -ge 60) { $lastBeat = $now; $ctl.LastBeat = $now }
-                Start-Sleep -Milliseconds 500
+                $ctl.LastBeat = $now
+                Start-Sleep -Milliseconds $(if ($todo.Count -gt 0) { 50 } else { 500 })
               } catch {
                 # One failed pass must never stop the guard.
-                $ctl.Errors = $ctl.Errors + 1
+                $ctl.Errors = $ctl.Errors + 1; $ctl.LastError = [string]$_.Exception.Message
                 Start-Sleep -Milliseconds 300
               }
             }
-            try { if ($procW) { $procW.Stop() } } catch {}
-            try { if ($devW) { $devW.Stop() } } catch {}
+            } finally {
+                # program starts that were still waiting are written down as well; after 12 seconds without reading their signatures
+                try { if ($procW) { Receive-Starts } } catch {}
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                while ($todo.Count -gt 0) { $s = $todo.Dequeue(); try { Complete-Start $s ($sw.Elapsed.TotalSeconds -lt 12) } catch {} }
+                foreach ($sid in 'RecProcStart', 'RecDevChange') { try { Unregister-Event -SourceIdentifier $sid -ErrorAction SilentlyContinue } catch {} }
+                foreach ($w in @($procW, $devW)) { try { if ($w) { $w.Stop(); $w.Dispose() } } catch {} }
+            }
         }
         [void]$ps.AddScript($code.ToString())
         $global:GuardAsync = $ps.BeginInvoke()
@@ -5449,32 +5800,48 @@ function Start-SessionGuard {
 
 function Stop-SessionGuard {
     if (-not $global:GuardCtl) { return }
-    $async = $global:GuardAsync
-    if ($async -and $async.IsCompleted) { Set-Collector 'Session monitoring' 'Failed' 'the session guard had already stopped before it was asked to, so part of the session was not watched' }
-    $global:GuardCtl.Stop = $true
-    # wait for the worker to finish writing before its records are copied
+    $ctl = $global:GuardCtl; $async = $global:GuardAsync; $step = 'Session monitoring'
+    $early = [bool]($async -and $async.IsCompleted); $endedAt = Get-Date
+    $ctl.Stop = $true
+    # wait for the worker to finish writing before its records are copied (it still reads the signatures of the last program starts)
     $finished = $true
     if ($async) {
         $t0 = Get-Date
-        while (-not $async.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
+        while (-not $async.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
         $finished = [bool]$async.IsCompleted
     } else { Start-Sleep -Milliseconds 1200 }
-    try { $global:GuardLog = @($global:GuardBag.ToArray()) } catch { $global:GuardLog = @(); Set-Collector 'Session monitoring' 'Failed' ('the session guard records could not be copied: ' + $_.Exception.Message) }
+    try { $global:GuardLog = @($global:GuardBag.ToArray()) } catch { $global:GuardLog = @(); Set-Collector $step 'Failed' ('the session guard records could not be copied: ' + $_.Exception.Message) }
+    if ($early) {
+        $why = ''; try { $x = $global:GuardPS.InvocationStateInfo.Reason; if ($x) { $why = ' (' + $x.Message + ')' } } catch {}
+        Set-Collector $step 'Failed' ('the session guard had stopped by itself at {0}{1}, so the time after that was not watched' -f ([datetime]$ctl.LastBeat).ToString('HH:mm:ss'), $why)
+    }
     if ($finished) {
         try { if ($global:GuardPS) { $global:GuardPS.Dispose() } } catch {}
         try { if ($global:GuardRS) { $global:GuardRS.Close(); $global:GuardRS.Dispose() } } catch {}
     } else {
-        Set-Collector 'Session monitoring' 'Failed' 'the session guard did not finish within 10 seconds, so its last records may be missing'
+        Set-Collector $step 'Failed' 'the session guard did not finish within 30 seconds, so its last records may be missing'
         try { [void]$global:GuardPS.BeginStop($null, $null) } catch {}
     }
     $global:GuardPS = $null; $global:GuardRS = $null; $global:GuardAsync = $null
-    $global:GuardStats = [PSCustomObject]@{ Checks = $global:GuardCtl.Checks; MaxGap = $global:GuardCtl.MaxGapSec; ProxyFix = $global:GuardCtl.ProxyFix; Errors = $global:GuardCtl.Errors }
-    # Show staff when the monitoring itself was interrupted (sleep, a suspended window, or internal errors).
-    $runSec = ((Get-Date) - $global:GuardCtl.Started).TotalSeconds
-    if ($global:GuardCtl.MaxGapSec -ge 20) { Add-Finding 'CHECK' 'Monitoring' 'The display/desktop checks did not run for 20 seconds or more (PC asleep, or this window was paused)' ("longest gap {0} s" -f $global:GuardCtl.MaxGapSec) }
-    if ($runSec -ge 60 -and $global:GuardCtl.Checks -lt ($runSec * 0.4)) { Add-Finding 'CHECK' 'Monitoring' 'The display/desktop checks ran far less often than once per second' ("{0} checks in {1} s" -f $global:GuardCtl.Checks, [math]::Round($runSec)) }
-    if ($global:GuardCtl.Errors -gt 0) { Add-Finding 'CHECK' 'Monitoring' 'The session guard hit internal errors and carried on' ("{0} error(s)" -f $global:GuardCtl.Errors) }
-    Add-TL 'GUARD' ("Session guard stopped. {0} event(s) recorded; {1} display checks, longest gap between checks {2}s." -f @($global:GuardLog).Count, $global:GuardCtl.Checks, $global:GuardCtl.MaxGapSec)
+    $global:GuardStats = [PSCustomObject]@{ Checks = $ctl.Checks; MaxGap = $ctl.MaxGapSec; ProxyFix = $ctl.ProxyFix; Errors = $ctl.Errors }
+    # Show staff when the monitoring itself was interrupted (sleep, a paused window, a very busy PC, or internal errors).
+    $runSec = ($endedAt - $ctl.Started).TotalSeconds
+    $gaps = @($ctl.Gaps.ToArray() | ForEach-Object { [PSCustomObject]@{ From = [datetime]$_[0]; To = [datetime]$_[1] } })
+    if ($gaps.Count -gt 0) {
+        Add-Finding 'CHECK' 'Monitoring' 'The display/desktop checks did not run for 20 seconds or more (the PC was asleep or very busy, or this window was paused)' ("longest gap {0} s; {1}" -f $ctl.MaxGapSec, ((@($gaps | Select-Object -First 5) | ForEach-Object { '{0} to {1}' -f $_.From.ToString('HH:mm:ss'), $_.To.ToString('HH:mm:ss') }) -join ', '))
+        # one minute of the match without a look at the screens is too long to say that only one was used
+        $lost = 0; if ($global:MatchStart -and $global:MatchEnd) { foreach ($g in $gaps) { $a = $g.From; if ($a -lt $global:MatchStart) { $a = $global:MatchStart }; $b = $g.To; if ($b -gt $global:MatchEnd) { $b = $global:MatchEnd }; if ($b -gt $a) { $lost = [math]::Max($lost, ($b - $a).TotalSeconds) } } }
+        if ($lost -ge 60) { Set-Collector $step 'Failed' ('the live checks stood still for {0} seconds during the match' -f [int]$lost) }
+    }
+    if ($runSec -ge 15 -and $ctl.Checks -eq 0) { Set-Collector $step 'Failed' 'the displays could not be counted while the script was running, so the one-display rule was not watched'; $global:RuleChecked.Remove('Display') }
+    elseif ($runSec -ge 60 -and $ctl.Checks -lt ($runSec * $(if ($ctl.Slow) { 0.08 } else { 0.4 }))) { Add-Finding 'CHECK' 'Monitoring' 'The display/desktop checks ran far less often than planned' ("{0} checks in {1} s" -f $ctl.Checks, [math]::Round($runSec)) }
+    if ($ctl.Errors -gt 0) { Add-Finding 'CHECK' 'Monitoring' 'The session guard hit internal errors and carried on' ("{0} error(s); the last one: {1}" -f $ctl.Errors, $ctl.LastError) }
+    if ($ctl.HandleFails -gt 0) {
+        $ht = ('{0} of {1} look(s) at the programs with access to Roblox failed during the session: {2}' -f $ctl.HandleFails, $ctl.HandleRuns, $ctl.HandleWhy); Add-Note $ht
+        if ($ctl.HandleFails -eq $ctl.HandleRuns -and $ctl.HandleRuns -ge 2) { Set-Collector 'Session monitoring: programs with access to Roblox' 'Failed' $ht }
+    }
+    if ($ctl.NetFails -gt 0) { Add-Note ('The list of network connections could not be read {0} time(s) during the session: {1}' -f $ctl.NetFails, $ctl.NetWhy) }
+    Add-TL 'GUARD' ("Session guard stopped. {0} event(s) recorded; {1} display checks, longest gap between checks {2}s." -f @($global:GuardLog).Count, $ctl.Checks, $ctl.MaxGapSec)
     $global:GuardCtl = $null
 }
 
@@ -5485,11 +5852,12 @@ function Enable-ProxyLock {
         return
     }
     try {
+        Save-Pending 'Proxy' $(if ($global:ProxyBaseline.Bytes) { [Convert]::ToBase64String([byte[]]$global:ProxyBaseline.Bytes) } else { 'none' }) 'String'
         $global:LASTEXITCODE = 0
         & netsh winhttp set proxy 127.0.0.1:1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "netsh ended with code $LASTEXITCODE" }
-        $global:ProxyChangedByUs = $true
-        Write-Host "If this window is ever closed early, staff can undo the lock with:  netsh winhttp reset proxy" -ForegroundColor Yellow
+        if ($LASTEXITCODE -ne 0) { Clear-Pending 'Proxy'; throw "netsh ended with code $LASTEXITCODE" }
+        $global:ProxyChangedByUs = $true; Update-CloseUndo
+        Write-Host "If this window is closed early, the lock is taken off by itself. If it ever stays on, staff can undo it with:  netsh winhttp reset proxy" -ForegroundColor Yellow
         if ($global:ProxyBaseline.Bytes) { Write-Host "(You had your own proxy setting. Its saved value is in the custody log.)" -ForegroundColor Yellow }
     } catch { Add-Custody 'WinHTTP proxy change FAILED' $_.Exception.Message }
     if ($global:GuardCtl -and $global:ProxyChangedByUs) { $global:GuardCtl.ProxyLock = $true }
@@ -5505,10 +5873,9 @@ function Show-DisplayAlertIfAny {
     }
 }
 
-function Assert-SingleDisplay {
-    # Waits (polling every 2 s) until one display is active, then records the moment.
-    # Everything seen before this moment is set-up; everything after is measured.
-    $warned = $false
+function Assert-SingleDisplay([int]$MaxMinutes = 10) {
+    # Waits (looking every 2 s) until one display is active, then records the moment. Everything before this moment is set-up; everything after is measured.
+    $warned = $false; $t0 = Get-Date
     while ($true) {
         $count = Get-ActiveDisplayCount
         if ($count -lt 1) {
@@ -5518,23 +5885,34 @@ function Assert-SingleDisplay {
         }
         if ($count -le 1) {
             Write-Host "      Single display confirmed." -ForegroundColor Green
-            $global:DisplayLockedAt = Get-Date
-            $global:DisplayIdsAtLock = @{}
-            try { foreach ($mm in (Get-PnpDevice -Class Monitor -PresentOnly -ErrorAction Stop)) { $global:DisplayIdsAtLock[[string]$mm.InstanceId] = $true } } catch {}
-            Add-TL 'DISPLAY' ("Display check passed: one display. Monitor device(s) present at that moment: {0}" -f (($global:DisplayIdsAtLock.Keys | Sort-Object) -join '; '))
+            Set-DisplayPassed 'Display check passed: one display.'
             return
         }
         if (-not $warned) {
+            $kinds = @(); try { if ($global:NativeOk) { $kinds = @([RecNative]::DisplayPaths() | ForEach-Object { [int]$_ }) } } catch {}
             Write-Host ""
             Write-Host "      $count displays detected. Only ONE is allowed - unplug the extra display(s) now." -ForegroundColor Red
             Write-Host "      Laptop with an external monitor: switch the LAPTOP screen off (close the lid or use Win+P > Second screen only) so only the monitor is active." -ForegroundColor Yellow
-            Get-DisplayDetail | ForEach-Object { Write-Host ("        - {0} {1} {2}" -f $_.DeviceName, $_.Bounds, $(if ($_.Primary) { "(primary)" } else { "" })) -ForegroundColor Red }
+            if ($kinds.Count) { Write-Host ("      Connected by: " + (@($kinds | ForEach-Object { Get-TechName $_ }) -join ', ')) -ForegroundColor Yellow }
+            if (@($kinds | Where-Object { $_ -in 15, 16, 17 }).Count) { Write-Host "      One of them is a wireless or virtual display. Press Win+K and disconnect it, or close the program that makes it (for example Parsec, spacedesk or a VR headset app)." -ForegroundColor Yellow }
+            foreach ($m in @(Get-MonitorNames)) { Write-Host ("        - {0}" -f ($m -replace '\s*\[.*$', '')) -ForegroundColor Red }
             Write-Host "      Waiting for it to be unplugged..." -ForegroundColor Yellow
             Add-TL 'DISPLAY' "Set-up: $count displays were connected; waiting for the player to unplug."
             $warned = $true
         }
+        if (((Get-Date) - $t0).TotalMinutes -ge $MaxMinutes) {
+            Write-Host "      There are still $count displays. The script goes on, but playing with more than one display breaks the rules and will be in the report." -ForegroundColor Red
+            Add-Note "Set-up: $count displays were still connected when the display check gave up waiting after $MaxMinutes minutes."
+            return
+        }
         Start-Sleep -Seconds 2
     }
+}
+# From this moment on, a second display is a broken rule.
+function Set-DisplayPassed([string]$what) {
+    $global:DisplayLockedAt = Get-Date; $global:DisplayIdsAtLock = @{}
+    try { foreach ($mm in (Get-PnpDevice -Class Monitor -PresentOnly -ErrorAction Stop)) { $global:DisplayIdsAtLock[[string]$mm.InstanceId] = $true } } catch {}
+    Add-TL 'DISPLAY' ("{0} Monitor device(s) present at that moment: {1}" -f $what, (($global:DisplayIdsAtLock.Keys | Sort-Object) -join '; '))
 }
 
 # =========================================================================
@@ -5975,19 +6353,21 @@ $global:FindingCatalog = @(
     @{ Rx = 'Software \|[^|]*(steady, regular amount of CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'A program used almost exactly the same small amount of CPU every few seconds, like a timed loop. Many normal background apps do this too, so this is low confidence.'; Look = 'Only worth a look if the program is unfamiliar or unsigned.' }
     @{ Rx = 'Software \|[^|]*(notable CPU time|High or Realtime priority|pinned to specific CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'Informational: an unsigned program used CPU, ran at raised priority or was pinned to cores.'; Look = 'See 31_cpu_time_by_process.csv.' }
     @{ Rx = 'Software \|[^|]*(missing from the normal process list)'; Cat = 'Hidden process'; Pri = 1; Meaning = 'A network connection or Windows management entry belongs to a process number that the normal list of running programs does not show. A program that is deliberately hidden from Windows can look like this. So can a program that has only just closed.'; Look = 'Check the process number in the details against the list of running programs, then run the check again.' }
-    @{ Rx = 'Software \|[^|]*process trace shows programs starting'; Cat = 'Process trace'; Pri = 3; Meaning = 'A low-level Windows recording saw programs start that the script''s live watcher did not log. The watcher skips some well-known programs, so this is mostly background information.'; Look = 'Read the names in the detail line and process_trace_events.csv.' }
+    @{ Rx = 'Software \|[^|]*process trace shows programs starting'; Cat = 'Process trace'; Pri = 2; Meaning = 'A separate Windows recording saw programs start during the match that neither the script''s live watcher nor the Security log has. A program that ran only for a moment, or a watcher that was held up, looks like this.'; Look = 'Read the names and times in the detail line and in process_trace_events.csv.' }
     @{ Rx = 'Network \|[^|]*(local network|Remote-control)'; Cat = 'Second PC / remote control'; Pri = 2; Meaning = 'Remote-control software is running, or a program is talking to another device on the home network. A second PC or a phone could be receiving game data or sending input.'; Look = 'Check the program and ask what it was for.' }
     @{ Rx = 'System state \|[^|]*(virtual machine|restarted within)'; Cat = 'System state'; Pri = 2; Meaning = 'A virtual machine, sandbox or Linux-on-Windows (WSL) was running, or the PC was restarted just before the script started. A restart clears memory and some traces.'; Look = 'Read the detail line.' }
     @{ Rx = 'Windows Defender \|[^|]*(switched off since|switched off during|setting changed since|setting changed during)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender or a related protection was switched off or changed while the script was running.'; Look = 'Read the setting and time; compare with the video.' }
     @{ Rx = 'Monitoring \|[^|]*(went to sleep|sampler was paused)'; Cat = 'Script health'; Pri = 2; Meaning = 'The PC slept or the live monitoring stalled, so there is a gap in what was watched.'; Look = 'Check whether the gap overlaps the match window.' }
     @{ Rx = 'Software \|[^|]*known-cheat SHA-256';             Cat = 'Known cheat file'; Pri = 1; Meaning = 'A file on this PC has exactly the same fingerprint (SHA-256) as a file that staff listed as a known cheat. The same fingerprint means the file contents are identical.'; Look = 'Read the path and staff label in the detail line; confirm the fingerprint (SHA-256) in your own list.' }
     @{ Rx = 'Roblox log \|';                                Cat = 'Roblox log'; Pri = 2; Meaning = 'A line in a recent Roblox log matched a word pattern linked to changed settings, forced-in code or anti-cheat messages. Wording differs between Roblox versions, so this is only a pointer.'; Look = 'Read the quoted line; many normal lines mention settings files.' }
+    @{ Rx = 'Memory \|[^|]*could not be identified had Roblox open'; Cat = 'Game memory access'; Pri = 2; Meaning = 'A program had Roblox open in a way that lets it read or change the game''s memory, but it closed before it could be named, or it is a part of Windows whose file could not be read. Security tools and Windows itself do this for a moment.'; Look = 'Compare the time and the process number with 00_GUARD_LOG.csv and the process lists.' }
     @{ Rx = 'Memory \|[^|]*holds a handle to Roblox';        Cat = 'Game memory access'; Pri = 1; Meaning = 'Another program has Roblox open in a way that lets it read or change the game''s memory. Cheats that read game memory work this way, but so do some security tools and overlays.'; Look = 'Is the named program one the player was allowed to run? Check its signature and path in the detail line.' }
     @{ Rx = 'Memory \|[^|]*(hollowing|private memory)';       Cat = 'Game memory access'; Pri = 1; Meaning = 'A program contains code that does not come from a file on disk, or its running code differs from its file. Forced-in or hidden cheat code can look like this, and so can some security tools.'; Look = 'Note the process and whether it was running during the match. Some .NET programs also do this legitimately.' }
     @{ Rx = 'Software \|[^|]*read-write-execute memory';   Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox has memory that is both writable and executable. Roblox''s own protection often does this, so on its own it proves little.'; Look = 'Only relevant together with other Game memory access items.' }
     @{ Rx = 'Overlay \|[^|]*no verified identity';            Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A see-through window from a program the script could not verify is drawn on top of the screen. Not being verified does not mean harmful: recorders, hardware tools and chat apps draw overlays the same way. External ESP overlays are built this way too.'; Look = 'Scrub the video for boxes, lines or text drawn over the game; check the program in the detail line.' }
     @{ Rx = 'Overlay \|';                                  Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A signed third-party program has a see-through window on screen (for example a game-store or hardware overlay).'; Look = 'Usually harmless; confirm it is a known overlay.' }
-    @{ Rx = 'Localhost \|[^|]*no verified identity';          Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'An unidentified program (or a script interpreter) is running a server only reachable from this PC. Web radars and cheat helper servers do this.'; Look = 'Check the HTTP answer in the detail line and whether the player opened a browser tab to it.' }
+    @{ Rx = 'Localhost \|[^|]*(file could not be read waits|unsigned program .* waits)'; Cat = 'Local servers / web radar'; Pri = 2; Meaning = 'A program that is not signed, or whose file could not be read, waits for connections from outside. Download programs, home servers and small tools do this; so do some cheat helpers.'; Look = 'Is the named program one the player was allowed to run during the match?' }
+    @{ Rx = 'Localhost \|[^|]*no verified identity';          Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'An unidentified program (or a script interpreter) is running a server on this PC. Web radars and cheat helper servers do this.'; Look = 'Check the HTTP answer in the detail line and whether the player opened a browser tab to it.' }
     @{ Rx = 'Localhost \|[^|]*cannot be found';               Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'A local port is open but the program that owns it cannot be seen, which can mean a hidden process.'; Look = 'Compare with the process lists in the package.' }
     @{ Rx = 'Localhost \|';                                Cat = 'Local servers / web radar'; Pri = 3; Meaning = 'A signed program listens on a local port. Many normal apps do (launchers, hardware software).'; Look = 'Only if the program is not one you expect.' }
     @{ Rx = 'Input \|[^|]*Roblox was the active';             Cat = 'Automated input'; Pri = 2; Meaning = 'Windows marked mouse movement or clicks as sent by software rather than a physical mouse, while Roblox was in front.'; Look = 'Compare the sample times with the video. Remote-desktop and some accessibility tools also cause this.' }
@@ -7695,10 +8075,10 @@ function Restore-ProxyBaseline {
         if (-not $now.Ok) { throw ('the result could not be read back: ' + $now.Why) }
         if ($null -ne $global:ProxyBaseline.Bytes) {
             if (-not $now.Bytes -or [BitConverter]::ToString([byte[]]$now.Bytes) -ne $global:ProxyBaseline.Text) { throw 'the value read back differs from the saved value' }
-        } elseif ($now.Bytes -and [System.Text.Encoding]::ASCII.GetString([byte[]]$now.Bytes) -match '127\.0\.0\.1:1') { throw 'the lock value is still set' }
+        } elseif (Test-OwnProxyLock $now.Bytes) { throw 'the lock value is still set' }
         Add-Custody 'SYSTEM CHANGE REVERTED' 'WinHTTP proxy restored to the value saved before the script changed it (read back and checked)'
         if ($global:Collectors.Contains('WinHTTP proxy restore')) { Set-Collector 'WinHTTP proxy restore' 'Completed' 'restored on a later attempt' }
-        $global:ProxyChangedByUs = $false
+        $global:ProxyChangedByUs = $false; Clear-Pending 'Proxy'; Update-CloseUndo
         return $true
     } catch {
         Add-Custody 'WinHTTP proxy restore FAILED' $_.Exception.Message; Add-Note ("WinHTTP proxy could not be restored: {0}" -f $_.Exception.Message)
@@ -7711,14 +8091,10 @@ function Restore-ProxyBaseline {
 $global:AuditObserved = $false
 function Read-ProcessAuditState {
     try {
-        $raw = (& auditpol /get /subcategory:$global:AuditGuid /r 2>&1 | Out-String)
-        $line = ($raw -split "`r?`n" | Where-Object { $_ -match [regex]::Escape($global:AuditGuid) } | Select-Object -First 1)
-        $setting = ''; if ($line) { $setting = ([string]$line.Split(',')[4]).Trim() }
-        $cmd = 'not set'
+        $n = Get-AuditNumber; $cmd = 'not set'
         try { $cmd = [string](Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name ProcessCreationIncludeCmdLine_Enabled -ErrorAction Stop).ProcessCreationIncludeCmdLine_Enabled } catch {}
-        # The words come from the PC's display language; on a non-English Windows the match can miss. It is only used to say whether 4688 events should exist.
-        $global:AuditObserved = [bool]($setting -match '(?i)Success')
-        $global:ProcAuditInfo = ("not changed (read-only mode). Currently: process-creation auditing '{0}'; command-line logging value {1}. Event 4688 exists only if auditing was already on." -f $(if ($setting) { $setting } else { 'unreadable' }), $cmd)
+        $global:AuditObserved = [bool]($n -ge 0 -and ($n -band 1))
+        $global:ProcAuditInfo = ("not changed (read-only mode). Currently: process-creation auditing '{0}'; command-line logging value {1}. Event 4688 exists only if auditing was already on." -f $(switch ($n) { 0 { 'off' } 1 { 'on for successes' } 2 { 'on for failures only' } 3 { 'on for successes and failures' } default { 'unreadable' } }), $cmd)
     } catch { $global:ProcAuditInfo = "not changed (read-only mode); current state could not be read: $($_.Exception.Message)" }
     Add-Custody 'Process-creation auditing state read (not changed)' $global:ProcAuditInfo
 }
@@ -15467,6 +15843,7 @@ function Invoke-RecorderSetup { $global:RecorderFamily = 'OBS + NVIDIA + AMD (al
 function Show-ReopenWarning {
     # From this moment the "only allowed programs" rule is judged (not only from the match start).
     $global:RuleStart = Get-Date
+    if ($global:GuardCtl) { $global:GuardCtl.NewWindow = $true }   # windows that were left open are listed again, now with a time the rule applies to
     Add-TL 'MATCH' 'Everything was closed; the allowed-programs rule applies from here'
     Write-Host ""
     Write-Host ("!" * 70) -ForegroundColor Red
@@ -17845,6 +18222,7 @@ try { Add-Custody 'Run started' ('tier ' + $tier + ', scan mode ' + (Get-Effecti
 if ($PSCommandPath) { $global:RunMethod = "local file $PSCommandPath (sha256 $(Get-FileSha $PSCommandPath -OwnArtifact))" }
 else { $global:RunMethod = 'in memory (not a local file, e.g. irm | iex)' }
 $usn0 = Get-UsnState; if ($usn0.Ok) { $global:SessionUsn = $usn0.Next; $global:SessionUsnId = $usn0.Id }
+Restore-LeftoverChanges
 if ($global:FullChecks) { Enable-ProcessAudit }
 Test-SessionIntegrity
 Start-EtwTrace
@@ -17902,6 +18280,9 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     $global:SnapStart = Get-Snapshot 'START'
     $global:MatchStart = Get-Date
     if ($global:SnapStart.VDesk -gt 1) { Add-Finding 'RULE' 'Desktop' 'More than one virtual desktop existed when the match started' "virtual desktops: $($global:SnapStart.VDesk)" $global:MatchStart }
+    if ($global:SnapStart.Displays -gt 1) { Add-Finding 'RULE' 'Display' 'More than one display was active when the match started' "active displays: $($global:SnapStart.Displays)" $global:MatchStart }
+    # the check at set-up could not confirm one display; the count at the start of the match is what matters, so the watch over the match begins here
+    if ($global:SnapStart.Displays -ge 1 -and -not $global:DisplayLockedAt) { Set-DisplayPassed ('Displays counted at the start of the match: {0}.' -f $global:SnapStart.Displays); if ($global:Collectors.Contains('Display count at set-up')) { Set-Collector 'Display count at set-up' 'Completed' 'counted at the start of the match instead' } }
     $global:RunMustRestart = $false; $global:MatchRobloxPids = @(Get-RobloxPids)
     $global:SamplerCtx.MatchStart = $global:MatchStart
     Add-TL 'MATCH' 'Match window opened (start-of-match snapshot taken)'
@@ -17971,8 +18352,8 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Section "Sealing Findings"
     Stop-SessionGuard
     Test-RemovableRuns
-    Test-EtwAgainstGuard
     Convert-GuardLog
+    Test-EtwAgainstGuard
     # after the guard has stopped (it keeps auditing on) and before sealing, so that a failed restore is in the report
     if (-not (Restore-ProcessAudit)) { Write-Host "A Windows audit setting was NOT put back. Ask staff to check it." -ForegroundColor Red }
     Add-Custody 'Sealing started'
