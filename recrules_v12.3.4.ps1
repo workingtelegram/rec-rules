@@ -53,6 +53,17 @@ $global:VpnPartSigners = 'OpenVPN|WireGuard'
 # Keep Discord running during the cleanup stage ($true) or close it like any other program ($false).
 # Only a VERIFIED Discord (file name + install folder + Discord signature all match) is ever kept.
 $global:SpareDiscord = $true
+# STEPS ON CAMERA. The script reads most things itself and puts them in the report file: complete, and nothing can be scrolled past. A window is
+# only shown on the recording when a setting is not as it should be or cannot be read. Staff who want a window shown every time can add its name
+# here, for example  @('Autoruns', 'Folders'). The names:
+#   Autoruns       the whole Autoruns list, at the start (Tier 2 and 3)
+#   DeviceManager  Device Manager with hidden devices, at the start and at the end (Tier 3)
+#   Folders        the Prefetch and Recent items folders, at the start and at the end
+#   ProgramList    the list of running programs in this window, at the start and at the end (Tier 1)
+#   TaskManager    Task Manager with the command line column, before programs are closed and again at the end
+#   TrayIcons      the hidden icons next to the clock, again at the end
+#   Desktops       Windows + Tab, while the game loads and at the end
+$global:ShowOnCamera = @()
 # SYSTEM CHANGES ARE ON. In Tiers 2 and 3 the script deletes and reinstalls Roblox and closes programs it
 # does not recognise; it also sets a temporary WinHTTP proxy lock and audit setting, and puts those back at the end.
 # Set $false for a read-only run. Every change is listed in the custody log.
@@ -90,29 +101,39 @@ function Section($title) {
     Write-Host ("=" * 70) -ForegroundColor $theme.Border
 }
 
+# Every "press Enter" goes through here, so that the player can always end the run with the word STOP. The other way out was closing the window, and
+# then no report was made. Only the whole word counts, so a typing mistake never ends a run.
+$global:StoppedByPlayer = 'The player typed STOP.'
+function Read-Enter([string]$prompt) {
+    $a = [string](Read-Host $prompt)
+    if ($a -match '^\s*stop\s*$') { try { Add-Custody 'The player typed STOP' $prompt } catch {}; throw $global:StoppedByPlayer }
+    return $a
+}
+# Did staff ask for this window on the recording? (setting ShowOnCamera at the top)
+function Test-OnCamera([string]$step) { return [bool](@($global:ShowOnCamera) -contains $step) }
+
 function Pause-ForCamera($msg, $prompt = "When this is on your recording, press Enter to CONTINUE") {
     Write-Host $msg -ForegroundColor $theme.Accent
-    $null = Read-Host $prompt
+    $null = Read-Enter $prompt
     Show-DisplayAlertIfAny
 }
 
-function Confirm-MultiStep($items) {
+function Confirm-MultiStep($items, $prompt = "When ALL of these are on your recording, press Enter to CONTINUE") {
     foreach ($i in $items) { Write-Host "  - $i" -ForegroundColor $theme.Accent }
-    $null = Read-Host "When ALL of these are on your recording, press Enter to CONTINUE"
+    $null = Read-Enter $prompt
     Show-DisplayAlertIfAny
 }
 
-function Find-Exe($names, $searchDirs) {
-    $dirs = @($searchDirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
-    foreach ($dir in $dirs) { foreach ($n in $names) { $p = Join-Path $dir $n; if (Test-Path -LiteralPath $p -PathType Leaf) { return $p } } }
-    foreach ($dir in $dirs) {
-        foreach ($n in $names) {
-            $hit = Get-ChildItem -LiteralPath $dir -Filter $n -Recurse -ErrorAction SilentlyContinue -File | Select-Object -First 1
-            if ($hit) { return $hit.FullName }
-        }
-    }
-    return $null
+# One code for this run. It is on the recording at the start and at the end, and in the reports, so a recording and a report file that do not belong
+# together are seen at once. Letters and digits that look alike (0 and O, 1 and I) are left out.
+$global:RunCode = ''
+function New-RunCode {
+    $abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; $b = New-Object byte[] 8
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); try { $rng.GetBytes($b) } finally { $rng.Dispose() }
+    $c = -join @($b | ForEach-Object { $abc[[int]$_ % 32] })
+    return ($c.Substring(0, 4) + '-' + $c.Substring(4))
 }
+
 
 function Get-SizeMB($path) {
     try {
@@ -146,7 +167,7 @@ function Show-LoadingBar($label, $color, $steps = 24, $delayMs = 20) {
 # functions before the real commands) or change how they behave. Whatever would do that is removed for this run, reported later, and put back at
 # the end. Everything else the player set up in this window is left alone.
 # =========================================================================
-$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Unregister-Event Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
+$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-AppxPackage Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Unregister-Event Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
 $global:ShadowRemoved = [System.Collections.ArrayList]::new()
 $global:ShadowNotes = [System.Collections.ArrayList]::new()
 $global:SessionSaved = @{ ModulePath = $env:PSModulePath; Path = $env:Path; Defaults = @{}; Aliases = @(); Functions = @(); ErrorAction = $ErrorActionPreference; WhatIf = $WhatIfPreference; Confirm = $ConfirmPreference; Progress = $ProgressPreference }
@@ -242,6 +263,22 @@ public static class RecNative {
     [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder sb, ref uint size);
     [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes);
     [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint numPaths, IntPtr paths, ref uint numModes, IntPtr modes, IntPtr topologyId);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll", EntryPoint="IsWindowVisible")] static extern bool WindowShown(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)]
+    struct BARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public int l, t, r, b; public IntPtr lParam; }
+    [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint msg, ref BARDATA d);
+    // Makes the window of this script as large as the screen. In Windows Terminal the console belongs to the Terminal window, so its owner is used.
+    public static bool MaximizeConsole() {
+        IntPtr h = GetConsoleWindow(); if (h == IntPtr.Zero) return false;
+        IntPtr top = GetAncestor(h, 3); if (top != IntPtr.Zero) h = top;
+        if (!WindowShown(h)) return false;
+        ShowWindow(h, 3); return true;
+    }
+    // 1 = the taskbar hides itself, 0 = it stays on the screen
+    public static int TaskbarHides() { BARDATA d = new BARDATA(); d.cbSize = Marshal.SizeOf(typeof(BARDATA)); return (int)(SHAppBarMessage(4, ref d).ToUInt32() & 1); }
 
     public static string ImagePath(int pid) {
         IntPtr h = OpenProcess(0x1000, false, pid);
@@ -414,6 +451,7 @@ $global:SessionUsn = $null; $global:SessionUsnId = $null; $global:MatchRobloxPid
 $global:CloseLog = @(); $global:DuplicateReport = @(); $global:ExcludedReport = @(); $global:AppStateBefore = $null; $global:AppStateAfter = $null; $global:RecorderFamily = $null
 $global:UacAtStart = $null; $global:ExclAtStart = $null; $global:OldRobloxFpsCap = $null; $global:RobloxWaitWhy = ''; $global:VDeskWhy = ''
 $global:ProcCache = $null; $global:ProcCacheAt = $null; $global:ProcAuditRows = @(); $global:HistoryLines = $null; $global:HistLogStatus = $null; $global:HistReadStat = $null
+$global:RunCode = ''; $global:Tier1Folder = $null; $global:AutorunsRun = $null; $global:AutorunsText = ''; $global:AutorunsRows = 0; $global:AutorunsUnsigned = @(); $global:DevicesAtStart = @(); $global:CleanupFailed = $false; $global:RegeditLastKey = $null
 $global:SwText = $null; $global:SwTextAt = $null; $global:Tmp_inv = $null; $global:Tmp_pnp = $null; $global:Tmp_sw = $null; $global:MatchedKeys = @(); $global:EtwName = $null
 
 # The "only allowed programs" rule applies from the moment the player is told everything is closed
@@ -654,7 +692,7 @@ function Test-ProtectedLocation([string]$loc) { return ($loc -in @('windows', 'p
 # A program is "verified" only when its file NAME, FOLDER and SIGNATURE agree.
 # Verified does not mean allowed; it only means the file is what it says it is.
 # =========================================================================
-$global:CoreWindowsNames = '^(svchost|csrss|lsass|lsaiso|smss|wininit|winlogon|services|dwm|explorer|fontdrvhost|runtimebroker|sihost|taskhostw|ctfmon|conhost|dllhost|wudfhost|searchindexer|searchhost|searchapp|startmenuexperiencehost|shellexperiencehost|applicationframehost|textinputhost|spoolsv|audiodg|lsm|netsh|taskmgr|securityhealthservice|securityhealthsystray|msmpeng|nissrv|smartscreen|backgroundtaskhost|searchprotocolhost|searchfilterhost|wmiprvse|wmiadap|wmiapsrv|sppsvc|trustedinstaller|tiworker|useroobebroker|dashost|unsecapp|wlanext|msdtc|sgrmbroker|mpdefendercoreservice|systemsettings|gamebar|gamebarftserver|gamebarpresencewriter|widgets|widgetservice|phoneexperiencehost|lockapp|logonui|mmc|regedit|userinit|ngciso|usocoreworker|musnotification|compattelrunner|wermgr|werfault|consent|credentialuibroker|openconsole|windowsterminal|powershell|pwsh|cmd|wsmprovhost|mousocoreworker|backgroundtransferhost|windowsinternal\.composableshell\.experiences\.textinput\.inputapp|crossdeviceservice|crossdeviceresume|vmcompute|vmwp|msedgewebview2|aggregatorhost|upfc|uhssvc)$'
+$global:CoreWindowsNames = '^(svchost|csrss|lsass|lsaiso|smss|wininit|winlogon|services|dwm|explorer|fontdrvhost|runtimebroker|sihost|taskhostw|ctfmon|conhost|dllhost|wudfhost|searchindexer|searchhost|searchapp|startmenuexperiencehost|shellexperiencehost|applicationframehost|textinputhost|spoolsv|audiodg|lsm|netsh|taskmgr|securityhealthservice|securityhealthsystray|msmpeng|nissrv|smartscreen|backgroundtaskhost|searchprotocolhost|searchfilterhost|wmiprvse|wmiadap|wmiapsrv|sppsvc|trustedinstaller|tiworker|useroobebroker|dashost|unsecapp|wlanext|msdtc|sgrmbroker|mpdefendercoreservice|systemsettings|gamebar|gamebarftserver|gamebarpresencewriter|widgets|widgetservice|phoneexperiencehost|lockapp|logonui|mmc|regedit|userinit|ngciso|usocoreworker|musnotification|compattelrunner|wermgr|werfault|consent|credentialuibroker|openconsole|windowsterminal|powershell|pwsh|cmd|wsmprovhost|mousocoreworker|backgroundtransferhost|windowsinternal\.composableshell\.experiences\.textinput\.inputapp|crossdeviceservice|crossdeviceresume|vmcompute|vmwp|msedgewebview2|aggregatorhost|upfc|uhssvc|shellhost|appactions|widgetboard|defendersessionhelper|defenderaiplatformhost|narrator|magnify|osk|atbroker|bcastdvr)$'
 
 $global:TrustRules = @(
     @{ Class = 'Windows'; Spare = $true; Names = $global:CoreWindowsNames
@@ -697,7 +735,7 @@ $global:TrustRules = @(
        Own   = '^(mbam|malwarebytes|mbamservice|mbamwsc|mbamtray)$'
        Pub   = '(?i)^Malwarebytes\b' }
     @{ Class = 'ScriptTool'; Spare = $false
-       Names = '^(autoruns|autoruns64|sbecmd|procexp|procexp64)$'
+       Names = '^(autoruns|autoruns64|autorunsc|autorunsc64|sbecmd|procexp|procexp64)$'
        Path  = '.*'
        Own   = '.*'
        Pub   = '(?i)^(Microsoft|Sysinternals)\b' }
@@ -5008,7 +5046,7 @@ function Report-ListenEntry([string]$addr, [int]$port, [int]$lpid, [string]$name
     $isScript = ($name -match '(?i)^(python|pythonw|node|java|javaw|dotnet|go|ruby|php|deno|bun)(\.exe)?$')
     $d = "{0}:{1} <- {2} (process number {3}) {4} | identity: {5}; {6}" -f $addr, $port, $name, $lpid, $path, $v.Class, $v.Reason
     if ($v.Unreadable) { Add-Finding 'CHECK' 'Localhost' 'A program whose file could not be read waits for connections on this PC' $d $when; return }
-    if ($v.Verified -and [string]$v.Cn -eq 'Microsoft Corporation' -and -not $isScript) { return }   # OneDrive and the like, which Microsoft installs in the player's own folder
+    if ($v.Verified -and [string]$v.Signer -eq 'Microsoft Corporation' -and -not $isScript) { return }   # OneDrive and the like, which Microsoft installs in the player's own folder
     if ($v.Verified -and -not $isScript) { Add-Finding 'CHECK' 'Localhost' $(if ($own) { 'A signed third-party program is listening on a localhost port' } else { 'A signed third-party program waits for connections from other devices' }) $d $when; return }
     # the port is only asked when the same program still has it; after the match it can belong to another one
     $probe = $null; if (Test-PortOwner $lpid $port) { $probe = Test-LocalPortHttp $port $addr }
@@ -6297,6 +6335,9 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
+    @{ Rx = 'Software \| A program with the name of a Windows program could not be examined'; Cat = 'Running programs'; Pri = 2
+       Meaning = 'A running program has the name of a Windows program, but Windows would not say which file it runs. Real Windows programs can normally be examined by an administrator.'
+       Look = 'Look for the same name in the other lists (01_process_parentage, 13_network_connections, 00_GUARD_LOG) and check whether its parent and start time fit a Windows program.' }
     @{ Rx = 'Software \|[^|]*weak match';                      Cat = 'Cheat or tool software'; Pri = 3; Meaning = 'A program has an ordinary word as its name that some cheat programs also use (for example Wave, Delta or Loader). Usually unrelated.'; Look = 'Only look if nobody knows the program.' }
     @{ Rx = 'Software \|[^|]*debugger or network viewer';      Cat = 'Cheat or tool software'; Pri = 2; Meaning = 'A tool that shows what programs do on the inside (a debugger or network viewer) was used on this PC. Developers use these tools too.'; Look = 'Check the time of the last run; ask the player what it was used for.' }
     @{ Rx = 'Software \|[^|]*drive that is not connected';     Cat = 'USB / removable drives'; Pri = 2; Meaning = 'Windows remembers programs that were started from a drive that is not connected now, for example a USB stick that was pulled out.'; Look = 'Read the names and times; ask what was on the drive.' }
@@ -7124,6 +7165,10 @@ function Save-FinalPackage {
             Remove-Item -LiteralPath $global:UnpackedFolder -Recurse -Force -ErrorAction SilentlyContinue; $global:UnpackedFolder = $null
         } catch { Set-Collector 'Package step: end-of-match files' 'Failed' ('the files are still in {0}: {1}' -f $global:UnpackedFolder, $_.Exception.Message) }
     }
+    if ($global:Tier1Folder -and (Test-Path -LiteralPath $global:Tier1Folder)) {
+        try { Copy-Item -Path (Join-Path $global:Tier1Folder '*') -Destination $work -Recurse -Force -ErrorAction Stop; Remove-Item -LiteralPath $global:Tier1Folder -Recurse -Force -ErrorAction SilentlyContinue; $global:Tier1Folder = $null }
+        catch { Set-Collector 'Package step: Tier 1 files' 'Failed' ('the files are still in {0}: {1}' -f $global:Tier1Folder, $_.Exception.Message) }
+    }
     try { Invoke-StartSealRecheck $work } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)"; Set-Collector 'Package step: start seal check' 'Failed' $_.Exception.Message }; Mark-Phase 'start-seal recheck'
     # compared first: what it finds must be in every report. It used to run after the summary, the timeline and the web page were written.
     $diff = @('Tier 1: snapshot comparison is not used.')
@@ -7271,62 +7316,162 @@ Show-LoadingBar "  Initializing $($theme.Name) protocols" $theme.Accent
 Write-Host ""
 
 # =========================================================================
-# REQUIRED TOOL CHECK (MOSS / Autoruns)
+# AUTORUNS: everything that starts with Windows
+# Microsoft's command-line version of Autoruns writes the same list as the Autoruns window to a file. The script downloads it from Microsoft, checks
+# Microsoft's signature, runs it hidden with a time limit while the player does other steps, and deletes it again. Only when that fails does the
+# player open the Autoruns window and scroll through it on the recording, as before.
 # =========================================================================
-$searchDirs = @(Get-UserFolders @('Desktop', 'Downloads')) + @("$env:ProgramFiles", "${env:ProgramFiles(x86)}")
+$global:AutorunsUrl = 'https://live.sysinternals.com/autorunsc64.exe'
+$global:AutorunsWindowUrl = 'https://live.sysinternals.com/autoruns64.exe'
+$global:SysinternalsKey = 'HKCU:\Software\Sysinternals'
 
-$requiredTools = @(
-    @{
-        Name  = "Autoruns"
-        Url   = "https://live.sysinternals.com/autoruns.exe"
-        Note  = "run as Administrator"
-        Probe = { Find-Exe @("autoruns64.exe", "autoruns.exe") $searchDirs }
-    }
-)
+# '' when the file carries a valid signature from Microsoft, otherwise the reason why it may not be used
+function Get-MicrosoftFileProblem([string]$Path) {
+    try { $s = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop } catch { return ('its signature could not be read: ' + $_.Exception.Message) }
+    if ([string]$s.Status -ne 'Valid') { return ('its signature is {0}, not Valid' -f $s.Status) }
+    $cn = [string](Get-CertName ([string]$s.SignerCertificate.Subject))
+    if ($cn -ne 'Microsoft Corporation') { return ('it is signed by "{0}", not by Microsoft Corporation' -f $cn) }
+    return ''
+}
+# Downloads one Microsoft tool and keeps it open for reading, so that nothing can put another file in its place between the check and the start.
+function Get-SysinternalsTool([string]$Url, [string]$Folder, [scriptblock]$Downloader = $null, [scriptblock]$Checker = $null) {
+    $exe = Join-Path $Folder (($Url -split '/')[-1])
+    if ($Downloader) { $final = [string](& $Downloader $Url $exe) } else { $final = [string](Save-RobloxDownload -Url $Url -Path $exe -TimeoutSeconds 90 -StallSeconds 20 -MaxBytes 30MB) }
+    $u = [uri]$final
+    if ($u.Scheme -ne 'https' -or $u.Host -notmatch '(^|\.)(sysinternals|microsoft)\.com$') { throw ('the download came from {0}, which is not a Microsoft address' -f $u.Host) }
+    $hold = [System.IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    $why = $(if ($Checker) { [string](& $Checker $exe) } else { Get-MicrosoftFileProblem $exe })
+    if ($why) { $hold.Dispose(); throw ('the downloaded file was not used: ' + $why) }
+    return [PSCustomObject]@{ Path = $exe; Hold = $hold; Sha256 = [string](Get-FileSha $exe -OwnArtifact) }
+}
+function Get-SysinternalsMarks { try { return @(Get-ChildItem -LiteralPath $global:SysinternalsKey -ErrorAction Stop | ForEach-Object { $_.PSChildName }) } catch { return @() } }
 
-function Invoke-ToolCheck {
-    Section "Required Software Check"
-    foreach ($tool in $requiredTools) {
-        $detected = & $tool.Probe
-        if ($detected) {
-            Write-Host ("  {0,-14} found" -f $tool.Name) -ForegroundColor Green
-            continue
-        }
-        # Not found: no question. The download opens straight away and the script waits for the file.
-        Write-Banner @(("DOWNLOAD {0}" -f $tool.Name.ToUpper()), 'Your browser is opening the download now.', '1. If the browser warns about the file, choose Keep (or Keep anyway).', '2. Wait for the download to finish. Do NOT open it yet.', 'This window carries on by itself when the file is found.', ("If your browser did not open, go to: {0}" -f $tool.Url)) 'Yellow'
-        try { Start-Process $tool.Url -ErrorAction Stop } catch { Write-Host ("  The browser did not open. Copy this link into your browser: {0}" -f $tool.Url) -ForegroundColor Red }
-        $found = $null
-        for ($i = 0; $i -lt 40 -and -not $found; $i++) { Start-Sleep -Seconds 3; $found = & $tool.Probe }
-        $tries = 0
-        while (-not $found -and $tries -lt 3) {
-            $tries++
-            [void](Read-Host ("  {0} has not been found yet. When the download has finished, press Enter" -f $tool.Name))
-            $found = & $tool.Probe
-        }
-        if ($found) { Write-Host ("  {0,-14} found" -f $tool.Name) -ForegroundColor Green }
-        else {
-            Write-Host ("  {0} was not found. Open your Downloads folder and make sure the file is there, then carry on." -f $tool.Name) -ForegroundColor Red
-            Add-Note ("{0} was not found after the download step." -f $tool.Name)
-        }
+function Start-AutorunsList([scriptblock]$Downloader = $null, [scriptblock]$Checker = $null) {
+    $r = [PSCustomObject]@{ Why = ''; Folder = ''; Hold = $null; Proc = $null; Out = ''; Started = (Get-Date); Marks = @(Get-SysinternalsMarks); HadKey = [bool](Test-Path -LiteralPath $global:SysinternalsKey) }
+    $global:AutorunsRun = $r
+    try {
+        $r.Folder = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('RecAutoruns_{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'), $PID)) -Force -ErrorAction Stop).FullName
+        $tool = Get-SysinternalsTool $global:AutorunsUrl $r.Folder $Downloader $Checker
+        $r.Hold = $tool.Hold; $r.Out = Join-Path $r.Folder 'list.csv'
+        # all kinds of entries, all users, with signatures, fingerprints and UTC times. Nothing is sent to VirusTotal.
+        $r.Proc = Start-Process -FilePath $tool.Path -ArgumentList '-accepteula -nobanner -a * -c -h -s -t *' -RedirectStandardOutput $r.Out -RedirectStandardError (Join-Path $r.Folder 'messages.txt') -WindowStyle Hidden -PassThru -ErrorAction Stop
+        $null = $r.Proc.Handle
+        try { $r.Proc.PriorityClass = 'BelowNormal' } catch {}
+        Add-Custody 'Microsoft Autoruns (command-line version) downloaded, checked and started by the script' ('{0}; sha256 {1}; signed by Microsoft Corporation' -f $global:AutorunsUrl, $tool.Sha256)
+        return $true
+    } catch {
+        $r.Why = $_.Exception.Message
+        Add-Custody 'Microsoft Autoruns was not run by the script' $r.Why
+        Stop-AutorunsList; return $false
     }
 }
-
+# Windows programs write redirected text in two different ways; the first bytes tell which one it is.
+function Read-ToolText([string]$Path) {
+    $b = [System.IO.File]::ReadAllBytes($Path)
+    if ($b.Length -ge 2 -and $b[0] -eq 0xFF -and $b[1] -eq 0xFE) { return [System.Text.Encoding]::Unicode.GetString($b, 2, $b.Length - 2) }
+    if ($b.Length -ge 4 -and $b[0] -ne 0 -and $b[1] -eq 0 -and $b[3] -eq 0) { return [System.Text.Encoding]::Unicode.GetString($b) }
+    return [System.Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF)
+}
+# Waits for the list and takes it over. $false = the player shows the window instead.
+function Receive-AutorunsList([int]$MaxSeconds = 420) {
+    $r = $global:AutorunsRun
+    if (-not $r -or -not $r.Proc) { return $false }
+    try {
+        if (-not $r.Proc.HasExited) { Write-Host '  Autoruns is still making its list. This can take a few minutes. Please wait...' -ForegroundColor Gray }
+        while (-not $r.Proc.HasExited -and ((Get-Date) - $r.Started).TotalSeconds -lt $MaxSeconds) { [void]$r.Proc.WaitForExit(1000) }
+        if (-not $r.Proc.HasExited) { throw ('it did not finish within {0} minutes' -f [int]($MaxSeconds / 60)) }
+        $text = Read-ToolText $r.Out
+        $rows = @(($text -split '\r?\n') | Where-Object { $_.Trim() } | ConvertFrom-Csv)
+        # every Windows has hundreds of these entries, so a very short list is an error message or a run that was broken off
+        if ($rows.Count -lt 30) { throw ('its list has only {0} line(s), so it is not complete' -f $rows.Count) }
+        if (@($rows[0].PSObject.Properties | Where-Object { $_.Name -match '(?i)image path' }).Count -eq 0) { throw 'its list does not have the columns it should have' }
+        $global:AutorunsText = $text; $global:AutorunsRows = $rows.Count
+        $global:AutorunsUnsigned = @($rows | Where-Object { [string]$_.'Image Path' -and [string]$_.'Image Path' -notmatch '(?i)^file not found' -and ([string]$_.Signer -match '(?i)^\(not verified\)' -or -not [string]$_.Signer) })
+        return $true
+    } catch { $r.Why = $_.Exception.Message; Add-Custody 'The Autoruns list could not be used' $r.Why; return $false }
+    finally { Stop-AutorunsList }
+}
+# Ends the script's own copy of Autoruns, deletes it, and takes away the "licence accepted" mark if this run made it. Safe to call more than once.
+function Stop-AutorunsList {
+    $r = $global:AutorunsRun; if (-not $r) { return }
+    try { if ($r.Proc -and -not $r.Proc.HasExited) { $r.Proc.Kill(); [void]$r.Proc.WaitForExit(5000) } } catch {}
+    try { if ($r.Hold) { $r.Hold.Dispose(); $r.Hold = $null } } catch {}
+    if ($r.Folder -and (Split-Path -Leaf $r.Folder) -like 'RecAutoruns_*') {
+        for ($i = 0; $i -lt 5 -and (Test-Path -LiteralPath $r.Folder); $i++) { try { Remove-Item -LiteralPath $r.Folder -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 400 } }
+    }
+    foreach ($m in @(Get-SysinternalsMarks | Where-Object { $_ -match '(?i)^autoruns' -and @($r.Marks) -notcontains $_ })) { try { Remove-Item -LiteralPath (Join-Path $global:SysinternalsKey $m) -Recurse -Force -ErrorAction Stop } catch {} }
+    if (-not $r.HadKey -and (Test-Path -LiteralPath $global:SysinternalsKey) -and @(Get-SysinternalsMarks).Count -eq 0) { try { Remove-Item -LiteralPath $global:SysinternalsKey -Force -ErrorAction Stop } catch {} }
+}
+# The Autoruns window, for the recording: a copy that is already on the PC, a new one from Microsoft, or (last) the browser. '' = none.
+function Get-AutorunsWindow {
+    foreach ($dir in @(Get-UserFolders @('Desktop', 'Downloads'))) {
+        foreach ($n in @('autoruns64.exe', 'autoruns.exe')) { $p = Join-Path $dir $n; if ((Test-Path -LiteralPath $p -PathType Leaf) -and -not (Get-MicrosoftFileProblem $p)) { return $p } }
+    }
+    try {
+        $f = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('RecAutoruns_window_{0}' -f $PID)) -Force -ErrorAction Stop).FullName
+        $t = Get-SysinternalsTool $global:AutorunsWindowUrl $f; $t.Hold.Dispose(); return $t.Path
+    } catch { Add-Note ('The Autoruns window could not be downloaded by the script: ' + $_.Exception.Message) }
+    Write-Banner @('DOWNLOAD AUTORUNS', 'Your browser is opening the download now.', '1. If the browser warns about the file, choose Keep (or Keep anyway).', '2. Wait for the download to finish. Do NOT open it yet.', ('If your browser did not open, go to: {0}' -f $global:AutorunsWindowUrl)) 'Yellow'
+    if (-not (Start-AsPlayer -Target $global:AutorunsWindowUrl)) { Write-Host ('  The browser did not open. Copy this link into your browser: {0}' -f $global:AutorunsWindowUrl) -ForegroundColor Red }
+    for ($try = 1; $try -le 3; $try++) {
+        [void](Read-Enter '  When the download has finished, press Enter')
+        foreach ($dir in @(Get-UserFolders @('Downloads', 'Desktop'))) {
+            foreach ($p in @(Get-ChildItem -LiteralPath $dir -Filter 'autoruns*.exe' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) { $why = Get-MicrosoftFileProblem $p.FullName; if (-not $why) { return $p.FullName }; Write-Host ('  {0} is not used: {1}' -f $p.Name, $why) -ForegroundColor Yellow }
+        }
+        Write-Host '  Autoruns was not found in your Downloads folder yet.' -ForegroundColor Red
+    }
+    Add-Note 'Autoruns was not found after the download step.'
+    return ''
+}
+function Invoke-ToolCheck {
+    if (Test-OnCamera 'Autoruns') { return }   # staff want the window on the recording; it is opened at that step
+    Section "Start-up list (Microsoft Autoruns)"
+    Write-Host '  The script downloads Microsoft Autoruns and runs it for you. You do not have to do anything.' -ForegroundColor Gray
+    if (Start-AutorunsList) { Write-Host '  Autoruns is running in the background.' -ForegroundColor Green }
+    else { Write-Host ('  That did not work ({0}). You will open Autoruns yourself later.' -f $global:AutorunsRun.Why) -ForegroundColor Yellow }
+}
 # =========================================================================
 # GUIDED PREREQUISITES
 # =========================================================================
+# A launcher keeps its flags, its changed game files and its logs in its own folder. They are copied to the evidence folder before the folder is deleted;
+# the list names every file with its size and date. A launcher whose files cannot be saved is not deleted.
+function Save-LauncherEvidence([string]$Name, [string]$Folder, [long]$Budget = 20MB) {
+    try {
+        $dest = Join-Path (Get-AcFolder) ('LAUNCHER-{0}-{1}' -f $Name, (Get-Date).ToString('yyyy-MM-dd_HH-mm-ss'))
+        $dest = [string](New-Item -ItemType Directory -Path $dest -Force -ErrorAction Stop).FullName
+        $root = Get-LongFolder $Folder; $listErr = @()
+        $all = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable listErr)
+        # the launcher's own copy of the game is large and is not evidence of its own, apart from the flag file inside it
+        $rows = @($all | ForEach-Object { [PSCustomObject]@{ File = (Get-NameInFolder $root $_.FullName); Bytes = $_.Length; Modified = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); Kept = ''; Sha256 = '' } })
+        $n = 0
+        for ($i = 0; $i -lt $all.Count; $i++) {
+            $f = $all[$i]; $rel = [string]$rows[$i].File
+            if ($rel -match '(?i)^Versions[\\/]' -and $rel -notmatch '(?i)ClientSettings') { continue }
+            if ($f.Extension -notmatch '(?i)^\.(json|txt|log|xml|ini|lua|config|toml)$' -and $rel -notmatch '(?i)^Modifications[\\/]') { continue }
+            if ($Budget -le 0) { $rows[$i].Kept = 'not copied (the size limit was reached)'; continue }
+            $n++; $c = Copy-EvidenceFile $f (Join-Path $dest ('{0}_{1}' -f $n, ($f.Name -replace '^(.{0,100}).*?(\.[^.]{1,8})?$', '$1$2'))) ([math]::Min($Budget, 5MB))
+            $rows[$i].Kept = $c.Kept; $rows[$i].Sha256 = $(if ($c.Sha256) { $c.Sha256 } else { $c.SourceSha256 })
+            if ($c.Copy) { $rows[$i].Kept = ('{0} as {1}' -f $c.Kept, (Split-Path $c.Copy -Leaf)); $Budget -= (Get-Item -LiteralPath $c.Copy).Length }
+        }
+        $rows | Export-Csv -LiteralPath (Join-Path $dest 'files.csv') -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        Add-Custody 'Launcher files saved before removal' ('{0}: {1} file(s) listed, {2} copied to {3}{4}' -f $Name, $all.Count, $n, $dest, $(if (@($listErr).Count) { '; {0} folder(s) could not be listed' -f @($listErr).Count } else { '' }))
+        return ''
+    } catch { Add-Custody 'Launcher files could NOT be saved' ('{0}: {1}' -f $Name, $_.Exception.Message); return [string]$_.Exception.Message }
+}
 function Remove-RobloxStrap($names) {
     # Kill strap + Roblox, then delete strap folder, uninstall entry and shortcuts.
     foreach ($n in $names) {
         Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
-    Get-Process RobloxPlayerBeta, RobloxPlayerLauncher, RobloxCrashHandler -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    [void](Stop-RobloxGame)
     Start-Sleep -Seconds 2
 
     $allGone = $true
     foreach ($n in $names) {
         $dir = Join-Path $env:LOCALAPPDATA $n
         if (Test-Path -LiteralPath $dir) {
+            $why = Save-LauncherEvidence $n $dir
+            if ($why) { Write-Host "    Its files could not be saved for staff, so nothing was deleted: $why" -ForegroundColor Red; $allGone = $false; continue }
             # only the exact launcher folder is deleted, and never a folder that is a link
             $rm = Remove-FolderSafely -Path $dir -ExpectedPath (Join-Path $env:LOCALAPPDATA $n)
             if ($rm.Ok) { Write-Host "    Deleted: $dir" -ForegroundColor Green }
@@ -7335,8 +7480,8 @@ function Remove-RobloxStrap($names) {
         $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$n"
         if (Test-Path $key) { Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue }
         foreach ($d in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", [Environment]::GetFolderPath('Desktop'))) {
-            if (Test-Path $d) {
-                Get-ChildItem -Path $d -Filter "$n*.lnk" -Recurse -ErrorAction SilentlyContinue |
+            if ($d -and (Test-Path -LiteralPath $d)) {
+                Get-ChildItem -LiteralPath $d -Filter "$n*.lnk" -Recurse -ErrorAction SilentlyContinue |
                     Remove-Item -Force -ErrorAction SilentlyContinue
             }
         }
@@ -7459,102 +7604,79 @@ function Set-RobloxFpsCap([string]$Path, [int]$Fps) {
     } catch { return $false }
 }
 function Invoke-FpsUncap {
-    Section "FPS Uncap"
+    Section "FPS limit"
     if (-not $global:AllowSystemChanges) {
         Write-Host "Skipped - read-only mode (this step edits a Roblox settings file and closes Roblox). Change the FPS cap yourself in Roblox if you need to." -ForegroundColor Gray
         Add-Custody 'FPS-uncap step skipped (read-only mode)'
         return
     }
-    [void](Request-SystemChange 'Close Roblox and edit GlobalBasicSettings_13.xml (FPS cap)' (Join-Path $env:LOCALAPPDATA 'Roblox\GlobalBasicSettings_13.xml'))
     $settingsPath = Join-Path $env:LOCALAPPDATA "Roblox\GlobalBasicSettings_13.xml"
+    $change = { param($n) [void](Request-SystemChange 'Close Roblox and edit GlobalBasicSettings_13.xml (FPS limit)' ('{0} -> {1}' -f $settingsPath, $n)); [void](Stop-RobloxPrograms); return [bool](Set-RobloxFpsCap $settingsPath $n) }
 
-    # the reinstall reset the player's own FPS limit; put it back without asking
-    if ($null -ne $global:OldRobloxFpsCap -and [int]$global:OldRobloxFpsCap -gt 0) {
-        [void](Stop-RobloxPrograms)
-        if (Set-RobloxFpsCap $settingsPath ([int]$global:OldRobloxFpsCap)) { Add-Custody 'Roblox FPS limit put back' ([string]$global:OldRobloxFpsCap); Write-Host "Your old FPS limit ($global:OldRobloxFpsCap) was put back." -ForegroundColor Green; return }
-        Write-Host "Your old FPS limit ($global:OldRobloxFpsCap) could not be put back by the script. You can set it below." -ForegroundColor Yellow
+    # The reinstall reset the player's own FPS limit; it is put back without asking. A player who had no limit of their own is not asked either.
+    if ($null -ne $global:OldRobloxFpsCap) {
+        $old = [int]$global:OldRobloxFpsCap
+        if ($old -le 0) { Write-Host "You had no FPS limit of your own, so nothing was changed. You can change it in Roblox's own settings." -ForegroundColor Gray; return }
+        if (& $change $old) { Add-Custody 'Roblox FPS limit put back' ([string]$old); Write-Host "Your old FPS limit ($old) was put back." -ForegroundColor Green; return }
+        Write-Host "Your old FPS limit ($old) could not be put back by the script. You can set it below." -ForegroundColor Yellow
     }
 
-    $ans = $null
-    while ($ans -notmatch '^\s*(y|yes|n|no)\s*$') { $ans = Read-Host "Do you want an FPS limit above 240? Type YES or NO" }
-    if ($ans -match '^\s*n') { Write-Host "Skipped. Your FPS limit was not changed." -ForegroundColor Gray; return }
-
-    # Roblox rewrites this file on exit, so it must be closed while we edit.
-    Get-Process RobloxPlayerBeta, RobloxPlayerLauncher, RobloxCrashHandler -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-
-    $fps = $null
-    while ($null -eq $fps) {
-        $raw = (Read-Host "Enter your FPS cap (whole number above 240), or just press Enter to edit it yourself in Notepad").Trim()
-        if (-not $raw) { break }
-        if ($raw -match '^\d{3,5}$' -and [int]$raw -gt 240) { $fps = [int]$raw }
-        else { Write-Host "  Enter a whole number above 240 (e.g. 360), or leave blank for Notepad." -ForegroundColor Yellow }
+    while ($true) {
+        $raw = ([string](Read-Enter "Do you want an FPS limit above 240? Type the number (for example 360), or press Enter to skip")).Trim()
+        if (-not $raw -or $raw -match '^(n|no)$') { Write-Host "Skipped. Your FPS limit was not changed." -ForegroundColor Gray; return }
+        if ($raw -match '^\d{3,5}$' -and [int]$raw -gt 240) { break }
+        Write-Host "  Type a whole number above 240 (for example 360), or press Enter to skip." -ForegroundColor Yellow
     }
+    if (& $change ([int]$raw)) { Write-Host "FPS limit set to $raw." -ForegroundColor Green }
+    else { Write-Host "The script could not set it. After your game has opened you can change it in Roblox: Esc > Settings > Maximum Frame Rate." -ForegroundColor Yellow; Add-Note 'The Roblox FPS limit could not be set by the script.' }
+}
 
-    # A clean reinstall may not have generated the file yet - create it from the default template.
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
-    if (-not (Test-Path -LiteralPath $settingsPath)) {
-        try {
-            New-Item -ItemType Directory -Path (Split-Path $settingsPath) -Force | Out-Null
-            [System.IO.File]::WriteAllText($settingsPath, ($RobloxSettingsTemplate -replace "`r?`n", "`r`n"), $utf8)
-            Write-Host "Settings file didn't exist yet - created it from the default template." -ForegroundColor DarkYellow
-        } catch {
-            Write-Host "Could not create $settingsPath : $($_.Exception.Message)" -ForegroundColor Red
-            return
-        }
+# $true = the taskbar hides itself, $false = it stays on the screen, $null = not known
+function Get-TaskbarHides {
+    if ($global:NativeOk) { try { return [bool]([RecNative]::TaskbarHides() -eq 1) } catch {} }
+    try {
+        $b = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3' -ErrorAction Stop).Settings
+        if ($b -is [byte[]] -and $b.Length -ge 9) { return [bool]($b[8] -band 1) }
+    } catch {}
+    return $null
+}
+# The taskbar has to be on the recording all the time. A taskbar that hides itself used to be noticed only when staff watched the video.
+function Assert-TaskbarVisible {
+    for ($try = 1; $try -le 4; $try++) {
+        $h = Get-TaskbarHides
+        if ($null -eq $h) { Write-Host '      Make sure your taskbar is always visible (the script could not read that setting).' -ForegroundColor Yellow; Add-Note 'Set-up: the script could not read whether the taskbar hides itself.'; return }
+        if (-not $h) { Write-Host '      Taskbar always visible: confirmed.' -ForegroundColor Green; return }
+        if ($try -eq 4) { break }
+        Write-Host '      Your taskbar hides itself. It must stay visible on the whole recording.' -ForegroundColor Red
+        Write-Host '      Right-click the taskbar > Taskbar settings > Taskbar behaviors > turn OFF "Automatically hide the taskbar".' -ForegroundColor Yellow
+        [void](Read-Enter '      When it is off, press Enter to CHECK AGAIN')
     }
-
-    if ($null -ne $fps) {
-        $ok = $false
-        try {
-            $xml = [System.IO.File]::ReadAllText($settingsPath)
-            $pattern = '(<int name="FramerateCap">)-?\d+(</int>)'
-            if ($xml -match $pattern) {
-                $new = [regex]::Replace($xml, $pattern, ('${1}' + $fps + '${2}'))
-                [System.IO.File]::WriteAllText($settingsPath, $new, $utf8)
-                $check = [System.IO.File]::ReadAllText($settingsPath)
-                if ($check -match ('<int name="FramerateCap">' + $fps + '</int>')) { $ok = $true }
-            }
-        } catch {}
-        if ($ok) {
-            Write-Host "FramerateCap set to $fps in GlobalBasicSettings_13.xml." -ForegroundColor Green
-            return
-        }
-        Write-Host "Couldn't edit the file automatically - opening it in Notepad instead." -ForegroundColor Yellow
-    }
-
-    Write-Host "Change  <int name=`"FramerateCap`">-1</int>  to your value, save, then close Notepad." -ForegroundColor $theme.Accent
-    Start-Process notepad.exe -ArgumentList ('"' + $settingsPath + '"') -Wait
+    Write-Host '      The taskbar still hides itself. Staff will see this.' -ForegroundColor Red
+    Add-Note 'Set-up: the taskbar was still set to hide itself, so it may be missing on the recording.'
+}
+function Show-RecordingRules {
+    Write-Host " Your recording must meet ALL of these:" -ForegroundColor $theme.Accent
+    Write-Host "  1. Started   : BEFORE you typed the command. The recording must show the command." -ForegroundColor White
+    Write-Host "  2. Quality   : 1920x1080 (1080p) MIN  |  60 FPS MIN  |  5000 kbps MIN" -ForegroundColor White
+    Write-Host "  3. Capture   : DISPLAY CAPTURE (full screen) only - no Game/Window/App Capture" -ForegroundColor White
+    Write-Host "  4. Audio     : desktop audio captured (the script opens the sound mixer page so you can look)" -ForegroundColor White
+    if ($tier -eq '3') { Write-Host "  5. Phone rec : started BEFORE powering on the PC, landscape, keyboard/mouse/monitor in frame" -ForegroundColor White }
+    Write-Host "  Below the quality values = automatic re-record. The script cannot see your recorder, so check it yourself." -ForegroundColor Red
 }
 
 function Invoke-Prerequisites {
-    Section "Prerequisites"
-    Write-Host " Your recording must meet ALL of these:" -ForegroundColor $theme.Accent
-    Write-Host ""
-    Write-Host "  1. Quality   : 1920x1080 (1080p) MIN  |  60 FPS MIN  |  5000 kbps MIN" -ForegroundColor White
-    Write-Host "  2. Capture   : DISPLAY CAPTURE (full screen) only - no Game/Window/App Capture" -ForegroundColor White
-    Write-Host "  3. Taskbar   : visible the whole time (no auto-hide)" -ForegroundColor White
-    Write-Host "  4. Audio     : desktop audio captured (Sound mixer options opened for you)" -ForegroundColor White
-    Write-Host "  5. Displays  : ONE display only (checked automatically)" -ForegroundColor White
-    Write-Host "  6. Roblox    : official Roblox ONLY - straps are BANNED (Fishstrap, Bloxstrap, Voidstrap, etc.)" -ForegroundColor White
-    if ($tier -eq '3') {
-        Write-Host "  7. Phone rec : started BEFORE powering on the PC, landscape, keyboard/mouse/monitor in frame" -ForegroundColor White
-    }
-    Write-Host ""
-    Write-Host "  Below the quality values = automatic re-record." -ForegroundColor Red
-    Write-Host ""
-
+    Section "Checking your PC"
     try { Start-Process "ms-settings:apps-volume" } catch {}
 
-    # Automatic: single display, then Memory Integrity status
-    Write-Host "  Checking displays..." -ForegroundColor Gray
+    # Everything that would spoil the run is looked at here, before Roblox is deleted and before anything is closed. The protections and the Store app
+    # used to be looked at after the reinstall, so a player lost ten minutes before hearing that the PC has to be restarted.
+    Write-Host "  Checking screens, desktops and taskbar..." -ForegroundColor Gray
     Assert-SingleDisplay
     Assert-SingleDesktop
+    Assert-TaskbarVisible
     Test-SecurityRules 'at set-up'
-    $miLine = (Get-SystemStateLines | Where-Object { $_ -like 'Memory Integrity*' } | Select-Object -First 1)
-    if ($miLine -match 'NOT RUNNING') { Write-Host "  $miLine  <- required to be ON (enable it and restart your PC BEFORE recording)" -ForegroundColor Red }
-    elseif ($miLine) { Write-Host "  $miLine" -ForegroundColor Green }
+    Step-CoreIsolation
+    if (-not (Assert-NoStoreRoblox)) { Add-Custody 'Run stopped: Microsoft Store Roblox was not removed'; $global:AbortRun = $true; return }
 
     # Automatic: Roblox straps
     $strapNames = @(Get-ThirdPartyLauncherNames)
@@ -7574,13 +7696,13 @@ function Invoke-Prerequisites {
     if ($strapsFound.Count -gt 0) {
         Write-Host ""
         Write-Host "  Unsupported Roblox launcher found: $($strapsFound -join '; ')" -ForegroundColor Red
-        Write-Host "  Only Roblox from roblox.com is allowed. Remove the launcher below, then install Roblox again." -ForegroundColor Gray
+        Write-Host "  Launchers are BANNED. Only Roblox from roblox.com is allowed." -ForegroundColor Gray
         if (-not $global:AllowSystemChanges) {
             if ((Invoke-StrapManualRemoval $strapNames $strapsFound) -eq 'abort') { Stop-SessionGuard; $global:AbortRun = $true; return }
         } else {
             Write-Host "  You must remove it to continue. Roblox will then be installed again." -ForegroundColor Red
             $del = $null
-            while ($del -notmatch '^\s*(y|yes|n|no)\s*$') { $del = Read-Host "  Let the script remove it now? Type YES or NO" }
+            while ($del -notmatch '^\s*(y|yes|n|no)\s*$') { $del = Read-Enter "  Let the script remove it now? Type YES or NO" }
             if ($del -match '^\s*n') {
                 Stop-SessionGuard
                 Write-Host "Remove the launcher, then run the script again. Nothing else was changed." -ForegroundColor Cyan
@@ -7593,7 +7715,7 @@ function Invoke-Prerequisites {
             $removedOk = $true
             if ($targets.Count -gt 0) {
                 [void](Request-SystemChange 'Close and delete Roblox strap (process stop, folder delete, uninstall key, shortcuts)' ($targets -join ', '))
-                Write-Host "  Removing strap..." -ForegroundColor Cyan
+                Write-Host "  Saving what the launcher's own files show, then removing it..." -ForegroundColor Cyan
                 $removedOk = [bool](Remove-RobloxStrap $targets)
             }
             $check = Test-LauncherRemoval
@@ -7603,7 +7725,7 @@ function Invoke-Prerequisites {
                 Write-Host "  Strap removed and the removal was verified." -ForegroundColor Green
             } else {
                 Stop-SessionGuard
-                $why = $(if ($check.Why) { $check.Why } else { 'a launcher folder could not be deleted' })
+                $why = $(if ($check.Why) { $check.Why } else { 'a launcher folder could not be saved or deleted' })
                 Add-Custody 'Launcher removal not verified' $why
                 Write-Host ("  Removal is not verified ({0}). Remove it manually, then run the script again." -f $why) -ForegroundColor Red
                 $global:AbortRun = $true
@@ -7612,16 +7734,6 @@ function Invoke-Prerequisites {
         }
     } elseif ($lookErrors.Count -eq 0) {
         Write-Host "  No confirmed Roblox strap detected." -ForegroundColor Green
-    }
-
-    Write-Host ""
-    $go = $null
-    while ($go -notmatch '^\s*(y|yes|n|no)\s*$') { $go = Read-Host "  Do you meet ALL of these? Type YES or NO" }
-    if ($go -match '^\s*n') {
-        Stop-SessionGuard
-        Write-Host "Fix the items in the list. Then run the script again." -ForegroundColor Cyan
-        $global:AbortRun = $true
-        return
     }
     Show-DisplayAlertIfAny
 }
@@ -7678,8 +7790,15 @@ function Invoke-CloseNonEssential {
     Invoke-AllScans 'PRE-CLEANUP'
     $appsBefore = Get-AllowedAppState
 
-    $procs = @(Get-ProcTable | Sort-Object Name, PID)
+    $procs = @(Get-ProcTable -Fresh | Sort-Object Name, PID)
     $selfPid = $PID
+    # this script's own program is always in a list that was read properly
+    if (@($procs | Where-Object { [int]$_.PID -eq $selfPid }).Count -eq 0) {
+        Set-Collector 'Process list at the cleanup step' 'Failed' 'the list of running programs could not be read, so no program was looked at or closed'
+        Write-Host "The list of running programs could not be read, so nothing was closed. Keep recording and tell staff." -ForegroundColor Red
+        $global:CloseLog = @(); $global:CleanupFailed = $true
+        return
+    }
 
     # --- duplicate instances ---
     $global:DuplicateReport = @()
@@ -7709,11 +7828,29 @@ function Invoke-CloseNonEssential {
         $ancestors[$par] = $true; $walk = $par; $steps++
     }
     $closableShells = '(?i)^(cmd|powershell|pwsh|wscript|cscript|mshta|bash|wsl)(\.exe)?$'
+    # Closing a recorder ends the recording, and with it the run; closing a screen reader leaves some players without their PC. Programs of known makers of
+    # both, with that maker's valid signature, keep running and are named for staff.
+    $keepTools = '(?i)^(medal.*|bandicam.*|bdcam.*|streamlabs.*|xsplit.*|elgato.*|camtasia.*|snagit.*|fraps(64)?|sharex|nvda.*|jaws|jfw|zoomtext.*|tobii.*|eyegaze.*)$'
     foreach ($p in $procs) {
-        $v = Get-ProcVerdict $p.Name $p.Path
-        $sig = Get-SigInfo $p.Path
+        $v = Get-ProcVerdict $p.Name $p.Path $p.PID
+        $sig = Get-SigInfo $v.Path
         $spareIt = $v.Spare
         if ($spareIt -and $p.Name -match $closableShells -and -not $ancestors.ContainsKey([int]$p.PID)) { $spareIt = $false }
+        if (-not $spareIt -and $v.Path -and (Get-BaseName $v.Path) -match $keepTools -and (Get-RecognisedTool $v $p.Name $v.Path)) {
+            $spareIt = $true; $v.Reason = 'recording or accessibility program with a valid signature of its maker (' + $v.Signer + ')'
+            Write-Host ("Kept open: {0} (recording or accessibility program)" -f $p.Name) -ForegroundColor Gray
+            Add-Note ('{0} was kept open at the cleanup step: {1}' -f $p.Name, $v.Reason)
+        }
+        # the window this script runs in: closing it would end the script half way, with nothing put back
+        if (-not $spareIt -and $p.PID -ne $selfPid -and $ancestors.ContainsKey([int]$p.PID)) {
+            $spareIt = $true
+            if (-not $v.Verified) { Add-Finding 'CHECK' 'Software' 'A program with no verified identity was left running at the cleanup step' ("{0} (process number {1}) {2}: the script was started from it, so it could not be closed :: {3}" -f $p.Name, $p.PID, $v.Path, $v.Reason) }
+            $v.Reason = 'the script was started from this program; ' + $v.Reason
+        }
+        # a name alone proves nothing. Two Windows programs live in a protected area where no file can be seen, even by an administrator.
+        if ($spareIt -and $v.Unreadable -and $v.Class -eq 'Windows' -and $p.Name -notmatch '(?i)^(lsaiso|ngciso)(\.exe)?$' -and (Get-Process -Id $p.PID -ErrorAction SilentlyContinue)) {
+            Add-Finding 'CHECK' 'Software' 'A program with the name of a Windows program could not be examined at the cleanup step' ("{0} (process number {1}): Windows does not show which file it runs, so only its name is known. It was left running." -f $p.Name, $p.PID)
+        }
         if ($p.PID -eq $selfPid -or $spareIt) {
             $global:ExcludedReport += [PSCustomObject]@{ Name = $p.Name; PID = $p.PID; Path = $p.Path; SizeMB = Get-SizeMB $p.Path
                 Signature = $sig.Status; Publisher = $sig.Publisher
@@ -7763,7 +7900,9 @@ function Invoke-CloseNonEssential {
         if (-not $p.Path) { $reason += 'path unavailable' }
 
         $status = 'Unknown'
-        if (-not (Get-Process -Id $p.PID -ErrorAction SilentlyContinue)) { $status = 'Closed (already exited)' }
+        # Windows gives the number of a program that has ended to a new one, so the start time has to fit too
+        $live = Get-Process -Id $p.PID -ErrorAction SilentlyContinue; $liveAt = $null; try { if ($live) { $liveAt = $live.StartTime } } catch {}
+        if (-not $live -or ($liveAt -and $p.Created -and [math]::Abs(($liveAt - [datetime]$p.Created).TotalSeconds) -gt 3)) { $status = 'Closed (already exited)' }
         elseif (-not $global:AllowSystemChanges) { $status = 'Left running (read-only mode)' }
         elseif ($v.Mismatch) { $status = 'Left running (not what its name claims; flagged for staff)' }
         elseif (-not $servicesRead -or $servicePids.ContainsKey([int]$p.PID)) { $status = 'Left running (Windows service)' }
@@ -7842,16 +7981,6 @@ function Get-EffectiveScanMode {
     switch ([string]$tier) { '3' { return 'Deep' } '2' { return 'Enhanced' } default { return 'Standard' } }
 }
 
-function Get-ScanModeLines([string]$mode) {
-    $defs = @(
-        @('Standard', 'Your tier''s normal checks, plus a 3-day Windows event correlation after the match.'),
-        @('Enhanced', 'Standard, plus a 7-day event correlation and a cross-check of process lists (hidden or misnamed processes) before cleanup and after the match.'),
-        @('Deep', 'Enhanced, plus a 14-day event correlation and a background check for screen-reading and input-automation capability.')
-    )
-    $out = @()
-    foreach ($d in $defs) { $out += ("  {0} {1,-9} {2}" -f $(if ($d[0] -eq $mode) { '>>' } else { '  ' }), $d[0], $d[1]) }
-    return $out
-}
 
 # ---------- collection record: each entry carries UTC + local time and the fingerprint of the entry before it ----------
 # EntryHash = SHA-256 of  Seq|TimeUtc|Action|Detail|PrevHash  (UTF-8). Editing, removing or re-ordering any entry
@@ -7914,7 +8043,7 @@ function Invoke-StrapManualRemoval($strapNames, $found) {
     Write-Host "  On camera: close the launcher, uninstall it, and delete its folder." -ForegroundColor Yellow
     for ($try = 1; $try -le 3; $try++) {
         $ans = Read-Host "  When it is removed, press Enter to CHECK AGAIN. Or type CANCEL to stop"
-        if ($ans -match '^\s*(n|cancel)') { Add-Custody 'Player stopped the run at the launcher step'; return 'abort' }
+        if ($ans -match '^\s*(n|no|cancel|stop)\s*$') { Add-Custody 'Player stopped the run at the launcher step'; return 'abort' }
         $check = Test-LauncherRemoval
         if ($check.Verified) {
             Write-Host "  Re-check: no confirmed launcher found." -ForegroundColor Green
@@ -15858,7 +15987,7 @@ function Show-ReopenWarning {
     } else {
         Write-Host "     - DISCORD APP" -ForegroundColor White
         Write-Host "     - TASK MANAGER" -ForegroundColor White
-        Write-Host "   Nothing else. Not even a browser." -ForegroundColor Red
+        Write-Host "   Nothing else. Not even a browser, Steam or music." -ForegroundColor Red
     }
     # What is already running, so an allowed app is not launched a second time by mistake.
     $st = $global:AppStateAfter
@@ -16065,6 +16194,16 @@ function Invoke-StartCollection {
         Get-MonitorNames
         "Virtual desktop count: $(Get-VirtualDesktopCount)"
     }
+    if ($global:AutorunsText) {
+        [System.IO.File]::WriteAllText((Join-Path $dir '26_autoruns.csv'), $global:AutorunsText, (New-Object System.Text.UTF8Encoding($true)))
+        Save-Text $dir '26_autoruns_without_verified_signature' {
+            'Entries from 26_autoruns.csv whose file has no verified signature. Many normal programs are on this list; it only makes the long list shorter for staff.'
+            ''
+            $global:AutorunsUnsigned | Format-List 'Entry Location', Entry, Enabled, Description, Signer, Company, 'Image Path', 'Launch String', 'SHA-256', Time
+        }
+    }
+    $devRows = @($global:DevicesAtStart); if ($devRows.Count -eq 0) { try { $devRows = @(Get-DeviceRows) } catch { Add-Note ('The device list at the start could not be saved: ' + $_.Exception.Message) } }
+    Save-Csv $dir '29_devices_at_start' $devRows
     $copyLog = @()
     $copyLog += Copy-ArtifactDir 'Prefetch (start)' "$env:WINDIR\Prefetch" (Join-Path $dir 'artifacts\start\Prefetch')
     $copyLog += Copy-ArtifactDir 'Recent items (start)' "$env:APPDATA\Microsoft\Windows\Recent" (Join-Path $dir 'artifacts\start\Recent')
@@ -16087,12 +16226,9 @@ function Invoke-StartCollection {
     Write-Host "  SHOW THIS ON CAMERA NOW (it proves the start-of-match files cannot be changed during the match):" -ForegroundColor Yellow
     Write-Host "    Start-of-match fingerprint (SHA-256): $global:StartSealHash" -ForegroundColor White
     Write-Host ""
-    [void](Read-Host "  When this code is on your recording, press Enter to CONTINUE")
+    [void](Read-Enter "  When this code is on your recording, press Enter to CONTINUE")
     Write-Host ""
-    Write-Host "  >>> START-OF-MATCH FILES SAVED - YOU MAY NOW START PLAYING <<<" -ForegroundColor Green
-    Write-Host "  Leave this window open until the match is over." -ForegroundColor Red
-    Write-Host "  Reminder: only reopen $(if ($tier -eq '2') { 'DISCORD APP, BROWSER and TASK MANAGER' } else { 'DISCORD APP and TASK MANAGER' }) - anything else = automatic fail." -ForegroundColor Red
-    Write-Host ""
+    Write-Host "  Start-of-match files saved. One last look at your PC - do NOT start playing yet." -ForegroundColor Yellow
 }
 
 # One line of "fsutil usn readjournal ... csv". Only its numbers are used: the words in it are translated, and the time is written the way the player's
@@ -16191,6 +16327,9 @@ function Invoke-EndCollection {
     Set-Content -LiteralPath (Join-Path $dir '22_usn_journal_since_session.txt') -Encoding UTF8 -Value (@('Program and script files created, deleted and renamed since the script started, as NTFS recorded it.', 'The journal stores file names only, not folders.', '') + @($usnRows | ForEach-Object { '{0} | {1} | {2}' -f $_.TimeText, $_.Name, $_.What }))
     $both = @(Get-ShortLivedFiles $usnRows)
     if ($both.Count -gt 0) { Add-Finding 'CHECK' 'Software' 'Program or script files were created and deleted during the match (NTFS journal; names only)' ("{0} name(s): {1}. Full list in 22_usn_journal_since_session.txt" -f $both.Count, (($both | Select-Object -First 25) -join ', ')) }
+    Save-Csv $dir '28_programs_at_end' @(Get-ProgramRows)
+    $devRows = @(); try { $devRows = @(Get-DeviceRows) } catch { Add-Note ('The device list at the end could not be saved: ' + $_.Exception.Message) }
+    Save-Csv $dir '29_devices_at_end' $devRows
     Save-Csv $dir '00_HARDWARE_INVENTORY' @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match '^(PCI|USB|HID|DISPLAY|BTH)' } | Select-Object Class, FriendlyName, Status, Manufacturer, InstanceId)
 
     # checks that were held while Roblox was open only start now, so they get longer before they are stopped
@@ -16875,6 +17014,7 @@ function Get-FinalOutcomeLines {
     $L = @(Format-FinalOutcome (Get-CurrentFinalOutcome))
     if (-not $global:FullChecks -and $L.Count -gt 0) { $L[0] = [string]$L[0] + '   (L1: limited checks)' }
     if (-not $global:FullChecks) { $L += '   Scope      : Tier 1 does not run the process, module, memory, access, startup, network, overlay or tamper scans. The outcome says nothing about those areas.' }
+    if ($global:RunCode) { $L += ('   Run code   : {0}   (the recording must show the same code at the start and at the end)' -f $global:RunCode) }
     return @($L)
 }
 # (Show-FinalOutcome was removed on purpose: the result is not shown in the PowerShell window.)
@@ -16893,7 +17033,8 @@ $global:ThirdPartyLaunchers = @(
     @{ Name = 'Bloxstrap';  Product = 'Bloxstrap';  Exe = 'Bloxstrap.exe' },
     @{ Name = 'Fishstrap';  Product = 'Fishstrap';  Exe = 'Fishstrap.exe' },
     @{ Name = 'Voidstrap';  Product = 'Voidstrap';  Exe = 'Voidstrap.exe' },
-    @{ Name = 'Froststrap'; Product = 'Froststrap'; Exe = 'Froststrap.exe' }
+    @{ Name = 'Froststrap'; Product = 'Froststrap'; Exe = 'Froststrap.exe' },
+    @{ Name = 'Corestrap';  Product = 'Corestrap';  Exe = 'Corestrap.exe' }
 )
 function Get-ThirdPartyLauncherNames { return @($global:ThirdPartyLaunchers | ForEach-Object { $_.Name }) }
 
@@ -17799,11 +17940,22 @@ function Write-Banner($lines, $color = 'Yellow') {
     Write-Host ('#' * 70) -ForegroundColor $color
 }
 # Does not continue while Roblox is running. There is no skip.
+function Stop-RobloxGame {
+    $procs = @(Get-Process -Name 'RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler' -ErrorAction SilentlyContinue)
+    if ($procs.Count -gt 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+    return $procs.Count
+}
+# Does not continue while Roblox is running. The script closes the game itself; the player only has to when that does not work. There is no skip.
 function Wait-RobloxClosed([string]$why) {
     if (-not (Test-RobloxRunning -Fresh)) { return }
+    if ($global:AllowSystemChanges) {
+        Write-Host '  Roblox is open. The script is closing it...' -ForegroundColor Cyan
+        [void](Stop-RobloxGame)
+        if (-not (Test-RobloxRunning -Fresh)) { Write-Host ('  Roblox is closed. ' + $why) -ForegroundColor Green; Add-Custody 'Roblox closed by the script' $why; return }
+    }
     Write-Banner @('CLOSE ROBLOX NOW.', $why) 'Red'
     while (Test-RobloxRunning -Fresh) {
-        [void](Read-Host 'When Roblox is closed, press Enter to CONTINUE')
+        [void](Read-Enter 'When Roblox is closed, press Enter to CONTINUE (or type STOP to end this run)')
         if (Test-RobloxRunning -Fresh) { Write-Host 'Roblox is still running. In Task Manager, find Roblox, right-click it and choose End task.' -ForegroundColor Red }
     }
     Add-Custody 'Roblox confirmed closed' $why
@@ -17812,11 +17964,11 @@ function Wait-RobloxClosed([string]$why) {
 function Wait-RobloxOpen {
     $tries = 0
     while ($true) {
-        [void](Read-Host 'When your game has loaded, press Enter to CONTINUE')
+        [void](Read-Enter 'When your game has loaded, press Enter to CONTINUE')
         if (Test-RobloxRunning -Fresh) { Add-Custody 'Roblox confirmed open at match start' ('after {0} attempt(s)' -f ($tries + 1)); return }
         $tries++
         Add-Custody 'Roblox was not detected as open when the player continued' ('attempt {0}' -f $tries)
-        Write-Banner @('ROBLOX IS NOT OPEN.', 'Open Roblox and join your game now. The run cannot continue without it, and this cannot be skipped.', 'If Roblox is open and this keeps appearing, keep recording and tell staff.') 'Red'
+        Write-Banner @('ROBLOX IS NOT OPEN.', 'Open Roblox and join your game now. The run cannot continue without it, and this cannot be skipped.', 'If Roblox is open and this keeps appearing, keep recording and tell staff. To end this run, type STOP.') 'Red'
     }
 }
 # After a camera step: was the tool open, and was it on screen long enough to read? One reminder, then recorded. Never blocks.
@@ -17826,7 +17978,7 @@ function Test-ViewerStep([string]$what, [string]$process, [datetime]$since) {
     if (-not $open -or $secs -lt 5) {
         Write-Host ("{0} {1}. Show it on your recording for at least 5 seconds." -f $what, $(if (-not $open) { 'does not look open' } else { 'was only shown very briefly' })) -ForegroundColor Red
         $again = Get-Date
-        [void](Read-Host 'Then press Enter to CONTINUE (leave it open)')
+        [void](Read-Enter 'Then press Enter to CONTINUE (leave it open)')
         $open = [bool](& $look); $secs = ((Get-Date) - $again).TotalSeconds
     }
     $ok = ($open -and $secs -ge 5)
@@ -17843,40 +17995,78 @@ function Get-RobloxLinkProblem([string]$command, [string[]]$roots) {
     }
     return $command
 }
+# Every command Windows can run for a "Play" click or a Roblox link. A launcher can take over just one of the two link types, or only for this user.
 function Get-RobloxLinkCommand {
-    foreach ($k in @('HKCU:\Software\Classes\roblox-player\shell\open\command', 'HKLM:\Software\Classes\roblox-player\shell\open\command')) {
-        if (Test-Path -LiteralPath $k) { return [string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)' }
+    $out = @()
+    foreach ($r in @('HKCU:\Software\Classes', 'HKLM:\Software\Classes')) {
+        foreach ($s in @('roblox-player', 'roblox')) {
+            $k = '{0}\{1}\shell\open\command' -f $r, $s
+            if (Test-Path -LiteralPath $k) { $c = [string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)'; if ($c -and $out -notcontains $c) { $out += $c } }
+        }
     }
-    return ''
+    return @($out)
 }
 function Assert-OfficialRobloxLink {
     for ($try = 1; $try -le 3; $try++) {
-        try { $bad = Get-RobloxLinkProblem (Get-RobloxLinkCommand) @(Get-SupportedRobloxRoots) }
+        try { $cmds = @(Get-RobloxLinkCommand); $roots = @(Get-SupportedRobloxRoots); $bad = @($cmds | ForEach-Object { Get-RobloxLinkProblem $_ $roots } | Where-Object { $_ }) }
         catch { Set-Collector 'Roblox play-link check' 'Failed' $_.Exception.Message; return $true }
-        if (-not $bad) { return $true }
-        Write-Banner @('Windows opens Roblox with something that is NOT official Roblox:', $bad, 'Remove that launcher, then install Roblox from roblox.com.') 'Red'
-        Add-Finding 'CHECK' 'Set-up' 'The Roblox play link did not point to official Roblox (set-up problem, not proof of cheating)' $bad
-        if ($try -lt 3) { $a = Read-Host 'When it is fixed, press Enter to CHECK AGAIN. Or type CANCEL to stop'; if ($a -match '^\s*(n|cancel)') { return $false } }
+        if ($cmds.Count -eq 0) { Add-Note 'Windows has no program registered for Roblox links, so there was no link to check.' }
+        if ($bad.Count -eq 0) { return $true }
+        Write-Banner @('Windows opens Roblox with something that is NOT official Roblox:', ($bad -join ' and '), 'Remove that launcher, then install Roblox from roblox.com.') 'Red'
+        Add-Finding 'CHECK' 'Set-up' 'The Roblox play link did not point to official Roblox (set-up problem, not proof of cheating)' ($bad -join ' ; ')
+        if ($try -lt 3) { $a = Read-Host 'When it is fixed, press Enter to CHECK AGAIN. Or type CANCEL to stop'; if ($a -match '^\s*(n|no|cancel|stop)\s*$') { return $false } }
     }
     return $false
 }
 
 # Roblox from the Microsoft Store is not allowed
+# Windows removes a Store app in a few seconds, but it can also hang. It therefore runs apart from this window, with a time limit.
+function Remove-StoreApp([string]$FullName, [int]$TimeoutSeconds = 120) {
+    $ps = $null; $stuck = $false
+    try {
+        $ps = [powershell]::Create()
+        [void]$ps.AddScript({ param($n) $ProgressPreference = 'SilentlyContinue'; Remove-AppxPackage -Package $n -ErrorAction Stop }).AddArgument($FullName)
+        $h = $ps.BeginInvoke()
+        if (-not $h.AsyncWaitHandle.WaitOne($TimeoutSeconds * 1000)) { $stuck = $true; throw ('Windows did not finish within {0} seconds' -f $TimeoutSeconds) }
+        [void]$ps.EndInvoke($h)
+        return ''
+    } catch { return [string]$_.Exception.Message }
+    finally { if ($ps -and -not $stuck) { $ps.Dispose() } }
+}
 function Assert-NoStoreRoblox {
+    $flagged = $false
     for ($try = 1; $try -le 3; $try++) {
-        try { $found = @(Get-AppxPackage -Name 'ROBLOXCORPORATION.ROBLOX' -ErrorAction Stop) }
+        try { $found = @(Get-AppxPackage -Name 'ROBLOXCorporation.*' -ErrorAction Stop) }
         catch { Set-Collector 'Microsoft Store Roblox check' 'Failed' $_.Exception.Message; return $true }
         if ($found.Count -eq 0) { return $true }
-        Write-Banner @('Roblox from the Microsoft Store is installed. It is NOT allowed.', 'Uninstall it (Settings > Apps > Installed apps). Use Roblox from roblox.com only.') 'Red'
-        Add-Finding 'CHECK' 'Set-up' 'Microsoft Store Roblox was installed (set-up problem, not proof of cheating)' ([string]$found[0].PackageFullName)
-        if ($try -lt 3) { $a = Read-Host 'When it is uninstalled, press Enter to CHECK AGAIN. Or type CANCEL to stop'; if ($a -match '^\s*(n|cancel)') { return $false } }
+        Write-Banner @('Roblox from the Microsoft Store is installed. It is NOT allowed.', 'Use Roblox from roblox.com only. Your Roblox account is not affected.') 'Red'
+        if (-not $flagged) { $flagged = $true; Add-Finding 'CHECK' 'Set-up' 'Microsoft Store Roblox was installed (set-up problem, not proof of cheating)' ([string]$found[0].PackageFullName) }
+        if ($global:AllowSystemChanges -and $try -eq 1) {
+            $a = $null; while ($a -notmatch '^\s*(y|yes|n|no)\s*$') { $a = Read-Enter 'Let the script uninstall it now? Type YES or NO' }
+            if ($a -match '^\s*y') {
+                foreach ($p in $found) {
+                    [void](Request-SystemChange 'Uninstall Roblox from the Microsoft Store' ([string]$p.PackageFullName))
+                    $why = Remove-StoreApp ([string]$p.PackageFullName)
+                    if ($why) { Write-Host ('  It could not be uninstalled by the script: ' + $why) -ForegroundColor Red; Add-Custody 'Microsoft Store Roblox was not uninstalled' $why }
+                    else { Write-Host '  Uninstalled.' -ForegroundColor Green }
+                }
+                continue
+            }
+        }
+        if ($try -lt 3) { $a = Read-Host 'Uninstall it (Settings > Apps > Installed apps), then press Enter to CHECK AGAIN. Or type CANCEL to stop'; if ($a -match '^\s*(n|no|cancel|stop)\s*$') { return $false } }
     }
     return $false
 }
 function Get-RobloxPids { return @(Get-Process -Name RobloxPlayerBeta -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
 # True only if a game that was open at match start is still the one open now. A crash or a close means the whole run is restarted.
 function Test-SameRobloxSession($startPids) {
-    if (@($startPids).Count -eq 0) { return $true }   # nothing was detected at the start; that is recorded separately
+    if (@($startPids | Where-Object { $_ }).Count -eq 0) {
+        # no game at the start means that the game that was played was never looked at from the start
+        Set-Collector 'Roblox open for the whole match' 'Failed' 'Roblox was not open when the match window opened'
+        Add-Custody 'Roblox was not open when the match window opened' 'the run must be restarted'
+        $global:RunMustRestart = $true
+        return $false
+    }
     $now = @(Get-RobloxPids)
     if (@(@($startPids) | Where-Object { $now -contains $_ }).Count -gt 0) { return $true }
     Set-Collector 'Roblox open for the whole match' 'Partially Completed' 'the game open at match start had closed or been reopened when DONE was typed'
@@ -17899,14 +18089,47 @@ function Step-TrayIcons {
 }
 
 function Step-Autoruns {
+    if (-not (Test-OnCamera 'Autoruns')) {
+        if (Receive-AutorunsList) {
+            Write-Host ('  Autoruns: read by the script ({0} entries). Nothing to show.' -f $global:AutorunsRows) -ForegroundColor Green
+            Add-SilentCheck 'Autoruns' ('{0} entries listed, {1} of them without a verified signature' -f $global:AutorunsRows, @($global:AutorunsUnsigned).Count) 'the whole list is in 26_autoruns.csv in the start-of-match files'
+            return
+        }
+        Add-SilentCheck 'Autoruns' 'could not be listed by the script; shown on camera instead' $(if ($global:AutorunsRun) { [string]$global:AutorunsRun.Why } else { 'it was not started' })
+    }
+    Step-Autoruns-OnCamera
+}
+function Step-Autoruns-OnCamera {
     Section "Sysinternals Autoruns"
-    $exe = Find-Exe @("autoruns64.exe", "autoruns.exe") $searchDirs
-    if ($exe) { Start-Process $exe -Verb RunAs } else { Write-Host "Autoruns was not found. Open your Downloads folder, right-click autoruns.exe and choose Run as administrator." -ForegroundColor Red }
+    $exe = [string](Get-AutorunsWindow)
+    if ($exe) {
+        Add-Custody 'Autoruns window opened for the player' ('{0}; sha256 {1}' -f $exe, (Get-FileSha $exe -OwnArtifact))
+        try { Start-Process -FilePath $exe -ArgumentList '-accepteula' -ErrorAction Stop }
+        catch { Add-Note ('Autoruns could not be started: ' + $_.Exception.Message); Write-Host ('Autoruns did not start. Open this file yourself: {0}' -f $exe) -ForegroundColor Red }
+    } else { Write-Host "Autoruns was not found. Open your Downloads folder, right-click the Autoruns file and choose Run as administrator." -ForegroundColor Red }
     Write-Banner @('IN AUTORUNS:', '1. If a License Agreement window shows, click Agree.', '2. Stay on the Everything tab.', '3. Wait until the bottom-left says Ready.', '4. Scroll slowly from the top to the very bottom, so every row is on your recording.') 'Yellow'
     Pause-ForCamera "Show the whole Everything tab, top to bottom."
 }
 
-function Step-DeviceManager {
+# Every device Windows knows, also the ones that are not plugged in now (Device Manager calls those hidden).
+function Get-DeviceRows {
+    $rows = @(Get-PnpDevice -ErrorAction Stop | Sort-Object Class, FriendlyName | ForEach-Object {
+        [PSCustomObject]@{ Class = $_.Class; Name = $_.FriendlyName; PluggedIn = $(if ($_.Present) { 'yes' } else { 'no' }); Status = [string]$_.Status; Problem = [string]$_.Problem; Manufacturer = $_.Manufacturer; Id = $_.InstanceId } })
+    if ($rows.Count -eq 0) { throw 'Windows returned an empty device list' }
+    return $rows
+}
+function Step-DeviceManager([switch]$Repeat) {
+    $when = $(if ($Repeat) { 'end' } else { 'start' })
+    if (-not (Test-OnCamera 'DeviceManager')) {
+        $rows = @(); $why = ''; try { $rows = @(Get-DeviceRows) } catch { $why = $_.Exception.Message }
+        if ($rows.Count -gt 0) {
+            if (-not $Repeat) { $global:DevicesAtStart = $rows }
+            Write-Host ('  Device Manager: read by the script ({0} devices, hidden ones too). Nothing to show.' -f $rows.Count) -ForegroundColor Green
+            Add-SilentCheck ('Devices (' + $when + ')') ('{0} devices listed, {1} screens and display adapters plugged in' -f $rows.Count, @($rows | Where-Object { $_.Class -in @('Monitor', 'Display') -and $_.PluggedIn -eq 'yes' }).Count) ('the whole list is in 29_devices_at_{0}.csv' -f $when)
+            return
+        }
+        Add-SilentCheck ('Devices (' + $when + ')') 'could not be listed by the script; shown on camera instead' $why
+    }
     Section "Device Manager"
     Open-ViewerTool 'Device Manager' 'devmgmt.msc'
     $since = Get-Date
@@ -17926,6 +18149,7 @@ function Step-RegeditExclusions-OnCamera {
     if (Request-SystemChange 'Write the Regedit LastKey value so Registry Editor opens at the Defender exclusions' $regeditKey) {
         try {
             if (-not (Test-Path $regeditKey)) { New-Item -Path $regeditKey -Force | Out-Null }
+            if ($null -eq $global:RegeditLastKey) { $global:RegeditLastKey = [string](Get-ItemProperty -LiteralPath $regeditKey -ErrorAction SilentlyContinue).LastKey }
             Set-ItemProperty -Path $regeditKey -Name "LastKey" -Value "Computer\HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Defender\Exclusions" -Force
         } catch {}
     } else {
@@ -17939,6 +18163,10 @@ function Step-RegeditExclusions-OnCamera {
     $since = Get-Date
     Pause-ForCamera "In Registry Editor, show Windows Defender\Exclusions. Click each of the 5 folders under it."
     [void](Test-ViewerStep 'Registry Editor' 'regedit' $since)
+    # Registry Editor opens again where the player had left it
+    if ($null -ne $global:RegeditLastKey) {
+        try { if ($global:RegeditLastKey) { Set-ItemProperty -Path $regeditKey -Name 'LastKey' -Value $global:RegeditLastKey -Force -ErrorAction Stop } else { Remove-ItemProperty -Path $regeditKey -Name 'LastKey' -Force -ErrorAction Stop } } catch {}
+    }
 }
 
 function Step-Folders {
@@ -17948,19 +18176,19 @@ function Step-Folders {
     Pause-ForCamera "Two folders opened. In each one, scroll to the bottom and open every folder inside."
 }
 
-function Step-CoreIsolation-OnCamera {
+function Step-CoreIsolation-OnCamera([string[]]$Off = @()) {
     Section "Core Isolation / Memory Integrity"
     Open-ViewerTool 'Core isolation page' 'windowsdefender://coreisolation'
-    Write-Host "If a switch is greyed out or missing, you cannot skip it." -ForegroundColor Red
-    Write-Host "Stop recording. Turn it on. RESTART your PC. Start a NEW recording" -ForegroundColor Red
-    Write-Host "and run this script again." -ForegroundColor Red
+    foreach ($o in @($Off | Where-Object { $_ })) { Write-Host ("  NOT confirmed on: " + $o) -ForegroundColor Red }
+    Write-Host "If a switch is off, greyed out or missing, you cannot skip it: type STOP below and stop recording. Turn it on. RESTART your PC." -ForegroundColor Red
+    Write-Host "Start a NEW recording and run this script again. Nothing on your PC has been changed yet." -ForegroundColor Red
     Write-Host ""
-    Write-Host "Show ALL of the following on camera:" -ForegroundColor $theme.Header
+    Write-Host "If ALL of these are ON, show them on camera:" -ForegroundColor $theme.Header
     Confirm-MultiStep @(
         "Memory Integrity (Core Isolation) is ON.",
         "Kernel-Mode Hardware-enforced Stack Protection is ON.",
         "Microsoft Vulnerable Driver Blocklist is ON."
-    )
+    ) "When ALL of these are on your recording, press Enter to CONTINUE. If one is not on, type STOP"
 }
 
 function Step-Hotkeys {
@@ -17972,6 +18200,8 @@ function Step-UnnecessarySoftwareCheck {
     # Tier 1 only. Reminder - nothing to type.
     Section "Unnecessary Hotkey/Mouse Software"
     Write-Host "Close hotkey and mouse programs you do not need. If you keep one open, say why on camera." -ForegroundColor $theme.Accent
+    $run = @(); try { $run = @(Get-ProcTable | ForEach-Object { [string]$_.Name -replace '(?i)\.exe$', '' } | Where-Object { $_ -match $global:MacroRx } | Sort-Object -Unique) } catch {}
+    if ($run.Count -gt 0) { Write-Host ("  Running now: " + ($run -join ', ')) -ForegroundColor Yellow }
 }
 
 function Step-ProxyLock {
@@ -17989,44 +18219,77 @@ function Step-ProxyLock {
 
 function Step-JoinGame {
     Section "Join Game"
-    Write-Banner @('OPEN ROBLOX NOW and join your match. Do not start playing yet.', 'While it loads, press Windows + Tab and show it. Only ONE desktop is allowed.') 'Green'
+    Write-Banner @('OPEN ROBLOX NOW and join your match. Do not start playing yet.') 'Green'
     Wait-RobloxOpen
     Write-Host "Keep Roblox OPEN." -ForegroundColor Green
-    Show-DisplayAlertIfAny
+    Step-DesktopCheck -Start
 }
 
 function Step-DesktopCheck-OnCamera {
     Section "Desktop Check"
     Write-Host "Press Windows + Tab now and show it. Only ONE desktop is allowed." -ForegroundColor $theme.Accent
-    Read-Host "When it is on your recording, press Enter to CONTINUE"
+    [void](Read-Enter "When it is on your recording, press Enter to CONTINUE")
     Show-DisplayAlertIfAny
 }
 
-function Step-TaskManager([switch]$After) {
+function Step-TaskManager {
     Section "Task Manager"
     Open-ViewerTool 'Task Manager' 'taskmgr.exe'
-    if ($After) {
-        Write-Host "Task Manager is open again. Show it and scroll to the VERY BOTTOM." -ForegroundColor Yellow
-    } else {
-        Write-Host "  1. Right-click the word Name at the top. Turn on Process name AND Command line." -ForegroundColor White
-        Write-Host "  2. Make Command line wider until Disk and Network are off screen. Keep CPU and Memory visible." -ForegroundColor White
-        Write-Host "  3. Click View, then Expand all. Scroll to the VERY BOTTOM." -ForegroundColor White
-    }
+    Write-Host "  1. Right-click the word Name at the top. Turn on Process name AND Command line." -ForegroundColor White
+    Write-Host "  2. Make Command line wider until Disk and Network are off screen. Keep CPU and Memory visible." -ForegroundColor White
+    Write-Host "  3. Click View, then Expand all. Scroll to the VERY BOTTOM." -ForegroundColor White
     $since = Get-Date
     Pause-ForCamera "Show Task Manager set up like this."
     [void](Test-ViewerStep 'Task Manager' 'Taskmgr' $since)
 }
+# The one look at the running programs on the recording. Task Manager is Windows' own window, so staff can compare it with the script's list.
+function Step-ProgramsLook {
+    Section "Show your running programs"
+    Open-ViewerTool 'Task Manager' 'taskmgr.exe'
+    Write-Host "  1. In Task Manager, scroll slowly to the VERY BOTTOM. You do not have to change any columns." -ForegroundColor White
+    Write-Host "  2. Click the small arrow near the clock (Show hidden icons) and move your mouse over each icon." -ForegroundColor White
+    $since = Get-Date
+    Pause-ForCamera "Show both on your recording."
+    [void](Test-ViewerStep 'Task Manager' 'Taskmgr' $since)
+}
 
+# Every running program with its command line, as rows for a file
+function Get-ProgramRows {
+    return @(Get-ProcTable -Fresh | Sort-Object Name, PID | ForEach-Object { [PSCustomObject]@{ Name = $_.Name; PID = $_.PID; ParentPID = $_.PPID; Parent = $_.ParentName; Started = $(if ($_.Created) { ([datetime]$_.Created).ToString('yyyy-MM-dd HH:mm:ss') } else { '' }); SizeMB = (Get-SizeMB $_.Path); Path = $_.Path; CommandLine = $_.Cmd } })
+}
 function Step-PowerShellDump {
     Section "PowerShell Process/System Dump"
-    Get-CimInstance Win32_Process | Select-Object Name, ProcessId,
-        @{n='SizeMB';e={ Get-SizeMB $_.ExecutablePath }}, CommandLine | Format-Table -AutoSize
-    systeminfo | findstr /i "hyper os version page virtualization"
+    Get-ProgramRows | Select-Object Name, PID, SizeMB, CommandLine | Format-Table -AutoSize | Out-String -Width 400 | ForEach-Object { Write-Host $_ }
+    foreach ($l in @(Get-SystemStateLines)) { Write-Host $l }
     Write-Host "Show ALL of the following on camera:" -ForegroundColor $theme.Header
     Confirm-MultiStep @(
         "Scroll the program list above from top to bottom, then back up.",
-        "The system information lines above (Hyper-V and virtualization) are visible."
+        "The system information lines above are visible."
     )
+}
+# Tier 1 makes no start-of-match zip. What its players used to scroll through on camera (program list, system facts, Prefetch and Recent items) is saved
+# as files instead. Their fingerprints go into the custody log at once, and the files are packed with the reports.
+function Save-Tier1Files([string]$when) {
+    $w = $when.ToLower(); $step = 'Tier 1 files (' + $w + ')'
+    Write-Host ('  Saving the list of running programs and recent files (' + $w + ' of match)...') -ForegroundColor Gray
+    try {
+        if (-not $global:Tier1Folder) { $global:Tier1Folder = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('findings_t1_{0}_{1}' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'), $PID)) -Force -ErrorAction Stop).FullName }
+        $dir = $global:Tier1Folder; $old = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object { $_.FullName })
+        $rows = @(Get-ProgramRows)
+        if ($rows.Count -eq 0) { Add-Limit $step 'access' 'the list of running programs was empty' }
+        Save-Csv $dir $(if ($w -eq 'start') { '01_programs_at_start' } else { '28_programs_at_end' }) $rows
+        Save-Text $dir ('03_system_state_' + $w) { Get-SystemStateLines }
+        $n = $(if ($w -eq 'start') { 1 } else { 3 }); $log = @()
+        $log += Copy-ArtifactDir ('Prefetch (' + $w + ')') "$env:WINDIR\Prefetch" (Join-Path $dir ('artifacts\' + $w + '\Prefetch'))
+        $log += Copy-ArtifactDir ('Recent items (' + $w + ')') "$env:APPDATA\Microsoft\Windows\Recent" (Join-Path $dir ('artifacts\' + $w + '\Recent'))
+        $log | Set-Content -LiteralPath (Join-Path $dir ('27_raw_artifact_copy_log_' + $w + '.txt')) -Encoding UTF8
+        $side = $(if ($w -eq 'start') { 'before' } else { 'after' })
+        [void](Pack-EvidenceZip $dir ('artifacts\' + $w + '\Prefetch') ('{0}_PREFETCH_at_{1}.zip' -f $n, $when) ('Windows Prefetch folder (which programs ran), copied ' + $side + ' the match') "$env:WINDIR\Prefetch")
+        [void](Pack-EvidenceZip $dir ('artifacts\' + $w + '\Recent') ('{0}_RECENT_ITEMS_at_{1}.zip' -f ($n + 1), $when) ('Recent items (shortcuts to recently opened files), copied ' + $side + ' the match') "$env:APPDATA\Microsoft\Windows\Recent")
+        $new = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Force | Where-Object { $old -notcontains $_.FullName })
+        foreach ($f in @($new | Where-Object { $_.FullName -notmatch '\\artifacts\\' })) { Add-Custody ('Tier 1 file saved (' + $w + ')') ('{0}; sha256 {1}' -f $f.Name, (Get-FileSha $f.FullName -OwnArtifact)) }
+        if (-not $global:Collectors.Contains($step)) { Set-Collector $step 'Completed' ('{0} file(s)' -f $new.Count) }
+    } catch { Set-Collector $step 'Failed' $_.Exception.Message }
 }
 
 # =========================================================================
@@ -18064,34 +18327,58 @@ function Step-UAC([switch]$Repeat) {
     Step-UAC-OnCamera
 }
 
+# Memory Integrity and Stack Protection count only when Windows says that they are running (2 and 5 in its own list): the switch alone can be on while
+# the PC still has to be restarted. The driver blocklist has no "running" answer, so there the setting is what is known.
 function Get-CoreIsolationState {
     $build = 0; try { $build = [int][Environment]::OSVersion.Version.Build } catch {}
     $hvci = $null; try { $hvci = [int](Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name Enabled -ErrorAction Stop) } catch {}
-    $running = $null; try { $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop; $running = (@($dg.SecurityServicesRunning) -contains 2) } catch {}
+    $run = $null; try { $run = @(@(Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop)[0].SecurityServicesRunning | ForEach-Object { [int]$_ }) } catch {}
     $stack = $null; try { $stack = [int](Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\KernelShadowStacks' -Name Enabled -ErrorAction Stop) } catch {}
     $bl = $null; try { $bl = [int](Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config' -Name VulnerableDriverBlocklistEnable -ErrorAction Stop) } catch {}
-    $memOk = ($hvci -eq 1 -and $running -eq $true)
-    $stackOk = ($stack -eq 1)
+    return (Get-CoreIsolationVerdict $build $hvci $run $stack $bl)
+}
+# Pure function over the values, so it can be tested. $run = the numbers of the protections that are running, $null = Windows did not say.
+function Get-CoreIsolationVerdict([int]$build, $hvci, $run, $stack, $bl) {
+    $known = ($null -ne $run); $memRun = ($known -and @($run) -contains 2); $stackRun = ($known -and @($run) -contains 5)
+    $memOk = $memRun; $stackOk = ($stackRun -and $stack -ne 0)
     $blOk = ($bl -eq 1 -or ($null -eq $bl -and $build -ge 22621 -and $memOk))   # on by default from Windows 11 22H2 when no value is set
-    $txt = 'Memory integrity setting={0}, running={1}; Stack protection setting={2}; Driver blocklist setting={3}{4}' -f $(if ($null -eq $hvci) { 'not found' } else { $hvci }), $(if ($null -eq $running) { 'unknown' } else { $running }), $(if ($null -eq $stack) { 'not found' } else { $stack }), $(if ($null -eq $bl) { 'not set' } else { $bl }), $(if ($null -eq $bl -and $blOk) { ' (default on, Windows build ' + $build + ')' } else { '' })
-    return [PSCustomObject]@{ Ok = ($memOk -and $stackOk -and $blOk); Text = $txt }
+    $show = { param($x) if ($null -eq $x) { 'not found' } else { [string]$x } }; $yn = { param($x) if (-not $known) { 'unknown' } elseif ($x) { 'yes' } else { 'no' } }
+    $txt = 'Memory integrity setting={0}, running={1}; Stack protection setting={2}, running={3}; Driver blocklist setting={4}{5}' -f (& $show $hvci), (& $yn $memRun), (& $show $stack), (& $yn $stackRun), $(if ($null -eq $bl) { 'not set' } else { $bl }), $(if ($null -eq $bl -and $blOk) { ' (default on, Windows build ' + $build + ')' } else { '' })
+    $off = @()
+    if (-not $memOk) { $off += $(if (-not $known) { 'Memory Integrity (Windows did not say whether it is running)' } elseif ($hvci -eq 1) { 'Memory Integrity (switched on, but NOT running: restart your PC)' } else { 'Memory Integrity' }) }
+    if (-not $stackOk) { $off += $(if (-not $known) { 'Stack Protection (Windows did not say whether it is running)' } elseif ($stack -eq 1) { 'Kernel-Mode Hardware-enforced Stack Protection (switched on, but NOT running: restart your PC)' } else { 'Kernel-Mode Hardware-enforced Stack Protection' }) }
+    if (-not $blOk) { $off += 'Microsoft Vulnerable Driver Blocklist' }
+    return [PSCustomObject]@{ Ok = ($off.Count -eq 0); Text = $txt; Off = $off }
 }
 function Step-CoreIsolation {
     $st = Get-CoreIsolationState
     if ($st.Ok) { Write-Host '  Core isolation: read by the script (all three protections are on). Nothing to show.' -ForegroundColor Green; Add-SilentCheck 'Core isolation' 'all three protections on' $st.Text; return }
     Add-SilentCheck 'Core isolation' 'NOT confirmed on by the script; shown on camera instead' $st.Text
-    Step-CoreIsolation-OnCamera
+    Step-CoreIsolation-OnCamera @($st.Off)
 }
 
 function Get-DefenderExclusionState {
     $base = 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions'
     $ok = $true; $total = 0; $parts = @(); $names = @()
+    # exclusions can also be set as a policy. That key is missing on a normal PC, so a missing one is fine; one that cannot be read is not.
+    $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions'
+    try {
+        if (Test-Path -LiteralPath $pol) {
+            foreach ($k in @(Get-ChildItem -LiteralPath $pol -ErrorAction Stop)) {
+                foreach ($v in @($k.GetValueNames() | Where-Object { $_ })) { $total++; $names += ('policy {0}: {1}' -f $k.PSChildName, $v) }
+            }
+            $parts += ('policy {0}' -f $total)
+        }
+    } catch { $ok = $false; $parts += 'policy not readable' }
     foreach ($n in @('Extensions', 'IpAddresses', 'Paths', 'Processes', 'TemporaryPaths')) {
         try {
             $k = Get-Item -LiteralPath (Join-Path $base $n) -ErrorAction Stop
             $vals = @($k.GetValueNames() | Where-Object { $_ }); $subs = @($k.GetSubKeyNames())
             $c = $vals.Count + $subs.Count; $total += $c; $parts += ('{0} {1}' -f $n, $c)
             foreach ($v in @($vals + $subs)) { $names += ('{0}: {1}' -f $n, $v) }
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            # this kind of list does not exist on every Windows version; that only means something when the main key is there
+            if (Test-Path -LiteralPath $base) { $parts += ('{0} 0' -f $n) } else { $ok = $false; $parts += ('{0} not readable' -f $n) }
         } catch { $ok = $false; $parts += ('{0} not readable' -f $n) }
     }
     return [PSCustomObject]@{ Ok = $ok; Total = $total; Text = (($parts -join '; ') + $(if ($names.Count) { ' | ' + ($names -join ' | ') } else { '' })) }
@@ -18111,10 +18398,10 @@ function Step-RegeditExclusions([switch]$Repeat) {
     Step-RegeditExclusions-OnCamera
 }
 
-function Step-DesktopCheck {
-    $vd = $null; try { $vd = Get-VirtualDesktopCount } catch {}
-    if ($vd -eq 1) { Write-Host '  Virtual desktops: read by the script (one). Nothing to show.' -ForegroundColor Green; Add-SilentCheck 'Virtual desktops (end)' 'one desktop' 'read from the registry'; Show-DisplayAlertIfAny; return }
-    Add-SilentCheck 'Virtual desktops (end)' $(if ($null -eq $vd) { 'could not be counted; shown on camera instead' } else { "$vd desktops; shown on camera" }) ([string]$global:VDeskWhy)
+function Step-DesktopCheck([switch]$Start) {
+    $when = $(if ($Start) { 'start' } else { 'end' }); $vd = $null; try { $vd = Get-VirtualDesktopCount } catch {}
+    if ($vd -eq 1 -and -not (Test-OnCamera 'Desktops')) { Write-Host '  Virtual desktops: read by the script (one). Nothing to show.' -ForegroundColor Green; Add-SilentCheck ('Virtual desktops (' + $when + ')') 'one desktop' 'read from the registry'; Show-DisplayAlertIfAny; return }
+    Add-SilentCheck ('Virtual desktops (' + $when + ')') $(if ($null -eq $vd) { 'could not be counted; shown on camera instead' } else { "$vd desktop(s); shown on camera" }) ([string]$global:VDeskWhy)
     Step-DesktopCheck-OnCamera
 }
 
@@ -18126,24 +18413,27 @@ function Write-SilentChecksReport([string]$work) {
 }
 
 function Invoke-BeforeLaunching([switch]$Repeat) {
-    Step-TrayIcons
-    # Autoruns and the hotkey step cannot be done silently and are only needed once: at the start
+    if ($Repeat -and (Test-OnCamera 'TrayIcons')) { Step-TrayIcons }
+    # the start-up list and the hotkeys are only needed once: at the start
     if ($tier -in @('2','3') -and -not $Repeat) { Step-Autoruns }
-    if ($tier -eq '3') { Step-DeviceManager }
+    if ($tier -eq '3') { Step-DeviceManager -Repeat:$Repeat }
     Step-UAC -Repeat:$Repeat
     Step-RegeditExclusions -Repeat:$Repeat
-    if ($tier -in @('1','3')) { Step-Folders }
-    # at match end Memory Integrity is measured by the script, and the proxy step changes nothing new
-    if (-not $Repeat) { Step-CoreIsolation }
+    if (Test-OnCamera 'Folders') { Step-Folders }
     if ($tier -in @('2','3') -and -not $Repeat) { Step-Hotkeys }
     if ($tier -eq '1' -and -not $Repeat) { Step-UnnecessarySoftwareCheck }
     if (-not $Repeat) { Step-ProxyLock }
     if ($Repeat) { Step-DesktopCheck } else { Step-JoinGame }
 }
 
+# Tier 2 and 3 show their running programs once, after everything else has been closed (see the main run). Tier 1 closes nothing, so it shows them here.
 function Invoke-AfterLaunching([switch]$Repeat) {
-    Step-TaskManager
-    if ($tier -eq '1') { Step-PowerShellDump }
+    if ($tier -eq '1') {
+        Save-Tier1Files $(if ($Repeat) { 'END' } else { 'START' })
+        if (Test-OnCamera 'ProgramList') { Step-PowerShellDump }
+    }
+    if (Test-OnCamera 'TaskManager') { Step-TaskManager }
+    elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
 $global:BuildStamp = '12.3.4 build 2026-12-06a'
@@ -18158,12 +18448,36 @@ function New-UploadZip([string]$source = '', [string]$destFolder = '') {
     $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop | Where-Object { -not $global:SessionStart -or $_.LastWriteTime -ge $global:SessionStart })
     if ($files.Count -eq 0) { throw 'no files from this run were found' }
     $zip = Join-Path $destFolder ('AC-FINDINGS-{0}.zip' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    $z = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
-    try { foreach ($f in $files) { [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f.FullName, ($f.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'), $(if ($f.Extension -eq '.zip') { [System.IO.Compression.CompressionLevel]::NoCompression } else { [System.IO.Compression.CompressionLevel]::Fastest })) } }
-    finally { $z.Dispose() }
-    $z = [System.IO.Compression.ZipFile]::OpenRead($zip)
-    try { $n = $z.Entries.Count } finally { $z.Dispose() }
-    if ($n -ne $files.Count) { throw ('the ZIP holds {0} of {1} files' -f $n, $files.Count) }
+    # written under another name first: a ZIP that is only half finished must never lie on the Desktop under the name the player is told to send
+    $part = $zip + '.part'; $lost = @()
+    try {
+        $z = [System.IO.Compression.ZipFile]::Open($part, 'Create')
+        try {
+            foreach ($f in $files) {
+                $rel = $f.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'
+                $lvl = $(if ($f.Extension -eq '.zip') { [System.IO.Compression.CompressionLevel]::NoCompression } else { [System.IO.Compression.CompressionLevel]::Fastest })
+                for ($try = 1; ; $try++) {
+                    # another program (OneDrive, a virus scanner) may be busy with the file for a moment
+                    $in = $null
+                    try {
+                        $in = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+                        $e = $z.CreateEntry($rel, $lvl); try { $e.LastWriteTime = [DateTimeOffset]$f.LastWriteTime } catch {}
+                        $o = $e.Open(); try { $in.CopyTo($o) } finally { $o.Dispose() }
+                        break
+                    } catch {
+                        if ($in -or $try -ge 6) { if ($f.FullName -eq $global:FindingsZip -or $in) { throw }; $lost += ('{0}: {1}' -f $rel, $_.Exception.Message); break }
+                        Start-Sleep -Milliseconds 700
+                    } finally { if ($in) { $in.Dispose() } }
+                }
+            }
+            if ($lost.Count -gt 0) { $e = $z.CreateEntry('FILES-NOT-IN-THIS-ZIP.txt'); $w = New-Object System.IO.StreamWriter($e.Open()); try { $w.WriteLine('These files could not be read when this zip was made:'); foreach ($l in $lost) { $w.WriteLine($l) } } finally { $w.Dispose() } }
+        } finally { $z.Dispose() }
+        $z = [System.IO.Compression.ZipFile]::OpenRead($part)
+        try { $n = @($z.Entries | Where-Object { $_.FullName -ne 'FILES-NOT-IN-THIS-ZIP.txt' }).Count } finally { $z.Dispose() }
+        if ($n -ne ($files.Count - $lost.Count) -or $n -eq 0) { throw ('the ZIP holds {0} of {1} files' -f $n, $files.Count) }
+        [System.IO.File]::Move($part, $zip)
+    } catch { try { [System.IO.File]::Delete($part) } catch {}; throw }
+    if ($lost.Count -gt 0) { Write-Host ('  {0} file(s) could not be put into the ZIP. They are named inside it.' -f $lost.Count) -ForegroundColor Yellow; try { Add-Note ('Upload zip: {0} file(s) could not be read: {1}' -f $lost.Count, ($lost -join '; ')) } catch {} }
     try {
         $chk = Test-UploadZipContents $zip
         try { Add-Custody 'Upload zip check' $chk } catch {}
@@ -18178,9 +18492,6 @@ function New-UploadZip([string]$source = '', [string]$destFolder = '') {
 # =========================================================================
 Write-Host ""
 Write-Host "REC Rules build: $global:BuildStamp" -ForegroundColor Gray
-Write-Host "YOUR RECORDING MUST HAVE STARTED BEFORE YOU TYPED THE COMMAND, and must show it." -ForegroundColor Red
-Write-Host "If it did not: type NO below, start recording, then run the command again." -ForegroundColor Red
-Write-Host "This script cannot see your recorder. Check yourself that it is recording." -ForegroundColor Red
 Write-Host ""
 $deskOwner = Get-DesktopOwner; $mySid = ''; try { $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
 if (Test-WrongAccount $deskOwner $mySid) {
@@ -18189,7 +18500,10 @@ if (Test-WrongAccount $deskOwner $mySid) {
     return
 }
 if (-not $deskOwner) { Add-Note 'The account that owns the Windows desktop could not be read, so it was not compared with the account of this window.' }
-Write-Host "Make this window full screen now. Keep it full screen." -ForegroundColor $theme.Header
+$big = $false; if ($global:NativeOk) { try { $big = [bool][RecNative]::MaximizeConsole() } catch {} }
+if ($big) { Write-Host "Keep this window full screen." -ForegroundColor $theme.Header } else { Write-Host "Make this window full screen now. Keep it full screen." -ForegroundColor $theme.Header }
+Write-Host ""
+Show-RecordingRules
 if ($tier -in @('2','3') -and -not $global:AllowSystemChanges) {
     Write-Host ""
     Write-Host "READ-ONLY MODE: this script will NOT close programs, delete Roblox," -ForegroundColor $theme.Accent
@@ -18202,13 +18516,16 @@ if ($tier -in @('2','3') -and -not $global:AllowSystemChanges) {
     Write-Host "After you join your match, it will close programs you do not need." -ForegroundColor $theme.Accent
     Write-Host ""
     Write-Host "Save your work now. Unsaved work in other apps WILL be lost." -ForegroundColor Red
+    if (-not (Test-OnCamera 'Autoruns')) { Write-Host "The script also runs Microsoft Autoruns for you. By starting you accept Microsoft's licence for it: https://learn.microsoft.com/sysinternals/license-terms" -ForegroundColor Gray }
 } else {
     Write-Host ""
-    Write-Host "Tier 1 does not close your apps. It only reinstalls Roblox if a banned launcher was removed." -ForegroundColor $theme.Accent
+    Write-Host "Tier 1 closes Roblox, but not your other apps. It only reinstalls Roblox if a banned launcher was removed." -ForegroundColor $theme.Accent
+    if ($global:AllowSystemChanges) { Write-Host "During the match one Windows internet setting (the WinHTTP proxy) is locked. It is put back at the end." -ForegroundColor $theme.Accent }
 }
 Write-Host ""
-$confirm = Read-Host "Was the recording on when you typed the command? Type YES to start, or NO to stop"
-if ($confirm -notmatch '^[Yy]') {
+$confirm = $null
+while ($confirm -notmatch '^\s*(y|yes|n|no)\s*$') { $confirm = Read-Host "Was the recording on when you typed the command, and does it meet ALL the rules above? Type YES to start, or NO to stop" }
+if ($confirm -match '^\s*n') {
     Write-Host "Cancelled. Nothing was changed." -ForegroundColor Cyan
     Restore-PlayerWindow
     return
@@ -18218,6 +18535,11 @@ $global:FullChecks = ($tier -ne '1')
 $global:NormalFinish = $false; $global:PackageSealed = $false; $global:RunError = $null; $global:AbortRun = $false
 # everything from here on is inside the try, so that whatever is switched on is also switched off again when a step fails
 try {
+$global:RunCode = New-RunCode
+Write-Host ""
+Write-Host ("  RUN CODE: {0}     time: {1} UTC" -f $global:RunCode, (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor White
+Write-Host "  The same code is shown at the end and is in the report file. You can type STOP at any question to end the run safely." -ForegroundColor Gray
+try { Add-Custody 'Run code shown on the recording' $global:RunCode } catch {}
 try { Add-Custody 'Run started' ('tier ' + $tier + ', scan mode ' + (Get-EffectiveScanMode) + ', system changes ' + $(if ($global:AllowSystemChanges) { 'ALLOWED' } else { 'blocked (read-only)' })) } catch {}
 if ($PSCommandPath) { $global:RunMethod = "local file $PSCommandPath (sha256 $(Get-FileSha $PSCommandPath -OwnArtifact))" }
 else { $global:RunMethod = 'in memory (not a local file, e.g. irm | iex)' }
@@ -18234,9 +18556,9 @@ Start-BgForensic 'live sampler: CPU, GPU, processes, USB drives, clock, event lo
 Start-BgForensic 'download folders, browser history, Recycle Bin, hardware identity, input devices' 'origins'
 
     Clear-LeftoverProxyLock
-    if ($tier -in @('2','3')) { Invoke-ToolCheck }
     Invoke-Prerequisites
     if ($global:AbortRun) { return }
+    if ($tier -in @('2','3')) { Invoke-ToolCheck }
     Wait-RobloxClosed 'Keep it CLOSED until the script says OPEN ROBLOX.'
     if ($tier -in @('2','3')) {
         Invoke-RecorderSetup
@@ -18257,11 +18579,10 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
         Invoke-FpsUncap
         Section "Next: steps to do BEFORE you open your game."
     } else {
-        Write-Host "Tier 1: no reinstall needed. Check Roblox is installed, and close it." -ForegroundColor $theme.Accent
+        Write-Host "Tier 1: no reinstall needed." -ForegroundColor $theme.Accent
     }
 
-    Wait-RobloxClosed 'The installer may have opened it. Keep it CLOSED until the script says OPEN ROBLOX.'
-    if (-not (Assert-NoStoreRoblox)) { Add-Custody 'Run stopped: Microsoft Store Roblox was not removed'; $global:AbortRun = $true; return }
+    Wait-RobloxClosed 'Keep it CLOSED until the script says OPEN ROBLOX.'
     if (-not (Assert-OfficialRobloxLink)) { Add-Custody 'Run stopped: the Roblox play link is not official'; $global:AbortRun = $true; return }
 
     Invoke-BeforeLaunching
@@ -18270,13 +18591,21 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     if ($tier -in @('2','3')) {
         Invoke-CloseNonEssential
         Show-ReopenWarning
-        Step-TaskManager -After
+        Step-ProgramsLook
         Invoke-StartCollection
     } else {
         Invoke-AllScans 'TIER1-START'
         Write-Host "A locked report file will be saved when you finish." -ForegroundColor Gray
     }
+    # from here on the player may already be in the game, so this window steps back
+    try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
     Test-SecurityRules 'at the start of the match'
+    if (-not (Test-RobloxRunning -Fresh)) {
+        # it crashed or was closed while the start files were being saved. The game that is played has to be open from the start.
+        Add-Custody 'Roblox was closed before the match window opened' 'the player was asked to open it again'
+        Write-Banner @('ROBLOX HAS CLOSED.', 'Open it again and join your match. Do not start playing yet.') 'Red'
+        Wait-RobloxOpen
+    }
     $global:SnapStart = Get-Snapshot 'START'
     $global:MatchStart = Get-Date
     if ($global:SnapStart.VDesk -gt 1) { Add-Finding 'RULE' 'Desktop' 'More than one virtual desktop existed when the match started' "virtual desktops: $($global:SnapStart.VDesk)" $global:MatchStart }
@@ -18286,18 +18615,17 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     $global:RunMustRestart = $false; $global:MatchRobloxPids = @(Get-RobloxPids)
     $global:SamplerCtx.MatchStart = $global:MatchStart
     Add-TL 'MATCH' 'Match window opened (start-of-match snapshot taken)'
-    try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
     Start-MouseWatch
 
     Write-Host ""
-    if ($tier -eq '1') { Write-Host "=== SETUP COMPLETE - YOU MAY NOW PLAY YOUR MATCH ===" -ForegroundColor $theme.Header }
-    else { Write-Host "=== START-OF-MATCH FILES SAVED - KEEP PLAYING YOUR MATCH ===" -ForegroundColor $theme.Header }
+    Write-Host "=== SET-UP COMPLETE - YOU MAY NOW PLAY YOUR MATCH ===" -ForegroundColor $theme.Header
     Write-Host "Do NOT close this window. The checks stop if you close it." -ForegroundColor Red
+    if ($tier -ne '1') { Write-Host "Reminder: only reopen $(if ($tier -eq '2') { 'DISCORD APP, BROWSER and TASK MANAGER' } else { 'DISCORD APP and TASK MANAGER' }) - anything else = automatic fail." -ForegroundColor Red }
     Write-Banner @('PLAY YOUR MATCH. Keep Roblox open.', 'When the match is over: do NOT close Roblox yet. Come back here and type DONE.', 'If Roblox crashes or closes during the match, the whole run must be restarted.') 'Green'
 
     $ready = $null
     while ($ready -notmatch '^\s*done\s*$') {
-        $ready = Read-Host "When your match is completely over (Roblox still open), type DONE and press Enter"
+        $ready = Read-Enter "When your match is completely over (Roblox still open), type DONE and press Enter"
     }
 
     $global:MatchEnd = Get-Date
@@ -18312,7 +18640,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Stop-MouseWatch
     Section "After Match Is Finished"
     Write-Host "Checking the game first. Keep Roblox OPEN and wait. Do not close this window." -ForegroundColor Gray
-    if (-not (Test-SameRobloxSession $global:MatchRobloxPids)) { Add-InvalidReason 'Roblox was closed, crashed or reopened during the match (a different Roblox session was running at the end)'; Write-RestartNotice }
+    if (-not (Test-SameRobloxSession $global:MatchRobloxPids)) { Add-InvalidReason $(if (@($global:MatchRobloxPids | Where-Object { $_ }).Count -eq 0) { 'Roblox was not open when the match window opened, so the game was not checked from the start' } else { 'Roblox was closed, crashed or reopened during the match (a different Roblox session was running at the end)' }); Write-RestartNotice }
     if (-not (Test-RobloxRunning -Fresh)) {
         Write-Banner @('ROBLOX WAS NOT OPEN WHEN YOU TYPED DONE.', 'The game cannot be checked, so this run does not count.', 'Finish the steps, upload as usual and tell staff. Then START THE WHOLE RUN AGAIN with a NEW recording.') 'Red'
         Set-Collector 'Roblox checks at match end' 'Failed' 'Roblox was not open when DONE was typed'
@@ -18322,7 +18650,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Test-SecurityRules 'at the end of the match'
     Set-RuleChecked 'Display'; Set-RuleChecked 'Desktop'
     if ($global:Collectors.Contains('Display count at set-up')) { $global:RuleChecked.Remove('Display') }
-    if ($global:FullChecks) { Set-RuleChecked 'AllowedPrograms' }
+    if ($global:FullChecks -and -not $global:CleanupFailed) { Set-RuleChecked 'AllowedPrograms' }
     Add-Custody 'End-of-match scans started'
     Invoke-AllScans 'END-OF-MATCH'
     Wait-RobloxClosed 'The game checks are finished. Keep Roblox CLOSED until you stop recording.'
@@ -18367,6 +18695,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Write-Host "Findings sealed." -ForegroundColor Green
     Write-Host ""
     Write-Host "SHOW THESE CODES ON CAMERA (they show the files were not changed later):" -ForegroundColor Yellow
+    Write-Host ("  RUN CODE: {0}   (same code as at the start)     time: {1} UTC" -f $global:RunCode, (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor White
     if ($global:StartSealHash) { Write-Host "  Start-of-match fingerprint (SHA-256): $global:StartSealHash   (same value as shown before the match)" -ForegroundColor White }
     Write-Host "  Evidence zip fingerprint (SHA-256)  : $global:ZipHash" -ForegroundColor White
     Write-Host "  Seal file fingerprint (SHA-256)    : $global:SealHash" -ForegroundColor White
@@ -18378,12 +18707,14 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Section "Upload"
     $upload = $null; try { $upload = New-UploadZip } catch { Write-Host ("The upload ZIP could not be made: {0}" -f $_.Exception.Message) -ForegroundColor Red }
     if ($upload) {
-        Start-Process "explorer.exe" -ArgumentList ('/select,"{0}"' -f $upload)
+        $shown = $false; try { Start-Process "explorer.exe" -ArgumentList ('/select,"{0}"' -f $upload) -ErrorAction Stop; $shown = $true } catch {}
+        $copied = $false; try { Set-Clipboard -LiteralPath $upload -ErrorAction Stop; $copied = $true } catch {}
+        Write-Banner (@('SEND THIS ONE FILE: the AC-FINDINGS zip', ('    ' + (Split-Path $upload -Leaf)), ('It is {0}{1}.' -f (Get-AcPlace), $(if ($shown) { ' and is highlighted in the window that just opened' } else { '' }))) +
+            @($(if ($copied) { 'The file is already copied: click in the ow-submissions channel and press Ctrl+V. Or drag it in.' } else { 'Drag it into the ow-submissions channel.' })) +
+            @('Send ONLY this file. Do NOT send the AC-FINDINGS folder, a screenshot, or any other file.', 'Do not open, change or rename it. Keep recording.')) 'Green'
     } else {
-        Write-Host "The zip file could not be made. Right-click the AC-FINDINGS folder $(Get-AcPlace), choose Send to, then Compressed (zipped) folder. Send that zip file, not the folder." -ForegroundColor Red
+        Write-Banner @('MAKE THE ZIP FILE YOURSELF. The script could not do it.', ('1. Find the AC-FINDINGS folder. It is {0}.' -f (Get-AcPlace)), '2. Right-click it, choose Send to (or Compress to), then Compressed (zipped) folder.', '3. Send that zip file in the ow-submissions channel. Do NOT send the folder. Keep recording.') 'Yellow'
     }
-    $name = $(if ($upload) { Split-Path $upload -Leaf } else { 'AC-FINDINGS zip file' })
-    Write-Banner @('SEND THIS ONE FILE: the AC-FINDINGS zip', "    $name", ('It is {0} and is highlighted in the window that just opened.' -f (Get-AcPlace)), 'Drag it into the ow-submissions channel. Send ONLY this file.', 'Do NOT send the AC-FINDINGS folder, a screenshot, or any other file.', 'Do not open, change or rename it. Keep recording.') 'Green'
     Read-Host "When the zip file is uploaded, press Enter to CONTINUE"
     $videos = $(if ($tier -eq '3') { 'BOTH recordings (screen AND phone)' } else { 'your recording' })
     Write-Banner @('STEP 1: stop recording.', "STEP 2: upload $videos to YouTube and set it to UNLISTED.", 'STEP 3: post the YouTube link(s) in the ow-submissions channel.', 'You are finished when the AC-FINDINGS zip file AND the link(s) are in ow-submissions.') 'Green'
@@ -18393,10 +18724,15 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
 catch {
     $global:RunError = $_
     Write-Host ""
-    if ($global:PackageSealed) { Write-Host "SOMETHING WENT WRONG after your report file was saved. It is in the AC-FINDINGS folder." -ForegroundColor Red }
-    else { Write-Host "SOMETHING WENT WRONG. The check did not finish." -ForegroundColor Red }
-    Write-Host ("Error: {0}" -f $_.Exception.Message) -ForegroundColor Red
-    Write-Host "Keep recording and tell staff." -ForegroundColor Yellow
+    if ([string]$_.Exception.Message -eq $global:StoppedByPlayer) {
+        $global:AbortRun = $true
+        Write-Host "You typed STOP. The run ends here and your settings are put back now. This run does not count." -ForegroundColor Yellow
+    } else {
+        if ($global:PackageSealed) { Write-Host "SOMETHING WENT WRONG after your report file was saved. It is in the AC-FINDINGS folder." -ForegroundColor Red }
+        else { Write-Host "SOMETHING WENT WRONG. The check did not finish." -ForegroundColor Red }
+        Write-Host ("Error: {0}" -f $_.Exception.Message) -ForegroundColor Red
+        Write-Host "Keep recording and tell staff." -ForegroundColor Yellow
+    }
 }
 finally {
     # Always put the player's PC back the way it was, even if the script stops early.
@@ -18410,6 +18746,11 @@ finally {
     try { if (-not (Restore-ProxyBaseline)) { Write-Host "Your proxy setting was NOT put back. Ask staff. They can run:  netsh winhttp reset proxy" -ForegroundColor Red } } catch {}
     try { if (-not (Restore-ProcessAudit)) { Write-Host "A Windows audit setting was NOT put back. Ask staff to check it." -ForegroundColor Red } } catch {}
     try { Stop-EtwTraceQuiet } catch {}
+    try { Stop-AutorunsList } catch {}
+    # files of a run that stopped before they were packed go into the zip for staff as well
+    foreach ($wf in @($global:Tier1Folder, $global:UnpackedFolder | Where-Object { $_ })) {
+        try { if (Test-Path -LiteralPath $wf) { $to = Join-Path (Get-AcFolder) ('NOT-PACKED-' + (Split-Path $wf -Leaf)); Copy-Item -LiteralPath $wf -Destination $to -Recurse -Force -ErrorAction Stop; foreach ($cf in @(Get-ChildItem -LiteralPath $to -Recurse -File -Force)) { try { $cf.LastWriteTime = Get-Date } catch {} }; Remove-Item -LiteralPath $wf -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
+    }
     # written last, so that any clean-up failure above is in it
     try { if (-not $global:NormalFinish -and -not $global:PackageSealed) { Write-StoppedRunReport $global:RunError } } catch { Write-Host ("The stop report could not be saved: {0}" -f $_.Exception.Message) -ForegroundColor Red }
     # a stopped run still ends with ONE zip file to send, never a folder

@@ -195,11 +195,12 @@ T executed launcher 'read-only route continues once removal is verified on a lat
 # set-up step with everything around the launcher logic stubbed
 function Use-SetupStubs {
     Set-Item function:script:Start-Process {}; Set-Item function:script:Assert-SingleDisplay {}; Set-Item function:script:Test-SecurityRules {}; Set-Item function:script:Get-SystemStateLines { @() }
+    foreach ($n in 'Assert-SingleDesktop', 'Assert-TaskbarVisible', 'Step-CoreIsolation') { Set-Item "function:script:$n" {} }; Set-Item function:script:Assert-NoStoreRoblox { $true }
     $script:tier = '2'
 }
 T executed launcher 'set-up: an unknown launcher-like folder is not removed and does not stop the run' {
     Use-SetupStubs; function Get-LauncherPresence { New-Presence @() 'FooStrap' }; function Remove-RobloxStrap { throw 'must not delete' }; function Invoke-StrapManualRemoval { throw 'must not ask for removal' }
-    $global:Answers.Enqueue('Y'); Invoke-Prerequisites; -not $global:AbortRun }
+    Invoke-Prerequisites; -not $global:AbortRun }
 T executed launcher 'set-up (staff setting): launcher still present after deletion stops the run' {
     Use-SetupStubs; $global:AllowSystemChanges = $true; function Get-LauncherPresence { New-Presence 'Fishstrap' }; function Remove-RobloxStrap { $true }; function Request-SystemChange { $true }
     $global:Answers.Enqueue('Y'); Invoke-Prerequisites; $global:AbortRun -and -not $global:StrapRemoved }
@@ -207,10 +208,10 @@ T executed launcher 'set-up (staff setting): verified removal continues and only
     Use-SetupStubs; $global:AllowSystemChanges = $true; $global:P = 0; $global:Deleted = @()
     function Get-LauncherPresence { $global:P++; if ($global:P -eq 1) { New-Presence 'Fishstrap' 'Voidstrap' } else { New-Presence @() 'Voidstrap' } }
     function Remove-RobloxStrap($n) { $global:Deleted = @($n); $true }; function Request-SystemChange { $true }
-    $global:Answers.Enqueue('Y'); $global:Answers.Enqueue('Y'); Invoke-Prerequisites
+    $global:Answers.Enqueue('Y'); Invoke-Prerequisites
     -not $global:AbortRun -and $global:StrapRemoved -and ($global:Deleted -join ',') -eq 'Fishstrap' }
 T executed launcher 'set-up: an incomplete launcher check is recorded and cannot end Compliant' {
-    Use-SetupStubs; function Get-LauncherPresence { New-Presence @() @() 'process list unavailable' }; $global:Answers.Enqueue('Y'); Invoke-Prerequisites; (Outcome) -eq 'INCOMPLETE' }
+    Use-SetupStubs; function Get-LauncherPresence { New-Presence @() @() 'process list unavailable' }; Invoke-Prerequisites; (Outcome) -eq 'INCOMPLETE' }
 
 # ===================== install check and reinstall =====================
 function New-Assessment($errors = @(), $capped = $false) {
@@ -663,7 +664,7 @@ T executed link 'no play link is not treated as a launcher' { (Get-RobloxLinkPro
 T executed usb 'a signed DLL from a removable drive is flagged' { $global:SamplerCtx = @{ Removable = @{ E = 1 } }; Flagged 'E:\tools\zz.dll' $sigOther }
 T executed usb 'the same DLL on a fixed drive is not flagged' { $global:SamplerCtx = @{ Removable = @{} }; -not (Flagged 'E:\tools\zz.dll' $sigOther) }
 T static flow 'game checks run before Roblox is closed, and the rest after' { $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $a = $m.IndexOf("Invoke-AllScans 'END-OF-MATCH'"); $b = $m.IndexOf("Wait-RobloxClosed 'The game checks"); $c = $m.IndexOf('Invoke-DeferredScans'); $a -gt 0 -and $b -gt $a -and $c -gt $b }
-T static flow 'memory integrity and proxy steps are not repeated' { $source -match 'if \(-not \$Repeat\) \{ Step-CoreIsolation \}' -and $source -match 'if \(-not \$Repeat\) \{ Step-ProxyLock \}' }
+T static flow 'the core isolation step is part of the set-up only, and the proxy step is not repeated' { @([regex]::Matches($source, '(?m)^\s*Step-CoreIsolation\s*$')).Count -eq 1 -and $source -match 'if \(-not \$Repeat\) \{ Step-ProxyLock \}' }
 
 # ===================== round 5 =====================
 T executed store 'no Store package passes' { function Get-AppxPackage {}; Assert-NoStoreRoblox }
@@ -686,11 +687,11 @@ T executed drivers 'the staff list leaves out only Microsoft-signed running driv
 T static l2 'game memory read at match end is removed from the later queue' { $source -match "DeferredScanSteps\.Remove\('Scan-RobloxMemory'\)" }
 T static recording 'the player confirms recording was on before the command' { $source -match 'Was the recording on when you typed the command' }
 
-T executed l2 'Tier 2 steps: set-up has Core isolation, proxy and join; match end repeats neither and uses the desktop check' {
+T executed l2 'Tier 2 steps: set-up has the proxy lock and join; match end repeats neither and uses the desktop check' {
     $log = New-Object System.Collections.ArrayList
     foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:local:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
     $tier = '2'; Invoke-BeforeLaunching; $a = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; $b = $log -join ','
-    $a -eq 'TrayIcons,Autoruns,UAC,RegeditExclusions,CoreIsolation,Hotkeys,ProxyLock,JoinGame' -and $b -eq 'TrayIcons,UAC,RegeditExclusions,DesktopCheck' }
+    $a -eq 'Autoruns,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $b -eq 'UAC,RegeditExclusions,DesktopCheck' }
 T executed l2 'at match end with Roblox open, memory is read once and the start-of-match postponement is settled' {
     $ran = New-Object System.Collections.ArrayList
     foreach ($n in 'Scan-Processes','Scan-RobloxModules','Scan-RobloxMemory','Scan-RobloxAccess','Scan-Integrity','Scan-Startup','Scan-Network','Scan-Localhost','Scan-Overlays','Scan-Tamper','Scan-Hardware','Scan-RobloxLogs','Scan-Displays','Invoke-Scans') { Set-Item "function:local:$n" ([scriptblock]::Create("[void]`$ran.Add('$n'); 1")) }
@@ -1105,7 +1106,7 @@ T executed silent 'Tier 3 keeps the Device Manager step at the end' {
     $log = New-Object System.Collections.ArrayList
     foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:local:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
     $tier = '3'; Invoke-BeforeLaunching -Repeat; ($log -join ',') -match 'DeviceManager' }
-T executed silent 'Task Manager is still shown at the end' { $tm = @($top | Where-Object { $_.Name -eq 'Invoke-AfterLaunching' }); $tm.Count -eq 1 -and $tm[0].Extent.Text -match 'Step-TaskManager' }
+T static silent 'the running programs are shown once in every tier, and once more only when staff ask for it' { $source -match '(?m)^\s*Show-ReopenWarning\r?\n\s*Step-ProgramsLook\r?$' -and $source -match "elseif \(\`$tier -eq '1' -and -not \`$Repeat\) \{ Step-ProgramsLook \}" -and $source -match "if \(Test-OnCamera 'TaskManager'\) \{ Step-TaskManager \}" }
 
 # ---- bug fixes ----
 T executed bugs 'virtual desktop count is found when the first key has no value' {
@@ -1847,6 +1848,139 @@ T executed mouse 'a mouse watch without a result is not counted as complete; cli
     function Get-ProcTable {}; $global:MouseWatchOn = $true; Stop-MouseWatch; $none = $global:Collectors['Process input: injected-mouse monitor'].State
     [RecMouse]::Answer = @('S|60|100|5', 'FG|77|5|10:00|10:01'); $global:MatchRobloxPids = @(77); $global:MouseWatchOn = $true; Stop-MouseWatch; $global:MatchRobloxPids = @()
     $none -eq 'Partially Completed' -and (Get-Titles) -match 'while Roblox was the active window' }
+
+# ===================== the script does the steps itself (camera steps, waits, start and end) =====================
+Import-Assignment '$global:StoppedByPlayer'
+$stepNames = 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck','TaskManager','ProgramsLook','PowerShellDump'
+$stepSpies = { foreach ($n in $stepNames) { Set-Item "function:local:Step-$n" ([scriptblock]::Create("param([switch]`$Repeat); [void]`$log.Add('$n')")) } }
+function Use-Steps([string[]]$Names) { [scriptblock]::Create((@(foreach ($n in $Names) { @($top | Where-Object { $_.Name -eq $n })[0].Extent.Text }) -join "`n")) }
+T executed stop 'the whole word STOP ends the run at any "press Enter"; a typing mistake does not' {
+    $w = ''; $global:Answers.Enqueue(' stop '); try { [void](Read-Enter 'x') } catch { $w = [string]$_.Exception.Message }
+    $global:Answers.Enqueue('stopp'); $global:Answers.Enqueue(''); $a = Read-Enter 'x'; $b = Read-Enter 'x'
+    $w -eq $global:StoppedByPlayer -and $a -eq 'stopp' -and $b -eq '' -and ($global:TestCustody -join ' ') -match 'typed STOP' }
+T static stop 'typing STOP is told as a stop, not as an error, and the main run still puts everything back' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $c = $m.IndexOf('-eq $global:StoppedByPlayer'); $f = $m.IndexOf("`nfinally {"); $c -gt 0 -and $f -gt $c -and $m.IndexOf('Restore-ProxyBaseline', $f) -gt 0 -and $m.IndexOf('Stop-AutorunsList', $f) -gt 0 }
+T executed roblox 'the script closes Roblox itself and only asks when that does not work' {
+    . ([scriptblock]::Create($rbxStub)); $global:AllowSystemChanges = $true; $script:kill = 0; function Stop-RobloxGame { $script:kill++; 1 }
+    Use-Rbx @($true, $false); Wait-RobloxClosed 'x'; $a = $script:kill; Use-Rbx @($true, $true, $true, $false); $global:Answers.Enqueue(''); Wait-RobloxClosed 'x'
+    $a -eq 1 -and $script:kill -eq 2 -and $global:Answers.Count -eq 0 }
+T executed code 'the run code is random, easy to read, and in every place that shows the outcome' {
+    $c = @(1..40 | ForEach-Object { New-RunCode }); $ok = @($c | Where-Object { $_ -cnotmatch '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$' }).Count -eq 0 -and @($c | Select-Object -Unique).Count -eq 40
+    $global:RunCode = 'ABCD-2345'; $t = (Get-FinalOutcomeLines) -join "`n"; $global:RunCode = ''; $n = (Get-FinalOutcomeLines) -join "`n"; $ok -and $t -match 'Run code   : ABCD-2345' -and $n -notmatch 'Run code' }
+T executed setup 'a taskbar that hides itself is asked about, then noted; one that stays asks nothing; an unknown one is noted' {
+    . (Use-Steps 'Assert-TaskbarVisible'); function Get-TaskbarHides { $false }; Assert-TaskbarVisible; $quiet = $global:TestNotes.Count
+    function Get-TaskbarHides { $null }; Assert-TaskbarVisible; $unknown = $global:TestNotes.Count
+    function Get-TaskbarHides { $true }; 1..3 | ForEach-Object { $global:Answers.Enqueue('') }; Assert-TaskbarVisible
+    $quiet -eq 0 -and $unknown -eq 1 -and $global:Answers.Count -eq 0 -and ($global:TestNotes -join ' ') -match 'still set to hide itself' }
+T executed store 'the script uninstalls the Store version after a YES; when Windows refuses, the player does it' {
+    $global:AllowSystemChanges = $true; $script:left = 1; $script:gone = @(); function Request-SystemChange { $true }
+    function Get-AppxPackage { if ($script:left -gt 0) { [PSCustomObject]@{ PackageFullName = 'ROBLOXCorporation.Roblox_1' } } }
+    function Remove-StoreApp($n) { $script:gone += $n; $script:left--; '' }; $global:Answers.Enqueue('hm'); $global:Answers.Enqueue('yes'); $a = Assert-NoStoreRoblox
+    $script:left = 1; function Remove-StoreApp($n) { 'refused' }; $global:Answers.Enqueue('y'); $global:Answers.Enqueue({ $script:left = 0; 'now' }); $b = Assert-NoStoreRoblox
+    $a -and $b -and $script:gone.Count -eq 1 -and $global:Answers.Count -eq 0 -and @($global:Findings | Where-Object { $_.Title -match 'Store Roblox' }).Count -ge 1 }
+T executed link 'every link type in both places is looked at, and a launcher that took over only one of them is found' {
+    $script:reg = @{ 'HKCU:\Software\Classes\roblox-player\shell\open\command' = '"C:\Users\a\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.exe" %1'; 'HKLM:\Software\Classes\roblox\shell\open\command' = '"C:\Users\a\AppData\Local\NewStrap\NewStrap.exe" "%1"' }
+    function Test-Path($LiteralPath) { $script:reg.ContainsKey($LiteralPath) }; function Get-ItemProperty($LiteralPath) { [PSCustomObject]@{ '(default)' = $script:reg[$LiteralPath] } }; function Get-SupportedRobloxRoots { 'C:\Users\a\AppData\Local\Roblox\Versions' }
+    $n = @(Get-RobloxLinkCommand).Count; $global:Answers.Enqueue('nearly'); $global:Answers.Enqueue('no'); $bad = Assert-OfficialRobloxLink; [void]$script:reg.Remove('HKLM:\Software\Classes\roblox\shell\open\command'); $n -eq 2 -and -not $bad -and $global:Answers.Count -eq 0 -and (Assert-OfficialRobloxLink) }
+T executed restart 'no game at the start of the match means that the run does not count' { function Get-RobloxPids { 11 }; $global:RunMustRestart = $false; -not (Test-SameRobloxSession @()) -and $global:RunMustRestart -and (Outcome) -eq 'INVALID' }
+T executed isolation 'a protection counts when it is running, not when its switch is on' {
+    $v = { param($b, $h, $r, $s, $l) Get-CoreIsolationVerdict $b $h $r $s $l }
+    $all = & $v 26100 1 @(2, 5) 1 $null; $noStack = & $v 26100 1 @(2) 1 $null; $noMem = & $v 26100 1 @(5) 1 1; $unk = & $v 26100 1 $null 1 1; $none = & $v 26100 0 @() $null 0; $old = & $v 19045 1 @(2, 5) 1 $null
+    $all.Ok -and -not $noStack.Ok -and ($noStack.Off -join ' ') -match 'NOT running: restart' -and -not $noMem.Ok -and -not $unk.Ok -and $unk.Text -match 'running=unknown' -and $none.Off.Count -eq 3 -and -not $old.Ok -and $old.Off.Count -eq 1 }
+T executed silent 'exclusions set by policy count, a list Windows does not have is no problem, and one that may not be read is' {
+    . (Use-Steps 'Get-DefenderExclusionState'); $script:deny = ''; $script:pol = $false
+    function Test-Path($LiteralPath) { if ($LiteralPath -match 'Policies') { $script:pol } else { $true } }
+    function Get-Item($LiteralPath) { if ($LiteralPath -match 'TemporaryPaths') { throw (New-Object System.Management.Automation.ItemNotFoundException 'x') }; if ($script:deny -and $LiteralPath -match $script:deny) { throw (New-Object System.Security.SecurityException 'no') }
+        $o = [PSCustomObject]@{}; $o | Add-Member ScriptMethod GetValueNames { }; $o | Add-Member ScriptMethod GetSubKeyNames { }; $o }
+    function Get-ChildItem($LiteralPath) { $o = [PSCustomObject]@{ PSChildName = 'Paths' }; $o | Add-Member ScriptMethod GetValueNames { 'C:\x' }; $o }
+    $a = Get-DefenderExclusionState; $script:pol = $true; $b = Get-DefenderExclusionState; $script:pol = $false; $script:deny = 'Processes'; $c = Get-DefenderExclusionState
+    $a.Ok -and $a.Total -eq 0 -and $b.Ok -and $b.Total -eq 1 -and $b.Text -match 'policy Paths: C:\\x' -and -not $c.Ok }
+
+# ---- Autoruns ----
+function New-AutorunsRun([string]$Text, [bool]$Ended = $true, [string]$Encoding = 'Unicode') {
+    $d = Join-Path $sandbox ('RecAutoruns_' + [guid]::NewGuid().ToString('N')); [void][IO.Directory]::CreateDirectory($d); $o = Join-Path $d 'list.csv'; [IO.File]::WriteAllText($o, $Text, [Text.Encoding]::$Encoding)
+    $p = [PSCustomObject]@{ HasExited = $Ended; Killed = $false }; $p | Add-Member ScriptMethod WaitForExit { param($n) $true }; $p | Add-Member ScriptMethod Kill { $this.Killed = $true; $this.HasExited = $true }
+    $global:AutorunsRun = [PSCustomObject]@{ Why = ''; Folder = $d; Hold = $null; Proc = $p; Out = $o; Started = (Get-Date); Marks = @(); HadKey = $true }; return $d }
+$autoHead = 'Time,Entry Location,Entry,Enabled,Description,Signer,Company,Image Path,Launch String,SHA-256'
+T executed autoruns 'the list is taken over in both ways Windows writes text, and unsigned entries are picked out' {
+    function Get-SysinternalsMarks {}; $rows = @(1..40 | ForEach-Object { "t,HKLM\Run,e$_,enabled,d,$(if ($_ -eq 7) { '(Not verified) X' } else { '(Verified) Microsoft Windows' }),c,$(if ($_ -eq 9) { 'File not found: C:\z.exe' } else { "C:\e$_.exe" }),x,h" }); $t = (@($autoHead) + $rows) -join "`r`n"
+    $ok = $true; foreach ($e in 'Unicode', 'UTF8') { $d = New-AutorunsRun $t $true $e; $r = Receive-AutorunsList; if (-not $r -or $global:AutorunsRows -ne 40 -or @($global:AutorunsUnsigned).Count -ne 1 -or $global:AutorunsUnsigned[0].Entry -ne 'e7' -or (Test-Path -LiteralPath $d) -or $global:AutorunsText -notmatch '^Time,') { $ok = $false } }; $ok }
+T executed autoruns 'a short list, a list with other columns and a run that never ends are not used, and the program is ended' {
+    function Get-SysinternalsMarks {}; [void](New-AutorunsRun "$autoHead`r`nx,x"); $a = Receive-AutorunsList; $wa = $global:AutorunsRun.Why
+    [void](New-AutorunsRun ((@('a,b') + @(1..40 | ForEach-Object { 'x,y' })) -join "`r`n")); $b = Receive-AutorunsList; $wb = $global:AutorunsRun.Why
+    [void](New-AutorunsRun 'x' $false); $global:AutorunsRun.Started = (Get-Date).AddMinutes(-30); $c = Receive-AutorunsList; -not $a -and -not $b -and -not $c -and $wa -match 'not complete' -and $wb -match 'columns' -and $global:AutorunsRun.Why -match 'did not finish' -and $global:AutorunsRun.Proc.Killed }
+T executed autoruns 'the tool is only used when it comes from Microsoft and passes the check; after that nobody can swap it' {
+    $d = Join-Path $sandbox 'tool'; [void][IO.Directory]::CreateDirectory($d); $u = 'https://live.sysinternals.com/autorunsc64.exe'; $why = @()
+    foreach ($c in @(@('https://evil.example/x.exe', ''), @('http://live.sysinternals.com/x.exe', ''), @('https://live.sysinternals.com.evil.example/x', ''), @($u, 'bad signature'))) { try { $t = Get-SysinternalsTool $u $d { param($a, $p) [IO.File]::WriteAllText($p, 'x'); $c[0] } { param($p) $c[1] }; $t.Hold.Dispose() } catch { $why += [string]$_.Exception.Message } }
+    $t = Get-SysinternalsTool $u $d { param($a, $p) [IO.File]::WriteAllText($p, 'x'); $a } { param($p) '' }; $swap = $true; try { [IO.File]::WriteAllText($t.Path, 'y') } catch { $swap = $false } finally { $t.Hold.Dispose() }
+    $why.Count -eq 4 -and $why[3] -match 'bad signature' -and -not $swap -and $t.Sha256.Length -eq 64 }
+T executed autoruns 'a list that worked is silent; a failure, or the staff setting, shows the window' {
+    . (Use-Steps 'Step-Autoruns', 'Add-SilentCheck'); $global:CameraShown = @(); function Step-Autoruns-OnCamera { $global:CameraShown += 'A' }
+    $global:AutorunsRows = 900; $global:AutorunsRun = [PSCustomObject]@{ Why = 'no internet' }; function Receive-AutorunsList { $true }; Step-Autoruns; $a = $global:CameraShown.Count
+    function Receive-AutorunsList { $false }; Step-Autoruns; $b = $global:CameraShown.Count; function Receive-AutorunsList { throw 'must not run' }; $global:ShowOnCamera = @('Autoruns'); try { Step-Autoruns } finally { $global:ShowOnCamera = @() }
+    $a -eq 0 -and $b -eq 1 -and $global:CameraShown.Count -eq 2 -and ($global:TestCustody -join ' ') -match 'shown on camera instead no internet|shown on camera instead; no internet' }
+
+# ---- which steps are shown ----
+T executed steps 'the device list is read by the script; when it cannot be read, Device Manager is shown' {
+    . (Use-Steps 'Step-DeviceManager', 'Get-DeviceRows', 'Add-SilentCheck'); $script:shown = 0; function Pause-ForCamera { $script:shown++ }; function Test-ViewerStep {}
+    function Get-PnpDevice { [PSCustomObject]@{ Class = 'Monitor'; FriendlyName = 'm'; Present = $true; Status = 'OK'; Problem = 0; Manufacturer = 'x'; InstanceId = 'D\1' }; [PSCustomObject]@{ Class = 'USB'; FriendlyName = 'old'; Present = $false; Status = 'Unknown'; Problem = 45; Manufacturer = 'x'; InstanceId = 'U\1' } }
+    Step-DeviceManager; $a = $script:shown; $n = @($global:DevicesAtStart).Count; $old = @($global:DevicesAtStart | Where-Object { $_.PluggedIn -eq 'no' }).Count; function Get-PnpDevice {}; Step-DeviceManager -Repeat; $b = $script:shown
+    function Get-PnpDevice { [PSCustomObject]@{ Class = 'x' } }; $global:ShowOnCamera = @('DeviceManager'); try { Step-DeviceManager } finally { $global:ShowOnCamera = @() }; $a -eq 0 -and $n -eq 2 -and $old -eq 1 -and $b -eq 1 -and $script:shown -eq 2 }
+T executed steps 'what a player has to do for each tier, and what staff can switch back on' {
+    $log = New-Object System.Collections.ArrayList; . $stepSpies; function Save-Tier1Files($w) { [void]$log.Add('files-' + $w) }; $o = @{}
+    foreach ($t in '1', '2', '3') { $tier = $t; $log.Clear(); Invoke-BeforeLaunching; Invoke-AfterLaunching; $o[$t] = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; Invoke-AfterLaunching -Repeat; $o["$t-end"] = $log -join ',' }
+    $global:ShowOnCamera = @('TrayIcons', 'Folders', 'ProgramList', 'TaskManager'); try { $tier = '1'; $log.Clear(); Invoke-BeforeLaunching -Repeat; Invoke-AfterLaunching -Repeat; $all = $log -join ',' } finally { $global:ShowOnCamera = @() }
+    $o['1'] -eq 'UAC,RegeditExclusions,UnnecessarySoftwareCheck,ProxyLock,JoinGame,files-START,ProgramsLook' -and $o['1-end'] -eq 'UAC,RegeditExclusions,DesktopCheck,files-END' -and
+    $o['2'] -eq 'Autoruns,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $o['2-end'] -eq 'UAC,RegeditExclusions,DesktopCheck' -and
+    $o['3'] -eq 'Autoruns,DeviceManager,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $o['3-end'] -eq 'DeviceManager,UAC,RegeditExclusions,DesktopCheck' -and $all -eq 'TrayIcons,UAC,RegeditExclusions,Folders,DesktopCheck,files-END,PowerShellDump,TaskManager' }
+T executed steps 'one desktop is counted by the script while the game loads; anything else, or the staff setting, is shown' {
+    . (Use-Steps 'Step-JoinGame', 'Step-DesktopCheck', 'Add-SilentCheck'); function Wait-RobloxOpen {}; function Write-Banner {}; $global:CameraShown = @(); function Step-DesktopCheck-OnCamera { $global:CameraShown += 'D' }
+    function Get-VirtualDesktopCount { 1 }; Step-JoinGame; $a = $global:CameraShown.Count; $global:ShowOnCamera = @('Desktops'); try { Step-JoinGame } finally { $global:ShowOnCamera = @() }; $b = $global:CameraShown.Count; function Get-VirtualDesktopCount { $null }; Step-JoinGame
+    $a -eq 0 -and $b -eq 1 -and $global:CameraShown.Count -eq 2 -and ($global:TestCustody -join ' ') -match 'Virtual desktops \(start\)' }
+T executed tier1 'the lists a Tier 1 player used to scroll through are saved, with their fingerprints in the custody log; a failure is not a pass' {
+    $global:Tier1Folder = Join-Path $sandbox 't1'; [void][IO.Directory]::CreateDirectory($global:Tier1Folder); $global:FullChecks = $false; function Get-SystemStateLines { 'Windows : x' }; function Copy-ArtifactDir($l) { "OK $l" }; function Pack-EvidenceZip($d, $s, $z) { $script:zips += $z }; $script:zips = @()
+    function Get-ProcTable { [PSCustomObject]@{ Name = 'a.exe'; PID = 5; PPID = 1; ParentName = 'b.exe'; Path = 'C:\none\a.exe'; Cmd = 'a.exe -x'; Created = (Get-Date) } }
+    Save-Tier1Files 'START'; Save-Tier1Files 'END'; $c = $global:TestCustody -join "`n"; $csv = Get-Content -LiteralPath (Join-Path $global:Tier1Folder '01_programs_at_start.csv') -Raw
+    $ok = $csv -match 'a\.exe -x' -and $c -match '01_programs_at_start\.csv; sha256 [0-9A-F]{64}' -and $c -match '28_programs_at_end\.csv; sha256' -and ($script:zips -join ',') -eq '1_PREFETCH_at_START.zip,2_RECENT_ITEMS_at_START.zip,3_PREFETCH_at_END.zip,4_RECENT_ITEMS_at_END.zip' -and $global:Collectors['Tier 1 files (end)'].State -eq 'Completed'
+    function Get-ProgramRows { throw 'no list' }; Save-Tier1Files 'END'; $ok -and $global:Collectors['Tier 1 files (end)'].State -eq 'Failed' -and (Outcome) -eq 'INCOMPLETE' }
+T static flow 'everything that can spoil a run is looked at before Roblox is deleted, and the game has to be open when the match window opens' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $p = $m.IndexOf("`n    Invoke-Prerequisites`n"); $a = $m.IndexOf('{ Invoke-ToolCheck }'); $r = $m.IndexOf('Invoke-RobloxReinstall'); $pre = [string](@($top | Where-Object { $_.Name -eq 'Invoke-Prerequisites' })[0].Extent.Text)
+    $low = $m.IndexOf("PriorityClass = 'BelowNormal'"); $w = $m.IndexOf("        Wait-RobloxOpen`n"); $s = $m.IndexOf("Get-Snapshot 'START'"); $play = $m.IndexOf('YOU MAY NOW PLAY YOUR MATCH')
+    $p -gt 0 -and $a -gt $p -and $r -gt $a -and $pre.IndexOf('Step-CoreIsolation') -gt 0 -and $pre.IndexOf('Assert-NoStoreRoblox') -gt 0 -and $low -gt 0 -and $w -gt $low -and $s -gt $w -and $play -gt $s -and $source -notmatch 'YOU MAY NOW START PLAYING' }
+
+# ---- one ZIP to send ----
+T executed upload 'a file in use is named inside the ZIP and the rest is packed; without the sealed file there is no ZIP at all' {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem; $src = Join-Path $sandbox 'lk\AC'; [void][IO.Directory]::CreateDirectory($src); $up = Join-Path $sandbox 'lk'; $global:FindingsZip = $null; $global:ZipHash = $null; $global:SessionStart = (Get-Date).AddMinutes(-5)
+    foreach ($n in 'a.txt', 'b.txt', 's.zip') { [IO.File]::WriteAllText((Join-Path $src $n), $n) }; $l = [IO.File]::Open((Join-Path $src 'b.txt'), 'Open', 'ReadWrite', 'None')
+    try { $z = New-UploadZip $src $up } finally { $l.Dispose() }; $r = [IO.Compression.ZipFile]::OpenRead($z); try { $names = (@($r.Entries | ForEach-Object { $_.FullName } | Sort-Object) -join ',') } finally { $r.Dispose() }; Remove-Item -LiteralPath $z
+    $global:FindingsZip = Join-Path $src 's.zip'; $l = [IO.File]::Open($global:FindingsZip, 'Open', 'ReadWrite', 'None'); $threw = $false; try { [void](New-UploadZip $src $up) } catch { $threw = $true } finally { $l.Dispose(); $global:FindingsZip = $null }
+    $names -eq 'a.txt,FILES-NOT-IN-THIS-ZIP.txt,s.zip' -and $threw -and @(Get-ChildItem -LiteralPath $up -File).Count -eq 0 }
+
+# ---- closing programs ----
+$closeStubs = {
+    $global:AllowSystemChanges = $true; $global:CleanupFailed = $false; $script:stopped = @(); $script:t0 = (Get-Date).AddMinutes(-9); function Invoke-AllScans {}; function Get-AllowedAppState {}; function Show-AppStateAfterCleanup {}; function Request-SystemChange { $true }; function Get-SizeMB {}
+    function Get-CimInstance { }; function Stop-Process { param($Id) $script:stopped += $Id }; function Get-Process { param($Id) [PSCustomObject]@{ Id = $Id; StartTime = $(if ($Id -eq 77) { (Get-Date) } else { $script:t0 }) } }
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = 'Valid'; Publisher = 'x'; Cn = 'x' } }
+    function Get-ProcVerdict($n, $p, $i) { [PSCustomObject]@{ Class = $(if ($n -match 'svchost') { 'Windows' } else { 'Signed' }); Verified = ($n -notmatch 'host64|svchost'); Spare = ($n -match 'explorer|svchost'); Mismatch = $false; Unreadable = ($n -match 'svchost'); Reason = 'r'; Path = $p; SigStatus = 'Valid'; Signer = $(if ($n -match 'medal|spotify') { 'Medal B.V.' } else { 'Acme' }) } }
+    function Row($n, $id, $pp = 1) { [PSCustomObject]@{ Name = $n; PID = $id; PPID = $pp; ParentName = ''; Path = $(if ($n -match 'svchost') { '' } else { "C:\p\$n" }); Cmd = ''; Created = $script:t0 } } }
+T executed cleanup 'the window the script runs in, recorders and reused program numbers are left alone; everything else is closed' {
+    . $closeStubs; function Get-ProcTable { Row 'powershell.exe' $PID 50; Row 'host64.exe' 50 51; Row 'explorer.exe' 51; Row 'medal.exe' 60; Row 'spotify.exe' 61; Row 'game.exe' 62; Row 'gone.exe' 77; Row 'svchost.exe' 63 }
+    Invoke-CloseNonEssential; $t = @($global:Findings | ForEach-Object { '{0}/{1}' -f (Get-FindingInfo $_).Pri, $_.Detail }) -join "`n"
+    (@($script:stopped | Sort-Object) -join ',') -eq '61,62' -and $t -match 'host64\.exe .*script was started from it' -and $t -match '(?m)^2/svchost\.exe' -and @($global:CloseLog | Where-Object { $_.PID -eq 77 -and $_.Status -match 'already exited' }).Count -eq 1 -and ($global:TestNotes -join ' ') -match 'medal\.exe was kept open' }
+T executed cleanup 'a list of programs that could not be read is a gap, not "nothing to close"' {
+    . $closeStubs; function Get-ProcTable {}; Invoke-CloseNonEssential; $global:CleanupFailed -and (Outcome) -eq 'INCOMPLETE' -and $source -match 'FullChecks -and -not \$global:CleanupFailed\) \{ Set-RuleChecked' }
+
+# ---- a launcher and the FPS limit ----
+T executed launcher 'what a launcher holds is saved before it is deleted, and nothing is deleted when saving fails' {
+    $env:LOCALAPPDATA = Join-Path $sandbox 'lad'; $d = Join-Path $env:LOCALAPPDATA 'Fishstrap'; foreach ($p in 'Modifications\ClientSettings', 'Logs', 'Versions\v1') { [void][IO.Directory]::CreateDirectory((Join-Path $d $p)) }
+    foreach ($p in 'Settings.json', 'Modifications\ClientSettings\ClientAppSettings.json', 'Modifications\cursor.png', 'Logs\1.log', 'Versions\v1\big.dll', 'Fishstrap.exe') { [IO.File]::WriteAllText((Join-Path $d $p), $p) }
+    $ac = Join-Path $sandbox 'lac'; [void][IO.Directory]::CreateDirectory($ac); function Get-AcFolder { $ac }; function Get-Process {}; function Stop-RobloxGame {}; $script:del = 0; function Remove-FolderSafely { $script:del++; [PSCustomObject]@{ Ok = $true; Why = '' } }; function Test-Path { param($LiteralPath, $Path) if ($Path) { $false } else { [IO.Directory]::Exists($LiteralPath) -or [IO.File]::Exists($LiteralPath) } }; function Get-ChildItem { param($LiteralPath, $Filter, [switch]$Recurse, [switch]$File, [switch]$Force, $ErrorAction, $ErrorVariable) if ($Filter -match 'lnk') { return }; Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $LiteralPath -Recurse -File }
+    $a = Remove-RobloxStrap @('Fishstrap'); $s = @([IO.Directory]::GetDirectories($ac))[0]; $rows = @(Import-Csv -LiteralPath (Join-Path $s 'files.csv')); $got = @($rows | Where-Object { $_.Kept }).Count; $n = $script:del
+    function Copy-EvidenceFile { throw 'disk full' }; $b = Remove-RobloxStrap @('Fishstrap'); $a -and -not $b -and $n -eq 1 -and $script:del -eq 1 -and $rows.Count -eq 6 -and $got -eq 4 -and @($rows | Where-Object { $_.File -match 'ClientAppSettings' -and $_.Sha256.Length -eq 64 }).Count -eq 1 }
+T executed fps 'the old FPS limit comes back without a question, a player without one is not asked, and a skipped question changes nothing' {
+    $global:AllowSystemChanges = $true; $script:set = @(); $script:ch = 0; function Stop-RobloxPrograms { 0 }; function Set-RobloxFpsCap($p, $n) { $script:set += $n; $true }; function Request-SystemChange { $script:ch++; $true }
+    $global:OldRobloxFpsCap = 300; Invoke-FpsUncap; $global:OldRobloxFpsCap = -1; Invoke-FpsUncap; $a = "$($script:set)/$($script:ch)"; $global:OldRobloxFpsCap = $null; $global:Answers.Enqueue(''); Invoke-FpsUncap; $b = "$($script:set)/$($script:ch)"
+    $global:Answers.Enqueue('60'); $global:Answers.Enqueue('360'); Invoke-FpsUncap; $a -eq '300/1' -and $b -eq '300/1' -and "$($script:set)" -eq '300 360' }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
