@@ -2,8 +2,8 @@
     "PowerShell":  "5.1.26100.10248",
     "Edition":  "Desktop",
     "OS":  "Microsoft Windows NT 10.0.26300.0",
-    "ScriptSha256":  "74228E03BDD366EFB3515B113A20C9E3817936F740154B757D8A5C90D4184162",
-    "Total":  515,
+    "ScriptSha256":  "7486597B7CD0F1C216B76337253A33DED4371B36B322712BBE435CF9620965E8",
+    "Total":  518,
     "Failed":  0,
     "Results":  [
                     {
@@ -12,7 +12,7 @@
                         "Name":  "clean state is Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  45
+                        "Ms":  42
                     },
                     {
                         "Kind":  "executed",
@@ -20,7 +20,7 @@
                         "Name":  "failed check \u0027Investigation\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  90
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -36,7 +36,7 @@
                         "Name":  "failed check \u0027Scan-Startup (END-OF-MATCH)\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -44,7 +44,7 @@
                         "Name":  "failed check \u0027Scan-Integrity (END-OF-MATCH)\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -52,7 +52,7 @@
                         "Name":  "failed check \u0027Scan-RobloxLogs (END-OF-MATCH)\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -60,7 +60,7 @@
                         "Name":  "failed check \u0027Scan-RobloxModules (END-OF-MATCH)\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -68,7 +68,7 @@
                         "Name":  "failed check \u0027Final outcome report\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  5
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -76,7 +76,7 @@
                         "Name":  "failed check \u0027Some future check name\u0027 cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -92,7 +92,7 @@
                         "Name":  "a V12 source that COULD NOT RUN cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -100,7 +100,7 @@
                         "Name":  "free text that is merely unrecognised in a non-core V12 source is not treated as a crash",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -116,7 +116,7 @@
                         "Name":  "a measured league-rule break is a confirmed violation",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  28
+                        "Ms":  42
                     },
                     {
                         "Kind":  "executed",
@@ -140,7 +140,7 @@
                         "Name":  "a Defender threat is unresolved, not Compliant and not confirmed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -156,7 +156,7 @@
                         "Name":  "a finding that already has a flag is not counted twice",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -164,7 +164,7 @@
                         "Name":  "Tier 1 outcome states its scope",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -172,7 +172,7 @@
                         "Name":  "outcome file is rewritten when a later step fails, with a banner on flags.txt",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  87
+                        "Ms":  83
                     },
                     {
                         "Kind":  "executed",
@@ -180,7 +180,7 @@
                         "Name":  "a background step that FAILED makes the investigation Incomplete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  52
+                        "Ms":  42
                     },
                     {
                         "Kind":  "executed",
@@ -188,7 +188,7 @@
                         "Name":  "a sampler sub-check failure is recorded",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -196,7 +196,7 @@
                         "Name":  "a finished background step stays Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -204,7 +204,7 @@
                         "Name":  "a background scan stopped on timeout cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -212,7 +212,7 @@
                         "Name":  "a background check is held while Roblox is open and resumes when it closes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  20
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -220,7 +220,7 @@
                         "Name":  "the hold ends when the match ends even if Roblox stays open",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -228,7 +228,7 @@
                         "Name":  "a stopping script runs no further background checks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -236,7 +236,7 @@
                         "Name":  "FRun does not start a file check while Roblox is open and the script is stopping",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  21
                     },
                     {
                         "Kind":  "executed",
@@ -244,7 +244,7 @@
                         "Name":  "FRun runs the check when Roblox is closed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -252,7 +252,7 @@
                         "Name":  "the live sampler is not held",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -260,7 +260,7 @@
                         "Name":  "a postponed check that ran later no longer leaves the result Incomplete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -268,7 +268,7 @@
                         "Name":  "a postponed check that FAILED later stays unresolved",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -276,7 +276,7 @@
                         "Name":  "Invoke-DeferredScans end to end clears the postponed entry",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  23
                     },
                     {
                         "Kind":  "executed",
@@ -284,7 +284,7 @@
                         "Name":  "skipping postponed checks stays Incomplete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -292,7 +292,7 @@
                         "Name":  "removal is verified only with no confirmed launcher and no read errors",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -300,7 +300,7 @@
                         "Name":  "a remaining confirmed launcher is not verified removed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -308,7 +308,7 @@
                         "Name":  "an incomplete re-check is not verified removed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -324,7 +324,7 @@
                         "Name":  "an unverified name match does not block removal",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -332,7 +332,7 @@
                         "Name":  "read-only route aborts after three failed re-checks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -340,7 +340,7 @@
                         "Name":  "read-only route continues once removal is verified on a later attempt",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -348,7 +348,7 @@
                         "Name":  "set-up: an unknown launcher-like folder is not removed and does not stop the run",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -356,7 +356,7 @@
                         "Name":  "set-up (staff setting): launcher still present after deletion stops the run",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  21
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -364,7 +364,7 @@
                         "Name":  "set-up (staff setting): verified removal continues and only the confirmed listed name is deleted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  21
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -372,7 +372,7 @@
                         "Name":  "set-up: an incomplete launcher check is recorded and cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -380,7 +380,7 @@
                         "Name":  "a complete, signed, new install verifies",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  28
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -388,7 +388,7 @@
                         "Name":  "an install that was only partly read does not verify",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -396,7 +396,7 @@
                         "Name":  "an install check that hit the file limit does not verify",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -404,7 +404,7 @@
                         "Name":  "a partial install check is recorded as a coverage gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -412,7 +412,7 @@
                         "Name":  "manual: success when only new folders exist",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  143
+                        "Ms":  142
                     },
                     {
                         "Kind":  "executed",
@@ -420,7 +420,7 @@
                         "Name":  "manual: an old version folder left beside a new one is NOT a clean reinstall",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  50
+                        "Ms":  47
                     },
                     {
                         "Kind":  "executed",
@@ -428,7 +428,7 @@
                         "Name":  "manual: pressing Enter before the installer is finished only asks again",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  33
                     },
                     {
                         "Kind":  "executed",
@@ -436,7 +436,7 @@
                         "Name":  "manual: stops before any instruction if the old install cannot be examined",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -444,7 +444,7 @@
                         "Name":  "backup fails if a saved copy cannot be fingerprinted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  44
+                        "Ms":  40
                     },
                     {
                         "Kind":  "executed",
@@ -452,7 +452,7 @@
                         "Name":  "backup saves the flag files of every version folder (more than 10 used to block the reinstall for good)",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  229
+                        "Ms":  246
                     },
                     {
                         "Kind":  "executed",
@@ -460,7 +460,7 @@
                         "Name":  "saved copies get a new date, so the upload ZIP takes them; the old date is kept in the list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  49
+                        "Ms":  48
                     },
                     {
                         "Kind":  "executed",
@@ -468,7 +468,7 @@
                         "Name":  "a log that is too big keeps its start and its end; a big other file is listed, not dropped silently",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  105
+                        "Ms":  186
                     },
                     {
                         "Kind":  "executed",
@@ -476,7 +476,7 @@
                         "Name":  "backup succeeds and fingerprints logs and flag files",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  34
+                        "Ms":  72
                     },
                     {
                         "Kind":  "executed",
@@ -484,7 +484,7 @@
                         "Name":  "automatic (stubbed): success when the install finishes and verification passes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  191
+                        "Ms":  325
                     },
                     {
                         "Kind":  "executed",
@@ -492,7 +492,7 @@
                         "Name":  "automatic (stubbed): an install that never finishes is NOT success, and STOP ends the run",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  60
+                        "Ms":  107
                     },
                     {
                         "Kind":  "executed",
@@ -500,7 +500,7 @@
                         "Name":  "automatic (stubbed): a check that throws after install returns failure",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  100
+                        "Ms":  172
                     },
                     {
                         "Kind":  "executed",
@@ -508,7 +508,7 @@
                         "Name":  "automatic (stubbed): a second try can succeed after a first install that never finished",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  137
+                        "Ms":  159
                     },
                     {
                         "Kind":  "executed",
@@ -516,7 +516,7 @@
                         "Name":  "the old FPS limit is read from the Roblox settings file",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -524,7 +524,7 @@
                         "Name":  "install is ready only when the game program exists",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -532,7 +532,7 @@
                         "Name":  "waiting needs 3 ready checks in a row",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -540,7 +540,7 @@
                         "Name":  "waiting gives up at the time limit",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -548,7 +548,7 @@
                         "Name":  "an install for the whole PC (Program Files) is found too: this is why the wait never ended",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -556,7 +556,7 @@
                         "Name":  "an install from before this attempt does not count as finished",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -564,7 +564,7 @@
                         "Name":  "an installer that stays open does not block for ever, whatever its file is called",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  29
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -572,7 +572,7 @@
                         "Name":  "the wait ends early when the installer closed without installing anything",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -580,7 +580,7 @@
                         "Name":  "the wait does not end early while the player has not opened the browser download yet",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  23
+                        "Ms":  78
                     },
                     {
                         "Kind":  "executed",
@@ -588,7 +588,7 @@
                         "Name":  "the time limit is real time, not only the pauses between checks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  3041
+                        "Ms":  3024
                     },
                     {
                         "Kind":  "executed",
@@ -604,7 +604,7 @@
                         "Name":  "when the desktop cannot open it, it still starts, and the log says it had administrator rights",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -612,7 +612,7 @@
                         "Name":  "a program that never starts is reported as not started",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -620,7 +620,7 @@
                         "Name":  "a download that is not signed by Roblox is never started; the second address is tried",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -628,7 +628,7 @@
                         "Name":  "a failed first try leaves no install flags behind when a later try passes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  198
+                        "Ms":  176
                     },
                     {
                         "Kind":  "executed",
@@ -636,7 +636,7 @@
                         "Name":  "slow internet: while the installer still works, Enter keeps waiting and nothing is deleted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  98
+                        "Ms":  97
                     },
                     {
                         "Kind":  "executed",
@@ -644,7 +644,7 @@
                         "Name":  "an unclear answer after a failed try asks again instead of deleting",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  59
+                        "Ms":  56
                     },
                     {
                         "Kind":  "executed",
@@ -660,7 +660,7 @@
                         "Name":  "any other unsigned file next to the game is still reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  21
                     },
                     {
                         "Kind":  "executed",
@@ -668,7 +668,7 @@
                         "Name":  "only a real Studio folder is skipped: the game or a fake Studio program in it brings it back",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -676,7 +676,7 @@
                         "Name":  "a check that found no game does not read as completed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -684,7 +684,7 @@
                         "Name":  "a main folder of the PC is never deleted, even if it is the expected one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  19
                     },
                     {
                         "Kind":  "executed",
@@ -700,7 +700,7 @@
                         "Name":  "a window of another Windows account is noticed; an unknown owner is not an accusation",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -708,7 +708,7 @@
                         "Name":  "tiers 2 and 3 run the before-launch steps without any Malwarebytes step",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  43
+                        "Ms":  30
                     },
                     {
                         "Kind":  "executed",
@@ -716,7 +716,7 @@
                         "Name":  "a clean Tier 2 state is Compliant with no antivirus scan requirement",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -724,7 +724,7 @@
                         "Name":  "no Malwarebytes function is defined or called",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  814
+                        "Ms":  855
                     },
                     {
                         "Kind":  "static",
@@ -732,7 +732,7 @@
                         "Name":  "no Malwarebytes download, results folder, prompt or variable remains",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  60
+                        "Ms":  58
                     },
                     {
                         "Kind":  "static",
@@ -740,7 +740,7 @@
                         "Name":  "the background step list only names functions that exist",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  110
+                        "Ms":  109
                     },
                     {
                         "Kind":  "static",
@@ -748,7 +748,7 @@
                         "Name":  "an installed Malwarebytes is still recognised as security software, so it is not treated as an unallowed program",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "static",
@@ -756,7 +756,7 @@
                         "Name":  "the script parses with no errors",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "static",
@@ -764,7 +764,7 @@
                         "Name":  "the embedded background library parses with no errors",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -780,7 +780,7 @@
                         "Name":  "the manual reinstall route has no delete, stop-process or program start",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "static",
@@ -788,7 +788,7 @@
                         "Name":  "no Get-ChildItem combines -LiteralPath with -Include",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  11
                     },
                     {
                         "Kind":  "static",
@@ -796,7 +796,7 @@
                         "Name":  "script is plain ASCII",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  33
+                        "Ms":  35
                     },
                     {
                         "Kind":  "static",
@@ -804,7 +804,7 @@
                         "Name":  "the end-of-match wait is extended when checks were held",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "static",
@@ -812,7 +812,7 @@
                         "Name":  "the outcome file is refreshed before the manifest is written",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -820,7 +820,7 @@
                         "Name":  "an allowed-list hit is unresolved for staff, not confirmed and not Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -828,7 +828,7 @@
                         "Name":  "a display rule break next to an allowed-list hit is still confirmed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -836,7 +836,7 @@
                         "Name":  "Sysmon not installed does not block Compliant and is listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  20
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -844,7 +844,7 @@
                         "Name":  "a Sysmon log that cannot be opened still blocks Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -860,7 +860,7 @@
                         "Name":  "no read/write record file does not block Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -868,7 +868,7 @@
                         "Name":  "exit auditing off (log read, nothing in it) does not block Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -876,7 +876,7 @@
                         "Name":  "exit records that cannot be read still block Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -884,7 +884,7 @@
                         "Name":  "the optional mark never excuses a Failed row",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -892,7 +892,7 @@
                         "Name":  "a later result for the same source drops the optional mark",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -900,7 +900,7 @@
                         "Name":  "a check cut off by its time limit cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -908,7 +908,7 @@
                         "Name":  "a check between files holds while Roblox is open and counts the held time",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  90
+                        "Ms":  89
                     },
                     {
                         "Kind":  "executed",
@@ -916,7 +916,7 @@
                         "Name":  "the live sampler is never held between files",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -924,7 +924,7 @@
                         "Name":  "held time does not use up a time limit",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -932,7 +932,7 @@
                         "Name":  "a process check held into the match is reported as delayed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  41
+                        "Ms":  43
                     },
                     {
                         "Kind":  "executed",
@@ -940,7 +940,7 @@
                         "Name":  "a hold that ends before the match starts is not reported as delayed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  44
+                        "Ms":  49
                     },
                     {
                         "Kind":  "executed",
@@ -948,7 +948,7 @@
                         "Name":  "nothing is reported delayed once the match has ended, even with Roblox still open",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -956,7 +956,7 @@
                         "Name":  "a delayed process check cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -972,7 +972,7 @@
                         "Name":  "a worker that stopped is disposed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -980,7 +980,7 @@
                         "Name":  "no background time limit counts held time or cuts off silently",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  5
                     },
                     {
                         "Kind":  "executed",
@@ -988,7 +988,7 @@
                         "Name":  "a hold starting before FScanExecHistory still reports the process check as delayed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  40
+                        "Ms":  41
                     },
                     {
                         "Kind":  "executed",
@@ -1028,7 +1028,7 @@
                         "Name":  "WMI is not queried when Windows display paths answer",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1036,7 +1036,7 @@
                         "Name":  "an uncountable display set-up does not print confirmed and cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1044,7 +1044,7 @@
                         "Name":  "one display still passes the set-up check",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -1060,7 +1060,7 @@
                         "Name":  "records written while the worker is finishing are included",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  31
                     },
                     {
                         "Kind":  "executed",
@@ -1068,7 +1068,7 @@
                         "Name":  "a worker that never finishes is reported, not waited on or disposed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  913
+                        "Ms":  900
                     },
                     {
                         "Kind":  "executed",
@@ -1076,7 +1076,7 @@
                         "Name":  "a guard that had already died cannot end Compliant",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -1084,7 +1084,7 @@
                         "Name":  "an unreadable setting is never changed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -1092,7 +1092,7 @@
                         "Name":  "a lock command that fails is not recorded as a change",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  23
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -1108,7 +1108,7 @@
                         "Name":  "a lock left on by an earlier run is not kept as the player\u0027s own setting",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1116,7 +1116,7 @@
                         "Name":  "a leftover lock is removed at the start of a run; a real local proxy is left alone",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1124,7 +1124,7 @@
                         "Name":  "an existing proxy value is put back exactly",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -1140,7 +1140,7 @@
                         "Name":  "a write that does not take effect is not reported as restored",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1148,7 +1148,7 @@
                         "Name":  "auditing is put back even when turning it on could not be confirmed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -1156,7 +1156,7 @@
                         "Name":  "a failed audit restore is reported and stays pending",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1164,7 +1164,7 @@
                         "Name":  "only a trace session with this run\u0027s own name is started and stopped",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1172,7 +1172,7 @@
                         "Name":  "a stopped run writes a report with the error that cannot read as a pass",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  28
                     },
                     {
                         "Kind":  "static",
@@ -1180,7 +1180,7 @@
                         "Name":  "the main run catches errors and writes the stop report after clean-up",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -1188,7 +1188,7 @@
                         "Name":  "\u0027CANCEL\u0027 stops at the launcher step",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1196,7 +1196,7 @@
                         "Name":  "\u0027cancel\u0027 stops at the launcher step",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1204,7 +1204,7 @@
                         "Name":  "\u0027n\u0027 stops at the launcher step",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1220,7 +1220,7 @@
                         "Name":  "the delete confirmation accepts REINSTALL in any case, asks again on a typo, and only CANCEL stops",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -1228,7 +1228,7 @@
                         "Name":  "an uncounted display set-up records no pass time, so later monitor events cannot be judged as violations",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1252,7 +1252,7 @@
                         "Name":  "auditing is restored after the guard stops and before sealing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1260,7 +1260,7 @@
                         "Name":  "restoring auditing keeps the records readable for the report",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1268,7 +1268,7 @@
                         "Name":  "Roblox-signed DLL in the real install is expected",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -1276,7 +1276,7 @@
                         "Name":  "other signer in the real install is flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -1284,7 +1284,7 @@
                         "Name":  "signed DLL in a look-alike roblox folder is flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1292,7 +1292,7 @@
                         "Name":  "a look-alike folder is flagged outside user folders too",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1300,7 +1300,7 @@
                         "Name":  "other signer under Program Files\\Roblox is flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1316,7 +1316,7 @@
                         "Name":  "signed DLL in a writable System32 folder is flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1324,7 +1324,7 @@
                         "Name":  "a familiar file name does not clear a DLL in a look-alike folder",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1332,7 +1332,7 @@
                         "Name":  "signed System32 DLL is still expected",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1356,7 +1356,7 @@
                         "Name":  "the background process list keeps programs run from Windows\\Temp",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -1380,7 +1380,7 @@
                         "Name":  "no cut is measured on the text from before spaces were collapsed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  12
                     },
                     {
                         "Kind":  "static",
@@ -1388,7 +1388,7 @@
                         "Name":  "scratch-file writes stop quietly inside try",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1396,7 +1396,7 @@
                         "Name":  "only what replaces a command of the script is removed and reported; the player\u0027s own aliases stay and everything comes back at the end",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  451
+                        "Ms":  361
                     },
                     {
                         "Kind":  "executed",
@@ -1404,7 +1404,7 @@
                         "Name":  "one ZIP holds every file of this run, subfolders included, and no older files",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  74
+                        "Ms":  70
                     },
                     {
                         "Kind":  "executed",
@@ -1412,7 +1412,7 @@
                         "Name":  "an empty result is an error, not a success",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -1420,7 +1420,7 @@
                         "Name":  "every tier is told to submit the ZIP and an unlisted recording",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  10
                     },
                     {
                         "Kind":  "static",
@@ -1444,7 +1444,7 @@
                         "Name":  "already closed asks nothing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1452,7 +1452,7 @@
                         "Name":  "waiting for the game repeats until it is open",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1460,7 +1460,7 @@
                         "Name":  "typing SKIP does not get past the open-Roblox wait (no skip exists)",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "static",
@@ -1468,7 +1468,7 @@
                         "Name":  "the SKIP wording is gone from the script",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1476,7 +1476,7 @@
                         "Name":  "an open tool shown long enough is confirmed without extra prompts",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1484,7 +1484,7 @@
                         "Name":  "a missing tool gets one reminder, is recorded and does not block",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -1492,7 +1492,7 @@
                         "Name":  "official play link is accepted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -1500,7 +1500,7 @@
                         "Name":  "an unnamed launcher is rejected",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1508,7 +1508,7 @@
                         "Name":  "a copy named like Roblox elsewhere is rejected",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  5
                     },
                     {
                         "Kind":  "executed",
@@ -1516,7 +1516,7 @@
                         "Name":  "no play link is not treated as a launcher",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1524,7 +1524,7 @@
                         "Name":  "a signed DLL from a removable drive is flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1532,7 +1532,7 @@
                         "Name":  "the same DLL on a fixed drive is not flagged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  8
                     },
                     {
                         "Kind":  "static",
@@ -1540,7 +1540,7 @@
                         "Name":  "game checks run before Roblox is closed, and the rest after",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -1548,7 +1548,7 @@
                         "Name":  "the core isolation step is part of the set-up only, and the proxy step is not repeated",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  65
+                        "Ms":  53
                     },
                     {
                         "Kind":  "executed",
@@ -1556,7 +1556,7 @@
                         "Name":  "no Store package passes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1564,7 +1564,7 @@
                         "Name":  "a Store package blocks after three checks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1572,7 +1572,7 @@
                         "Name":  "a check that errors is recorded, not silently passed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1580,7 +1580,7 @@
                         "Name":  "the same game at the end is fine",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1596,7 +1596,7 @@
                         "Name":  "a closed game means restart",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1604,7 +1604,7 @@
                         "Name":  "tier 3 is told to submit screen and phone recordings",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1612,7 +1612,7 @@
                         "Name":  "a signed Logitech driver in the driver folder is known",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1628,7 +1628,7 @@
                         "Name":  "the staff list leaves out only Microsoft-signed running drivers",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  13
                     },
                     {
                         "Kind":  "static",
@@ -1636,7 +1636,7 @@
                         "Name":  "game memory read at match end is removed from the later queue",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1644,7 +1644,7 @@
                         "Name":  "the player confirms recording was on before the command",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -1652,7 +1652,7 @@
                         "Name":  "Tier 2 steps: set-up has the proxy lock and join; match end repeats neither and uses the desktop check",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  24
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -1660,7 +1660,7 @@
                         "Name":  "at match end with Roblox open, memory is read once and the start-of-match postponement is settled",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  39
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -1668,7 +1668,7 @@
                         "Name":  "read-only mode shows no proxy step",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -1676,7 +1676,7 @@
                         "Name":  "read-only registry step copies the address and writes no registry value",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -1692,7 +1692,7 @@
                         "Name":  "the same name from a user folder or another signer is not spared and is a mismatch",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -1700,7 +1700,7 @@
                         "Name":  "a signed Intel driver program is spared, but not from a user folder",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  24
+                        "Ms":  23
                     },
                     {
                         "Kind":  "static",
@@ -1708,7 +1708,7 @@
                         "Name":  "the player build makes changes: reinstall is forced",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1716,7 +1716,7 @@
                         "Name":  "cleanup stops no Windows service and leaves impostors running",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1724,7 +1724,7 @@
                         "Name":  "a confirmed cheat finding is CHEATS FLAGGED",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1732,7 +1732,7 @@
                         "Name":  "a two-screen rule break is RULE BROKEN, not CHEATS FLAGGED",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -1748,7 +1748,7 @@
                         "Name":  "a rule break outranks INCOMPLETE",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -1756,7 +1756,7 @@
                         "Name":  "a cheat finding outranks INCOMPLETE and the gap is still listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1764,7 +1764,7 @@
                         "Name":  "every label has a staff action",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -1772,7 +1772,7 @@
                         "Name":  "Tier 1 shows L1: limited checks beside the result",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -1780,7 +1780,7 @@
                         "Name":  "Tier 2 does not show the L1 note",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1788,7 +1788,7 @@
                         "Name":  "the top of flags.txt is a RESULT block with a staff action",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1796,7 +1796,7 @@
                         "Name":  "flags.txt names no flag ID in the RESULT block (the report check reads the first mention of an ID)",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -1804,7 +1804,7 @@
                         "Name":  "a banner added later goes under the RESULT block, not above it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  23
                     },
                     {
                         "Kind":  "executed",
@@ -1812,7 +1812,7 @@
                         "Name":  "the RESULT block at the top of flags.txt is replaced when the result changes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  48
+                        "Ms":  43
                     },
                     {
                         "Kind":  "static",
@@ -1828,7 +1828,7 @@
                         "Name":  "the installer and the download page are only opened with the player\u0027s own rights",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  15
                     },
                     {
                         "Kind":  "static",
@@ -1836,7 +1836,7 @@
                         "Name":  "Autoruns download is not a yes/no question",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1844,7 +1844,7 @@
                         "Name":  "the end tells the player to send only the AC-FINDINGS zip",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -1852,7 +1852,7 @@
                         "Name":  "no player-facing text says the player did or did not cheat",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -1868,7 +1868,7 @@
                         "Name":  "the RESULT block names the checks that did not finish",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -1876,7 +1876,7 @@
                         "Name":  "the RESULT block has no Not finished line when everything finished",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -1884,7 +1884,7 @@
                         "Name":  "each folder becomes one zip that holds every original file with its own hash",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  141
+                        "Ms":  131
                     },
                     {
                         "Kind":  "executed",
@@ -1900,7 +1900,7 @@
                         "Name":  "an empty folder still gives a valid zip and a list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  22
                     },
                     {
                         "Kind":  "executed",
@@ -1908,7 +1908,7 @@
                         "Name":  "a file that cannot be read is reported and the loose copy is kept",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  38
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -1916,7 +1916,7 @@
                         "Name":  "a clean package passes the check: 4 of 4 zips, every file present and matching",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  178
+                        "Ms":  175
                     },
                     {
                         "Kind":  "executed",
@@ -1924,7 +1924,7 @@
                         "Name":  "a missing inner zip is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  210
+                        "Ms":  147
                     },
                     {
                         "Kind":  "executed",
@@ -1932,7 +1932,7 @@
                         "Name":  "a missing file list is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  141
+                        "Ms":  131
                     },
                     {
                         "Kind":  "executed",
@@ -1940,7 +1940,7 @@
                         "Name":  "a file removed from inside an evidence zip is reported by name",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  147
+                        "Ms":  169
                     },
                     {
                         "Kind":  "executed",
@@ -1948,7 +1948,7 @@
                         "Name":  "a file changed inside an evidence zip is reported as damaged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  147
+                        "Ms":  155
                     },
                     {
                         "Kind":  "executed",
@@ -1956,7 +1956,7 @@
                         "Name":  "an inner zip that is not a zip any more is reported as damaged",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  144
+                        "Ms":  146
                     },
                     {
                         "Kind":  "executed",
@@ -1964,7 +1964,7 @@
                         "Name":  "an extra file slipped into an evidence zip is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  137
+                        "Ms":  144
                     },
                     {
                         "Kind":  "executed",
@@ -1972,7 +1972,7 @@
                         "Name":  "a package with only 2 of the 4 zips fails the check and the summary line says so",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  125
+                        "Ms":  113
                     },
                     {
                         "Kind":  "executed",
@@ -1980,7 +1980,7 @@
                         "Name":  "the written zip report says what is in each zip and lists a problem when there is one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  149
+                        "Ms":  116
                     },
                     {
                         "Kind":  "executed",
@@ -1988,7 +1988,7 @@
                         "Name":  "a failed zip makes the final outcome INCOMPLETE, never COMPLIANT",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -1996,7 +1996,7 @@
                         "Name":  "simulated whole package: seal, then post-seal check passes for a clean package",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  229
+                        "Ms":  213
                     },
                     {
                         "Kind":  "executed",
@@ -2004,7 +2004,7 @@
                         "Name":  "simulated whole package: a damaged evidence zip is caught by the post-seal check and named in the report",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  169
+                        "Ms":  208
                     },
                     {
                         "Kind":  "executed",
@@ -2012,7 +2012,7 @@
                         "Name":  "the upload zip is checked against the sealed zip",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  137
+                        "Ms":  163
                     },
                     {
                         "Kind":  "executed",
@@ -2020,7 +2020,7 @@
                         "Name":  "the upload zip does not recompress the already compressed evidence",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  121
+                        "Ms":  137
                     },
                     {
                         "Kind":  "static",
@@ -2028,7 +2028,7 @@
                         "Name":  "both start and end collection pack all four folders, in the same order the names list them",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2036,7 +2036,7 @@
                         "Name":  "the default layout is one zip: no inner zips are made, the loose files stay, and each file is listed with its hash",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  67
+                        "Ms":  69
                     },
                     {
                         "Kind":  "executed",
@@ -2044,7 +2044,7 @@
                         "Name":  "a folder that was not copied is MISSING, makes the collector Failed and is never called listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -2060,7 +2060,7 @@
                         "Name":  "a clean package passes: all four folders found, matching, reported as [OK]",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  107
+                        "Ms":  120
                     },
                     {
                         "Kind":  "executed",
@@ -2068,7 +2068,7 @@
                         "Name":  "passing in the entry hashes already taken gives the same answer (nothing is read twice)",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  111
+                        "Ms":  127
                     },
                     {
                         "Kind":  "executed",
@@ -2076,7 +2076,7 @@
                         "Name":  "a file removed from the package is reported by name",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  136
+                        "Ms":  117
                     },
                     {
                         "Kind":  "executed",
@@ -2084,7 +2084,7 @@
                         "Name":  "a file changed inside the package is reported as damaged by name",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  112
+                        "Ms":  120
                     },
                     {
                         "Kind":  "executed",
@@ -2092,7 +2092,7 @@
                         "Name":  "an extra file planted among the evidence is reported as not listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  114
+                        "Ms":  141
                     },
                     {
                         "Kind":  "executed",
@@ -2100,7 +2100,7 @@
                         "Name":  "a missing file list is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  107
+                        "Ms":  115
                     },
                     {
                         "Kind":  "executed",
@@ -2108,7 +2108,7 @@
                         "Name":  "a folder that was never copied is reported and the line says how many are missing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  82
+                        "Ms":  95
                     },
                     {
                         "Kind":  "executed",
@@ -2116,7 +2116,7 @@
                         "Name":  "a folder listed with problems is reported and is never counted as fine",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  33
+                        "Ms":  34
                     },
                     {
                         "Kind":  "executed",
@@ -2132,7 +2132,7 @@
                         "Name":  "00_EVIDENCE_FILES.txt says what each folder is, where it is in the zip, and shows the one not copied",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  89
+                        "Ms":  96
                     },
                     {
                         "Kind":  "executed",
@@ -2140,7 +2140,7 @@
                         "Name":  "whole package: seal + post-seal check passes for a clean one-zip package",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  156
+                        "Ms":  166
                     },
                     {
                         "Kind":  "executed",
@@ -2148,7 +2148,7 @@
                         "Name":  "whole package: a file changed after sealing is caught by BOTH the seal and the evidence check, and named",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  142
+                        "Ms":  151
                     },
                     {
                         "Kind":  "executed",
@@ -2156,7 +2156,7 @@
                         "Name":  "whole package: a file deleted after sealing is caught and named",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  147
+                        "Ms":  149
                     },
                     {
                         "Kind":  "executed",
@@ -2164,7 +2164,7 @@
                         "Name":  "whole package: a damaged (unreadable) package zip is reported, not silently passed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  146
+                        "Ms":  143
                     },
                     {
                         "Kind":  "executed",
@@ -2172,7 +2172,7 @@
                         "Name":  "the how-to-verify line describes the layout in use",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2180,7 +2180,7 @@
                         "Name":  "the report label follows the layout",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -2188,7 +2188,7 @@
                         "Name":  "the shipped default is the one-zip layout",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -2196,7 +2196,7 @@
                         "Name":  "the how-to-verify text, report labels and post-seal check use the layout-aware helpers",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -2204,7 +2204,7 @@
                         "Name":  "the five old outcomes map to the four labels",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -2212,7 +2212,7 @@
                         "Name":  "a clean run reads COMPLIANT with a reason and the check counts",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -2220,7 +2220,7 @@
                         "Name":  "passed, failed, skipped and unfinished checks are counted separately",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2228,7 +2228,7 @@
                         "Name":  "postponed checks that never ran count as unfinished",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -2236,7 +2236,7 @@
                         "Name":  "INVALID: Roblox closed at DONE gives INVALID with the reason, even next to other findings",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -2244,7 +2244,7 @@
                         "Name":  "INVALID: a run flagged for restart is INVALID even without a stated reason",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2260,7 +2260,7 @@
                         "Name":  "INCOMPLETE names what did not finish",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -2276,7 +2276,7 @@
                         "Name":  "FINAL_OUTCOME and the top of flags.txt carry the same label",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  21
+                        "Ms":  20
                     },
                     {
                         "Kind":  "static",
@@ -2308,7 +2308,7 @@
                         "Name":  "UAC not as expected or unreadable: shown on camera",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  38
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -2324,7 +2324,7 @@
                         "Name":  "Defender exclusions: none found is silent; exclusions or an unreadable key are shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  37
+                        "Ms":  39
                     },
                     {
                         "Kind":  "executed",
@@ -2332,7 +2332,7 @@
                         "Name":  "Defender exclusions added during the match are flagged and shown at the end",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -2340,7 +2340,7 @@
                         "Name":  "Core isolation: all on is silent, anything else is shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  34
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -2356,7 +2356,7 @@
                         "Name":  "the silent-checks report lists every check with its result",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  45
+                        "Ms":  48
                     },
                     {
                         "Kind":  "executed",
@@ -2364,7 +2364,7 @@
                         "Name":  "the end repeat has no Autoruns and no hotkey step; set-up keeps both",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2372,7 +2372,7 @@
                         "Name":  "Tier 3 keeps the Device Manager step at the end",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  8
                     },
                     {
                         "Kind":  "static",
@@ -2380,7 +2380,7 @@
                         "Name":  "the running programs are shown once in every tier, and once more only when staff ask for it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  70
+                        "Ms":  63
                     },
                     {
                         "Kind":  "executed",
@@ -2388,7 +2388,7 @@
                         "Name":  "virtual desktop count is found when the first key has no value",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -2404,7 +2404,7 @@
                         "Name":  "firewall: \"no matching rules\" means zero rules, not a failed read",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -2420,7 +2420,7 @@
                         "Name":  "finding info: cached answer is identical to the uncached one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2444,7 +2444,7 @@
                         "Name":  "the regex cache is raised so the flag catalog is not recompiled on every lookup",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  5
                     },
                     {
                         "Kind":  "static",
@@ -2452,7 +2452,7 @@
                         "Name":  "zip entries use Fastest or NoCompression, never Optimal",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  6
                     },
                     {
                         "Kind":  "static",
@@ -2460,7 +2460,7 @@
                         "Name":  "every sealing phase is timed in the custody record",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -2468,7 +2468,7 @@
                         "Name":  "the script downloads the installer, checks the Roblox signature, and falls back to the browser",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -2476,7 +2476,7 @@
                         "Name":  "START HERE separates rule breaks and possible cheat types from reviewable leads, names no flag ID",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -2484,7 +2484,7 @@
                         "Name":  "START HERE with no flags says so with zero counts",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -2492,7 +2492,7 @@
                         "Name":  "Nearby Sharing settings that were read count as Completed, not Failed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  5
                     },
                     {
                         "Kind":  "static",
@@ -2516,7 +2516,7 @@
                         "Name":  "Windows PowerShell compiles every helper, also when the TEMP folder name is Cyrillic or missing, and finds nothing wrong in a clean program",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  3687
+                        "Ms":  3475
                     },
                     {
                         "Kind":  "executed",
@@ -2524,7 +2524,7 @@
                         "Name":  "a memory or hook check that read nothing is a failed check, never a clean one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  30
+                        "Ms":  29
                     },
                     {
                         "Kind":  "executed",
@@ -2532,7 +2532,7 @@
                         "Name":  "a Windows file the game has not loaded is not missing coverage; an unreadable one is",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  21
+                        "Ms":  23
                     },
                     {
                         "Kind":  "executed",
@@ -2540,7 +2540,7 @@
                         "Name":  "where a redirected function leads decides what it means",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -2548,7 +2548,7 @@
                         "Name":  "a file that only copies the Roblox name or folder is not taken for Roblox\u0027s own protection",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -2556,7 +2556,7 @@
                         "Name":  "the program is found in a command line, quoted or not, with spaces and with arguments",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -2564,7 +2564,7 @@
                         "Name":  "the company name is read from a certificate also when it holds a comma or quotes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -2580,7 +2580,7 @@
                         "Name":  "Discord, Steam and a recorder are known by maker on any drive, and a copy without that maker is not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -2588,7 +2588,7 @@
                         "Name":  "the signature read while a program ran is used, and a file swapped afterwards is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  35
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -2596,7 +2596,7 @@
                         "Name":  "a clock change by a program during the run is flagged; the same change seen in two logs counts once",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  29
+                        "Ms":  31
                     },
                     {
                         "Kind":  "executed",
@@ -2604,7 +2604,7 @@
                         "Name":  "the Windows time service correcting the clock is not called tampering",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  10
                     },
                     {
                         "Kind":  "static",
@@ -2612,7 +2612,7 @@
                         "Name":  "every command the script calls is on the protected list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  989
+                        "Ms":  1037
                     },
                     {
                         "Kind":  "static",
@@ -2620,7 +2620,7 @@
                         "Name":  "the player\u0027s window is put back in every way a run can end",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  57
+                        "Ms":  60
                     },
                     {
                         "Kind":  "executed",
@@ -2628,7 +2628,7 @@
                         "Name":  "the library starts in an empty window of its own and has the functions and lists it needs",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  98
+                        "Ms":  79
                     },
                     {
                         "Kind":  "executed",
@@ -2636,7 +2636,7 @@
                         "Name":  "a result written at the very moment a background scan ends is not lost",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  22
                     },
                     {
                         "Kind":  "static",
@@ -2644,7 +2644,7 @@
                         "Name":  "every background scan gets the shared name lists, the Roblox folders and one shared signature list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -2652,7 +2652,7 @@
                         "Name":  "names of real cheats are recognised with versions and extra words; ordinary words are only a weak match",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  32
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -2668,7 +2668,7 @@
                         "Name":  "only the real program folders of Windows count as Windows",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -2676,7 +2676,7 @@
                         "Name":  "a program that somebody put into the Windows folder is examined, a real Windows program is not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -2684,7 +2684,7 @@
                         "Name":  "the program list starts with Roblox and the newest programs and leaves out Windows itself",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -2692,7 +2692,7 @@
                         "Name":  "a program list that cannot be read is a gap, not an empty result",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -2700,7 +2700,7 @@
                         "Name":  "a Store app counts as signed by its maker, also from the folder of its last version; a look-alike folder does not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -2708,7 +2708,7 @@
                         "Name":  "the list of program names that Windows keeps (MUICache) is read",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  44
+                        "Ms":  23
                     },
                     {
                         "Kind":  "executed",
@@ -2716,7 +2716,7 @@
                         "Name":  "a cheat name in a run record is told apart from a name in a list that does not prove a run",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  29
+                        "Ms":  24
                     },
                     {
                         "Kind":  "executed",
@@ -2724,7 +2724,7 @@
                         "Name":  "a debugger that ran a year ago is not held against a developer; one that ran yesterday is shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -2732,7 +2732,7 @@
                         "Name":  "a program from a USB stick that was pulled out is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -2748,7 +2748,7 @@
                         "Name":  "several Defender records about one file are one threat; bundled software is not called a threat",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  34
+                        "Ms":  32
                     },
                     {
                         "Kind":  "executed",
@@ -2756,7 +2756,7 @@
                         "Name":  "without administrator rights the exclusion lists are not compared",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  17
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -2764,7 +2764,7 @@
                         "Name":  "switching an exclusion for another one is noticed, taking one away is the safe direction",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  23
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -2772,7 +2772,7 @@
                         "Name":  "a driver of an ordinary hardware tool is told apart from the same driver in a user folder or without a signature",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  26
+                        "Ms":  29
                     },
                     {
                         "Kind":  "executed",
@@ -2780,7 +2780,7 @@
                         "Name":  "driver updates are one line; a driver whose file is gone or unsigned stands alone",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -2788,7 +2788,7 @@
                         "Name":  "a process number that Windows gave to another program is not judged as the first program",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -2796,7 +2796,7 @@
                         "Name":  "a program kept only as data is not called injected code, and an unsigned program that refuses to be read is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -2804,7 +2804,7 @@
                         "Name":  "deleted files are read on every disk: a cheat name counts at any age, other programs only for two weeks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  60
+                        "Ms":  55
                     },
                     {
                         "Kind":  "executed",
@@ -2812,7 +2812,7 @@
                         "Name":  "the browser history is searched to its end: hits across blocks, deleted rows, other alphabets and Firefox downloads",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  867
+                        "Ms":  765
                     },
                     {
                         "Kind":  "executed",
@@ -2820,7 +2820,7 @@
                         "Name":  "browsers are found by their folder layout, also ones this script has no name for",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  44
+                        "Ms":  42
                     },
                     {
                         "Kind":  "executed",
@@ -2828,7 +2828,7 @@
                         "Name":  "a history file that cannot be read is a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  20
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -2836,7 +2836,7 @@
                         "Name":  "every program name in the download folders is looked at, not only the newest ones, and cloud files are left alone",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  61
+                        "Ms":  57
                     },
                     {
                         "Kind":  "executed",
@@ -2844,7 +2844,7 @@
                         "Name":  "only a real program behind a picture name counts, a text that starts with the same two letters does not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  23
                     },
                     {
                         "Kind":  "executed",
@@ -2852,7 +2852,7 @@
                         "Name":  "a disguised file is reported, a signed one and a Windows copy are not called disguised",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  38
                     },
                     {
                         "Kind":  "executed",
@@ -2860,7 +2860,7 @@
                         "Name":  "only folders with the game in them are judged; Studio is left out, and no game folder means the check did not run",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  23
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -2868,7 +2868,7 @@
                         "Name":  "a device that is both a serial port and a mouse is reported, parts built into the PC are not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -2876,7 +2876,7 @@
                         "Name":  "factory placeholders are recognised, a real serial number is not one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -2884,7 +2884,7 @@
                         "Name":  "a file name in the detail text does not change how a warning is rated",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  9
                     },
                     {
                         "Kind":  "executed",
@@ -2892,7 +2892,7 @@
                         "Name":  "a whole drive that Defender must ignore is rated as a risky exclusion",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -2900,7 +2900,7 @@
                         "Name":  "an ordinary hardware tool\u0027s signed driver is no flag; the same name unsigned or in a user folder is a lead",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  45
+                        "Ms":  50
                     },
                     {
                         "Kind":  "executed",
@@ -2916,7 +2916,7 @@
                         "Name":  "a driver service that came and went during the match counts more than one from before the script started",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  26
                     },
                     {
                         "Kind":  "executed",
@@ -2924,7 +2924,7 @@
                         "Name":  "Defender naming a listed driver is the same reason again, not a second one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -2932,7 +2932,7 @@
                         "Name":  "a Windows record belongs to a driver only when it names exactly that file or service",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  23
+                        "Ms":  22
                     },
                     {
                         "Kind":  "executed",
@@ -2940,7 +2940,7 @@
                         "Name":  "two different installed programs cannot add up to the owner of a driver",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  11
                     },
                     {
                         "Kind":  "executed",
@@ -2956,7 +2956,7 @@
                         "Name":  "install records are matched to the service that is there now, also when Windows wrote its shown name",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  120
+                        "Ms":  107
                     },
                     {
                         "Kind":  "executed",
@@ -2964,7 +2964,7 @@
                         "Name":  "a log that Windows ships switched off is only noted; an ordinary log that cannot be read is a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  41
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -2972,7 +2972,7 @@
                         "Name":  "reaching the record limit is a gap only when records from this session may be missing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -2980,7 +2980,7 @@
                         "Name":  "a PCI part without a driver is common; it is a lead only when it appeared during the match",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  33
                     },
                     {
                         "Kind":  "executed",
@@ -2988,7 +2988,7 @@
                         "Name":  "the name of the chip maker does not explain a DMA card; the signed driver of a capture card does",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  5
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -2996,7 +2996,7 @@
                         "Name":  "the Windows setup log: installs and removals are told apart and the driver package is read",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -3004,7 +3004,7 @@
                         "Name":  "flags that Roblox itself allows are no finding, and parts of other words do not count as an advantage flag",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -3012,7 +3012,7 @@
                         "Name":  "a flag name in a Roblox log counts only when it is written out in full",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -3020,7 +3020,7 @@
                         "Name":  "the game\u0027s own experiment file: normal entries are nothing, added plain flags are found, a new form is not blamed on the player",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  35
+                        "Ms":  43
                     },
                     {
                         "Kind":  "executed",
@@ -3028,7 +3028,7 @@
                         "Name":  "the settings files that every PC with Roblox has raise no flag",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  122
+                        "Ms":  98
                     },
                     {
                         "Kind":  "executed",
@@ -3036,7 +3036,7 @@
                         "Name":  "an advantage flag in the game\u0027s override file, and an experiment file that was locked, are found",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  64
+                        "Ms":  72
                     },
                     {
                         "Kind":  "executed",
@@ -3044,7 +3044,7 @@
                         "Name":  "Windows\u0027 own driver is not USB sharing; real USB sharing is; a remote-control program\u0027s USB driver is only listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -3060,7 +3060,7 @@
                         "Name":  "the two records that Windows writes about one crash count as one shutdown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  34
                     },
                     {
                         "Kind":  "executed",
@@ -3068,7 +3068,7 @@
                         "Name":  "the same refused file is one line with a count, and the newest records are kept",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  29
+                        "Ms":  26
                     },
                     {
                         "Kind":  "executed",
@@ -3076,7 +3076,7 @@
                         "Name":  "the look back over 30 days does not change what is said about the logs of this session",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -3084,7 +3084,7 @@
                         "Name":  "a look back that ran out of time is a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  35
+                        "Ms":  34
                     },
                     {
                         "Kind":  "executed",
@@ -3092,7 +3092,7 @@
                         "Name":  "names of cheats, ordinary tools and ordinary words are told apart",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  40
                     },
                     {
                         "Kind":  "executed",
@@ -3100,7 +3100,7 @@
                         "Name":  "files that only lie in a folder share one lead; a running program gets its own; ordinary words and tools are only listed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  51
+                        "Ms":  52
                     },
                     {
                         "Kind":  "executed",
@@ -3116,7 +3116,7 @@
                         "Name":  "an outside pattern that is too slow is switched off and the report says so; a built-in one never is",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  193
+                        "Ms":  197
                     },
                     {
                         "Kind":  "executed",
@@ -3124,7 +3124,7 @@
                         "Name":  "when the check of the evidence itself fails, no flag keeps the strongest class and the run is incomplete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  117
+                        "Ms":  136
                     },
                     {
                         "Kind":  "executed",
@@ -3132,7 +3132,7 @@
                         "Name":  "changed code in the game: a shorter reading is not compared, a known program is only noted, an unexpected target counts",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  108
+                        "Ms":  112
                     },
                     {
                         "Kind":  "executed",
@@ -3140,7 +3140,7 @@
                         "Name":  "START HERE puts a detected cheat first, then possible ones, and never under background",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -3148,7 +3148,7 @@
                         "Name":  "repeated observations are counted once, however often the report asks",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  14
                     },
                     {
                         "Kind":  "static",
@@ -3156,7 +3156,7 @@
                         "Name":  "the machine-readable flag list is a list also when there is only one flag",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  8
+                        "Ms":  7
                     },
                     {
                         "Kind":  "static",
@@ -3164,7 +3164,7 @@
                         "Name":  "the live guard counts desktops with the same code as the rest of the script",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -3172,7 +3172,7 @@
                         "Name":  "more windows than the desktop list explains means not known, and one desktop without a list is one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  9
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -3180,7 +3180,7 @@
                         "Name":  "a league rule that was never measured makes the run INCOMPLETE; a measured break of it does not count as a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -3196,7 +3196,7 @@
                         "Name":  "a zip that another program holds for a moment is packed and read again, and a missing one is reported at once",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  29
+                        "Ms":  27
                     },
                     {
                         "Kind":  "executed",
@@ -3204,7 +3204,7 @@
                         "Name":  "one file that cannot be read is named and does not stop the others",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  24
+                        "Ms":  27
                     },
                     {
                         "Kind":  "executed",
@@ -3212,7 +3212,7 @@
                         "Name":  "a folder given by its short 8.3 name gives the same names inside the zip",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  43
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -3220,7 +3220,7 @@
                         "Name":  "hidden files and names that are too long are kept in the copy of a folder",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  49
+                        "Ms":  57
                     },
                     {
                         "Kind":  "executed",
@@ -3228,7 +3228,7 @@
                         "Name":  "a file that cannot be copied is named and makes the copy partial",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  32
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -3236,7 +3236,7 @@
                         "Name":  "untouched start files pass, and the seal is the one shown on camera",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  32
+                        "Ms":  31
                     },
                     {
                         "Kind":  "executed",
@@ -3244,7 +3244,7 @@
                         "Name":  "a changed start file is found",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  30
                     },
                     {
                         "Kind":  "executed",
@@ -3252,7 +3252,7 @@
                         "Name":  "a start file AND its seal rewritten together are still found, because the seal is no longer the one shown on camera",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  47
                     },
                     {
                         "Kind":  "executed",
@@ -3260,7 +3260,7 @@
                         "Name":  "the zip from the start being gone is a finding and a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  21
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -3268,7 +3268,7 @@
                         "Name":  "the state of the file-change journal is read in another Windows language, and \"not active\" is told apart from \"not allowed\"",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -3276,7 +3276,7 @@
                         "Name":  "journal lines in another language are understood by their numbers",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -3292,7 +3292,7 @@
                         "Name":  "the journal of this session is read once, and a journal that cannot be read is a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -3308,7 +3308,7 @@
                         "Name":  "when the result changes at the end, every report that shows it says the same",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  56
+                        "Ms":  65
                     },
                     {
                         "Kind":  "executed",
@@ -3316,7 +3316,7 @@
                         "Name":  "when the findings zip cannot be written the reports go into a second zip, and the result says so",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  33
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -3324,7 +3324,7 @@
                         "Name":  "when the Desktop cannot be used, another folder is used and the player is told where",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -3332,7 +3332,7 @@
                         "Name":  "a list that could not be read is named as not compared instead of looking like changes",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  30
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -3340,7 +3340,7 @@
                         "Name":  "the oldest Prefetch files leaving a full folder is normal, a recent one leaving is not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  38
+                        "Ms":  45
                     },
                     {
                         "Kind":  "executed",
@@ -3356,7 +3356,7 @@
                         "Name":  "a computer name that Windows cut to 15 characters is the same PC; another name is not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  8
                     },
                     {
                         "Kind":  "executed",
@@ -3364,7 +3364,7 @@
                         "Name":  "a record is only confirmed by its own log, number and event",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  63
+                        "Ms":  70
                     },
                     {
                         "Kind":  "executed",
@@ -3372,7 +3372,7 @@
                         "Name":  "a program is confirmed by number, start time and file together, and a finding about two programs is not called contradicted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  55
+                        "Ms":  50
                     },
                     {
                         "Kind":  "executed",
@@ -3380,7 +3380,7 @@
                         "Name":  "a program that the player opened from the desktop, also through a command window, breaks the allowed-programs rule",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  32
                     },
                     {
                         "Kind":  "executed",
@@ -3388,7 +3388,7 @@
                         "Name":  "a command window started by a scheduled task or service is not the player opening a program",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -3396,7 +3396,7 @@
                         "Name":  "a process number that Windows hands out again does not make a player\u0027s program one of this script\u0027s own",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -3404,7 +3404,7 @@
                         "Name":  "a helper of an allowed program that was already open is no rule break, and an unknown program it starts is",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -3412,7 +3412,7 @@
                         "Name":  "no recorded program start at all means the allowed-programs rule was not measured",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  9
                     },
                     {
                         "Kind":  "static",
@@ -3420,7 +3420,7 @@
                         "Name":  "values from an earlier run in the same window are cleared at the start",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  29
                     },
                     {
                         "Kind":  "executed",
@@ -3428,7 +3428,7 @@
                         "Name":  "a minute of the match that nobody watched is a gap; the same pause before the match is only shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  26
+                        "Ms":  30
                     },
                     {
                         "Kind":  "executed",
@@ -3436,7 +3436,7 @@
                         "Name":  "when the screens could never be counted during the run, the one-display rule is not called checked",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -3444,7 +3444,7 @@
                         "Name":  "looks at the programs with access to Roblox: all failed is a gap, one failed is a note",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  26
+                        "Ms":  22
                     },
                     {
                         "Kind":  "static",
@@ -3452,7 +3452,7 @@
                         "Name":  "an earlier run\u0027s changes are undone before new ones are made, and the trace is compared when the list of program starts is complete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  19
                     },
                     {
                         "Kind":  "executed",
@@ -3460,7 +3460,7 @@
                         "Name":  "a program that is still there and unknown counts; one that closed at once, or a part of Windows that cannot be read, is only shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  16
+                        "Ms":  24
                     },
                     {
                         "Kind":  "executed",
@@ -3468,7 +3468,7 @@
                         "Name":  "a server is judged by who can reach it, who made it and whether it is a web page",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -3476,7 +3476,7 @@
                         "Name":  "every address is looked at, once for each program and port, and a port whose program has closed is named",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -3484,7 +3484,7 @@
                         "Name":  "the question for a web page goes to the right address and reads the title",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  47
+                        "Ms":  45
                     },
                     {
                         "Kind":  "executed",
@@ -3492,7 +3492,7 @@
                         "Name":  "the check for one screen stops waiting after its limit, says so, and confirms nothing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  24
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -3500,7 +3500,7 @@
                         "Name":  "the game\u0027s own log is read from its first line to its last, also when smaller logs are newer",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  413
+                        "Ms":  430
                     },
                     {
                         "Kind":  "executed",
@@ -3508,7 +3508,7 @@
                         "Name":  "a game that ran and left no log is a gap; no log when Roblox did not run is not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  30
+                        "Ms":  31
                     },
                     {
                         "Kind":  "executed",
@@ -3516,7 +3516,7 @@
                         "Name":  "a line that repeats with other numbers is one line, and what is left out is counted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -3540,7 +3540,7 @@
                         "Name":  "program starts are read with name, number and time",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  10
+                        "Ms":  12
                     },
                     {
                         "Kind":  "executed",
@@ -3548,7 +3548,7 @@
                         "Name":  "only a start during the match that no other record has is reported",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -3556,7 +3556,7 @@
                         "Name":  "the audit setting is read as a number, whatever the language of Windows",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  12
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -3564,7 +3564,7 @@
                         "Name":  "the player\u0027s own audit setting is the same after the run, also on a Windows in another language",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  34
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -3580,7 +3580,7 @@
                         "Name":  "program starts that cannot be read from the Security log are a gap when they should be there",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -3588,7 +3588,7 @@
                         "Name":  "changes of a run that crashed are put back at the next start, but only what is still as the script left it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  126
+                        "Ms":  125
                     },
                     {
                         "Kind":  "executed",
@@ -3596,7 +3596,7 @@
                         "Name":  "a change that could not be put back stays on the list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  28
+                        "Ms":  29
                     },
                     {
                         "Kind":  "executed",
@@ -3604,7 +3604,7 @@
                         "Name":  "while another window of the check is open its changes are left alone, and the player is asked to close it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  32
+                        "Ms":  34
                     },
                     {
                         "Kind":  "executed",
@@ -3620,7 +3620,7 @@
                         "Name":  "closing the window undoes exactly what is changed at that moment",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  27
                     },
                     {
                         "Kind":  "executed",
@@ -3628,7 +3628,7 @@
                         "Name":  "the helper for a closed window really puts back a value, runs the undo commands and clears the list",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  491
+                        "Ms":  524
                     },
                     {
                         "Kind":  "executed",
@@ -3636,7 +3636,7 @@
                         "Name":  "a mouse watch without a result is not counted as complete; clicks made by software in Roblox still belong to Roblox when the game has closed since",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  36
+                        "Ms":  43
                     },
                     {
                         "Kind":  "executed",
@@ -3644,7 +3644,7 @@
                         "Name":  "the whole word STOP ends the run at any \"press Enter\"; a typing mistake does not",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  18
+                        "Ms":  14
                     },
                     {
                         "Kind":  "static",
@@ -3652,7 +3652,7 @@
                         "Name":  "typing STOP is told as a stop, not as an error, and the main run still puts everything back",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -3660,7 +3660,7 @@
                         "Name":  "the script closes Roblox itself and only asks when that does not work",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -3668,7 +3668,7 @@
                         "Name":  "the run code is random, easy to read, and in every place that shows the outcome",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  53
+                        "Ms":  31
                     },
                     {
                         "Kind":  "executed",
@@ -3676,7 +3676,7 @@
                         "Name":  "a taskbar that hides itself is asked about, then noted; one that stays asks nothing; an unknown one is noted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  18
                     },
                     {
                         "Kind":  "executed",
@@ -3684,7 +3684,7 @@
                         "Name":  "the script uninstalls the Store version after a YES; when Windows refuses, the player does it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  32
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -3692,7 +3692,7 @@
                         "Name":  "every link type in both places is looked at, and a launcher that took over only one of them is found",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  37
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -3708,7 +3708,7 @@
                         "Name":  "a protection counts when it is running, not when its switch is on",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  39
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -3716,7 +3716,7 @@
                         "Name":  "exclusions set by policy count, a list Windows does not have is no problem, and one that may not be read is",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  42
+                        "Ms":  53
                     },
                     {
                         "Kind":  "executed",
@@ -3724,7 +3724,7 @@
                         "Name":  "the list is taken over in both ways Windows writes text, and unsigned entries are picked out",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  84
+                        "Ms":  52
                     },
                     {
                         "Kind":  "executed",
@@ -3732,7 +3732,7 @@
                         "Name":  "a short list, a list with other columns and a run that never ends are not used, and the program is ended",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  56
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -3740,7 +3740,7 @@
                         "Name":  "the tool is only used when it comes from Microsoft and passes the check; after that nobody can swap it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  50
+                        "Ms":  20
                     },
                     {
                         "Kind":  "executed",
@@ -3748,7 +3748,7 @@
                         "Name":  "a list that worked is silent; a failure, or the staff setting, shows the window",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -3756,7 +3756,7 @@
                         "Name":  "the device list is read by the script; when it cannot be read, Device Manager is shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  52
+                        "Ms":  32
                     },
                     {
                         "Kind":  "executed",
@@ -3764,7 +3764,7 @@
                         "Name":  "what a player has to do for each tier, and what staff can switch back on",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  125
+                        "Ms":  21
                     },
                     {
                         "Kind":  "executed",
@@ -3772,7 +3772,7 @@
                         "Name":  "one desktop is counted by the script while the game loads; anything else, or the staff setting, is shown",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  30
+                        "Ms":  25
                     },
                     {
                         "Kind":  "executed",
@@ -3780,7 +3780,7 @@
                         "Name":  "the lists a Tier 1 player used to scroll through are saved, with their fingerprints in the custody log; a failure is not a pass",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  84
+                        "Ms":  45
                     },
                     {
                         "Kind":  "static",
@@ -3788,7 +3788,7 @@
                         "Name":  "everything that can spoil a run is looked at before Roblox is deleted, and the game has to be open when the match window opens",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  31
+                        "Ms":  16
                     },
                     {
                         "Kind":  "executed",
@@ -3796,7 +3796,7 @@
                         "Name":  "a file in use is named inside the ZIP and the rest is packed; without the sealed file there is no ZIP at all",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  44
+                        "Ms":  42
                     },
                     {
                         "Kind":  "executed",
@@ -3804,7 +3804,7 @@
                         "Name":  "the window the script runs in, recorders and reused program numbers are left alone; everything else is closed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  91
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -3812,7 +3812,7 @@
                         "Name":  "a list of programs that could not be read is a gap, not \"nothing to close\"",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -3820,7 +3820,7 @@
                         "Name":  "what a launcher holds is saved before it is deleted, and nothing is deleted when saving fails",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  96
+                        "Ms":  82
                     },
                     {
                         "Kind":  "executed",
@@ -3828,7 +3828,7 @@
                         "Name":  "the old FPS limit comes back without a question, a player without one is not asked, and a skipped question changes nothing",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  28
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -3836,7 +3836,7 @@
                         "Name":  "the file is found when Defender names several things, and temporary programs count as programs",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  6
                     },
                     {
                         "Kind":  "executed",
@@ -3852,7 +3852,7 @@
                         "Name":  "all parts of this script\u0027s own text are left out, also the parts that do not name it; what the player ran is shown once",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  33
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -3860,7 +3860,7 @@
                         "Name":  "firewall changes are read with the numbers of Windows 11 too; only rules that block something become a flag",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  19
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -3868,7 +3868,7 @@
                         "Name":  "refused files, several files in one Defender record, and crash names in any language are read",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  17
                     },
                     {
                         "Kind":  "executed",
@@ -3876,7 +3876,7 @@
                         "Name":  "a list of programs that comes back empty is a list that could not be read",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  132
+                        "Ms":  140
                     },
                     {
                         "Kind":  "executed",
@@ -3884,7 +3884,7 @@
                         "Name":  "a program that only has the name of a Windows tool is not taken for one of this script\u0027s helpers",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  50
+                        "Ms":  49
                     },
                     {
                         "Kind":  "executed",
@@ -3892,7 +3892,7 @@
                         "Name":  "many harmless entries of one kind do not hide the entries of another; a refused read is a gap",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  238
+                        "Ms":  297
                     },
                     {
                         "Kind":  "executed",
@@ -3900,7 +3900,7 @@
                         "Name":  "no block rules is a valid answer in every language; rules that cannot be read are a gap unless the firewall is off",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  32
                     },
                     {
                         "Kind":  "executed",
@@ -3908,7 +3908,7 @@
                         "Name":  "a player without a proxy is not told that they had one, and the copy for 32-bit programs is put back too",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  11
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -3916,7 +3916,7 @@
                         "Name":  "an entry that cannot be written to the live log waits and is written with the next one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  22
+                        "Ms":  26
                     },
                     {
                         "Kind":  "executed",
@@ -3924,7 +3924,7 @@
                         "Name":  "a script that was run from memory still leaves the fingerprint of the text that ran",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  274
+                        "Ms":  325
                     },
                     {
                         "Kind":  "executed",
@@ -3932,7 +3932,7 @@
                         "Name":  "a report that cannot be written makes the run incomplete",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  428
+                        "Ms":  530
                     },
                     {
                         "Kind":  "executed",
@@ -3940,7 +3940,7 @@
                         "Name":  "two entries with the same name in a zip are both looked at",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  14
+                        "Ms":  15
                     },
                     {
                         "Kind":  "executed",
@@ -3956,7 +3956,7 @@
                         "Name":  "a file named by a flag is found in the raw records, and a record under the short name of its log",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  25
+                        "Ms":  27
                     },
                     {
                         "Kind":  "executed",
@@ -3964,7 +3964,7 @@
                         "Name":  "the rows of the evidence tables are searched as text that is built once",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -3972,7 +3972,7 @@
                         "Name":  "the names in the package are compared without regard to capital letters, also when there is only one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  14
                     },
                     {
                         "Kind":  "executed",
@@ -3980,7 +3980,7 @@
                         "Name":  "what Roblox started is judged by file and maker, not by its name; the first end after the start is the right one",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  29
                     },
                     {
                         "Kind":  "executed",
@@ -3988,7 +3988,7 @@
                         "Name":  "a program outside the protected folders gets a fingerprint, and a parent whose path is hidden is looked up another way",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  20
+                        "Ms":  21
                     },
                     {
                         "Kind":  "executed",
@@ -3996,7 +3996,7 @@
                         "Name":  "the reason why a list of loaded files cannot be read is kept",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  260
+                        "Ms":  322
                     },
                     {
                         "Kind":  "executed",
@@ -4020,7 +4020,7 @@
                         "Name":  "files with the same name are still linked when only one of them could be fingerprinted",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  33
+                        "Ms":  35
                     },
                     {
                         "Kind":  "executed",
@@ -4028,7 +4028,7 @@
                         "Name":  "a folder is not called a launcher because its name ends in strap; the files of a launcher count",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  29
                     },
                     {
                         "Kind":  "static",
@@ -4036,7 +4036,7 @@
                         "Name":  "the tests leave no stand-in in the window they were started from",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  43
+                        "Ms":  41
                     },
                     {
                         "Kind":  "static",
@@ -4044,7 +4044,7 @@
                         "Name":  "every place in the script gives the same version",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  37
+                        "Ms":  36
                     },
                     {
                         "Kind":  "executed",
@@ -4052,7 +4052,7 @@
                         "Name":  "a click in the window cannot pause the run, also after a question; the old setting comes back at the end",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  613
+                        "Ms":  698
                     },
                     {
                         "Kind":  "static",
@@ -4060,7 +4060,7 @@
                         "Name":  "the click setting is switched before the first question of the main run and put back with the rest of the window",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  15
+                        "Ms":  19
                     },
                     {
                         "Kind":  "executed",
@@ -4068,7 +4068,7 @@
                         "Name":  "a game that needs time to close is waited for, and nobody is asked to close it",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  13
                     },
                     {
                         "Kind":  "executed",
@@ -4076,7 +4076,7 @@
                         "Name":  "a game that cannot be stopped ends the wait and leaves the reason in the record",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  1008
+                        "Ms":  1009
                     },
                     {
                         "Kind":  "executed",
@@ -4084,7 +4084,7 @@
                         "Name":  "nothing open: nothing is stopped and there is no wait",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  6
+                        "Ms":  7
                     },
                     {
                         "Kind":  "executed",
@@ -4092,7 +4092,7 @@
                         "Name":  "signatures read a few at a time are the same as one by one, and a changed file is read again",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  187
+                        "Ms":  204
                     },
                     {
                         "Kind":  "executed",
@@ -4100,7 +4100,7 @@
                         "Name":  "nothing is read ahead while the game is open",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  7
+                        "Ms":  10
                     },
                     {
                         "Kind":  "executed",
@@ -4108,7 +4108,7 @@
                         "Name":  "the direct fingerprint is the same as that of Get-FileHash, also for an empty file; a missing or locked file is named unreadable",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  27
+                        "Ms":  28
                     },
                     {
                         "Kind":  "executed",
@@ -4116,7 +4116,7 @@
                         "Name":  "the check of the finished zip handles 2,000 files in seconds and still names a file that is not in the seal",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  276
+                        "Ms":  289
                     },
                     {
                         "Kind":  "static",
@@ -4124,7 +4124,31 @@
                         "Name":  "the player sees what is happening while the files are packed",
                         "Passed":  true,
                         "Message":  "",
-                        "Ms":  13
+                        "Ms":  17
+                    },
+                    {
+                        "Kind":  "executed",
+                        "Group":  "starters",
+                        "Name":  "L1, L2 and L3 start the script next to them with the right level, also from a folder with a difficult name",
+                        "Passed":  true,
+                        "Message":  "",
+                        "Ms":  4564
+                    },
+                    {
+                        "Kind":  "executed",
+                        "Group":  "starters",
+                        "Name":  "a level that was passed on is used, anything else is asked for",
+                        "Passed":  true,
+                        "Message":  "",
+                        "Ms":  11
+                    },
+                    {
+                        "Kind":  "executed",
+                        "Group":  "starters",
+                        "Name":  "the script can still be run as text (irm | iex) with its parameter line",
+                        "Passed":  true,
+                        "Message":  "",
+                        "Ms":  8
                     }
                 ]
 }

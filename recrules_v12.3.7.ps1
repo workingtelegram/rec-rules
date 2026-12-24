@@ -1,4 +1,6 @@
 #Requires -RunAsAdministrator
+# -StartLevel 1, 2 or 3 is what L1.cmd, L2.cmd and L3.cmd pass on. Without it the script asks.
+param([string]$StartLevel = '')
 Clear-Host
 # The flag catalog has well over 100 patterns; the .NET default keeps only 15 compiled, so every flag lookup recompiled most of them.
 try { [regex]::CacheSize = 800 } catch {}
@@ -6,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.6'
+$global:HelperBuild = 'V12.3.7'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -257,7 +259,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1586,7 +1588,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -1922,7 +1924,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2071,7 +2073,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2162,7 +2164,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2386,7 +2388,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2646,7 +2648,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.6";
+    public const string Build = "V12.3.7";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -7362,7 +7364,7 @@ Write-Host "  Before you start, turn ON Memory Integrity (in Core Isolation)." -
 Write-Host "  If it is off: turn it on and restart your PC. Do this BEFORE you record." -ForegroundColor DarkYellow
 Write-Host ""
 
-$tier = $null
+$tier = $null; if ($StartLevel -match '^\s*L?([123])\s*$') { $tier = $Matches[1]; Write-Host "You started L$tier (tier $tier)." -ForegroundColor White }
 while ($tier -notin @('1', '2', '3')) {
     $tier = Read-Host "Type your tier: 1, 2 or 3"
 }
@@ -8040,7 +8042,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.6'
+$global:ToolVersion = 'V12.3.7'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -18666,7 +18668,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.6 build 2026-12-24b'
+$global:BuildStamp = '12.3.7 build 2026-12-24c'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

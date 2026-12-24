@@ -1,0 +1,21 @@
+## REC Rules L1: the quick check
+Closes Roblox, but not your other apps. Roblox is not reinstalled.
+
+**Download:** PASTE-DOWNLOAD-LINK-HERE
+
+**Before you start**
+- In Windows Security > Device security > Core isolation, everything must be ON. Restart your PC if you changed something.
+- Use one screen only.
+- Start recording your **full screen**: 1080p, 60 FPS, with sound.
+
+**How to run it**
+**1.** Right-click the ZIP and choose **Extract All**.
+**2.** Open the new folder and double-click **L1**.
+**3.** Click **Yes** when Windows asks. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
+**4.** Type `YES`, then do what the window tells you.
+**5.** Open Roblox when it says so and play your match. Your other apps can stay open.
+**6.** After the match, keep Roblox open, go back to the window and type `DONE`.
+**7.** Send the **AC-FINDINGS** zip in **ow-submissions** (it is already copied, just press Ctrl+V).
+**8.** Stop recording, upload your recording to YouTube as **Unlisted**, and post the link there too.
+
+Do not close the blue window. To quit early, type `STOP`.

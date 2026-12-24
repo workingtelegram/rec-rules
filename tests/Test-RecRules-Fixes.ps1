@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.6).
+﻿# Regression tests for the REC Rules script (V12.3.7).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2183,6 +2183,27 @@ T executed speed 'the check of the finished zip handles 2,000 files in seconds a
     $t = [IO.File]::ReadAllText((Join-Path $o 'QUALITY-CHECK-B.txt')); if ($sec -gt 10) { throw "took $sec s" }; if ($t -notmatch '1 zip entr') { throw $t }; $t -match '\[OK\] Evidence manifest is complete: all 2001' -and $t -match '0 entr\(ies\) changed or missing, 1 zip entr\(ies\) not in the seal' }
 T static progress 'the player sees what is happening while the files are packed' {
     $b = @($top | Where-Object { $_.Name -eq 'Save-FinalPackage' })[0].Extent.Text; @(1..4 | Where-Object { $b -match "Step $_ of 4" }).Count -eq 4 -and $source -match 'Packing your files\. This usually takes' }
+
+
+# ---- V12.3.7: L1, L2, L3 ----
+$script:starters = @(1..3 | ForEach-Object { Join-Path (Split-Path -Parent $Script) "L$_.cmd" })
+if ($realPs -and (Test-Path -LiteralPath $realPs) -and @($starters | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 3) {
+    T executed starters 'L1, L2 and L3 start the script next to them with the right level, also from a folder with a difficult name' {
+        $dir = Join-Path $sandbox "it's a (test) & more"; [void][IO.Directory]::CreateDirectory($dir); $got = @()
+        [IO.File]::WriteAllText((Join-Path $dir 'recrules_v0.ps1'), "param([string]`$StartLevel = '')`n[IO.File]::WriteAllText((Join-Path `$PSScriptRoot ('level' + `$StartLevel + '.txt')), 'x')")
+        foreach ($n in 1..3) {
+            # the same file without the Administrator question and without the window that stays open
+            $c = [IO.File]::ReadAllText($starters[$n - 1]); $t = $c.Replace('-Verb RunAs', '-WindowStyle Hidden -Wait').Replace('-NoExit ', ''); if ($t.Length -eq $c.Length) { throw 'the file is not as expected' }; [IO.File]::WriteAllText((Join-Path $dir "L$n.cmd"), $t)
+            $si = New-Object System.Diagnostics.ProcessStartInfo((Join-Path $dir "L$n.cmd")); $si.UseShellExecute = $true; $si.WindowStyle = 'Hidden'; $pr = [System.Diagnostics.Process]::Start($si); if (-not $pr.WaitForExit(30000)) { $pr.Kill(); throw "L$n did not finish" }
+            if ([IO.File]::Exists((Join-Path $dir "level$n.txt"))) { $got += $n }
+        }
+        ($got -join ',') -eq '1,2,3' }
+}
+T executed starters 'a level that was passed on is used, anything else is asked for' {
+    $i = $source.IndexOf('$tier = $null; if ($StartLevel'); $code = [scriptblock]::Create($source.Substring($i, $source.IndexOf('$themes = @{', $i) - $i) + "`n`$tier")
+    $o = @(); foreach ($StartLevel in '1', 'L2', 'l3') { $o += & $code }; foreach ($StartLevel in '', '4', '12') { $global:Answers.Enqueue('9'); $global:Answers.Enqueue('2'); $o += & $code }
+    ($o -join ',') -eq '1,2,3,2,2,2' -and $global:Answers.Count -eq 0 }
+T executed starters 'the script can still be run as text (irm | iex) with its parameter line' { $t = $source.Substring(0, $source.IndexOf('Clear-Host')) + "'level=[' + `$StartLevel + ']'"; (Invoke-Expression ($t -replace '#Requires.*', '')) -eq 'level=[]' }
 
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----

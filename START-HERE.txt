@@ -1,0 +1,17 @@
+REC RULES - HOW TO RUN IT
+
+1. Take the files out of the ZIP first: right-click the ZIP, choose "Extract All".
+2. Start your recording (full screen, 1080p, 60 FPS, with sound).
+3. Double-click the level staff gave you:
+
+     L1   quick check. Closes Roblox, not your other apps.
+     L2   full check. DELETES Roblox and Roblox Studio and installs Roblox again. Closes your other apps.
+     L3   strictest check. The same as L2, and you also record with your phone.
+
+4. Click YES when Windows asks.
+   "Windows protected your PC"? Click "More info", then "Run anyway".
+5. Do what the window tells you. Do not close it.
+6. After your match, keep Roblox open and type DONE.
+7. Send the AC-FINDINGS zip from your Desktop to staff.
+
+Save your work before L2 or L3. To quit early, type STOP.

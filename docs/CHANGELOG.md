@@ -1,3 +1,9 @@
+# REC Rules V12.3.7: one double-click per level (build 2026-12-24c)
+
+- `L1.cmd`, `L2.cmd` and `L3.cmd` start the script as Administrator with the level already chosen. Started without them, the script asks for the tier as before.
+- New README, a short guide for players, and ready-made Discord messages for each level. The testing guide moved to `docs/TESTING.md`.
+- The checks are the same as in V12.3.6.
+
 # REC Rules V12.3.6: fixes after the first real run as Administrator (build 2026-12-24b)
 
 Tests: 515 of 515 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (10 new). Practice runs of all three tiers went through to the ZIP. **Not run yet: this version as Administrator, and Tier 2 and 3 as Administrator.**
