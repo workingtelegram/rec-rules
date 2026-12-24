@@ -6049,6 +6049,20 @@ $RobloxSettingsTemplate = @'
 </roblox>
 '@
 
+# Writes the FPS limit into Roblox's settings file (made from the default template when it is not there yet) and reads it back. Roblox must be closed.
+function Set-RobloxFpsCap([string]$Path, [int]$Fps) {
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        if (-not (Test-Path -LiteralPath $Path)) {
+            New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
+            [System.IO.File]::WriteAllText($Path, ($RobloxSettingsTemplate -replace "`r?`n", "`r`n"), $utf8)
+        }
+        $xml = [System.IO.File]::ReadAllText($Path); $pattern = '(<int name="FramerateCap">)-?\d+(</int>)'
+        if ($xml -notmatch $pattern) { return $false }
+        [System.IO.File]::WriteAllText($Path, [regex]::Replace($xml, $pattern, ('${1}' + $Fps + '${2}')), $utf8)
+        return ([System.IO.File]::ReadAllText($Path) -match ('<int name="FramerateCap">' + $Fps + '</int>'))
+    } catch { return $false }
+}
 function Invoke-FpsUncap {
     Section "FPS Uncap"
     if (-not $global:AllowSystemChanges) {
@@ -6058,6 +6072,13 @@ function Invoke-FpsUncap {
     }
     [void](Request-SystemChange 'Close Roblox and edit GlobalBasicSettings_13.xml (FPS cap)' (Join-Path $env:LOCALAPPDATA 'Roblox\GlobalBasicSettings_13.xml'))
     $settingsPath = Join-Path $env:LOCALAPPDATA "Roblox\GlobalBasicSettings_13.xml"
+
+    # the reinstall reset the player's own FPS limit; put it back without asking
+    if ($null -ne $global:OldRobloxFpsCap -and [int]$global:OldRobloxFpsCap -gt 0) {
+        [void](Stop-RobloxPrograms)
+        if (Set-RobloxFpsCap $settingsPath ([int]$global:OldRobloxFpsCap)) { Add-Custody 'Roblox FPS limit put back' ([string]$global:OldRobloxFpsCap); Write-Host "Your old FPS limit ($global:OldRobloxFpsCap) was put back." -ForegroundColor Green; return }
+        Write-Host "Your old FPS limit ($global:OldRobloxFpsCap) could not be put back by the script. You can set it below." -ForegroundColor Yellow
+    }
 
     $ans = $null
     while ($ans -notmatch '^\s*(y|yes|n|no)\s*$') { $ans = Read-Host "Do you want an FPS limit above 240? Type YES or NO" }
@@ -6492,6 +6513,7 @@ function Request-SystemChange([string]$action, [string]$target = '') {
 # the launch itself leaves normal traces (a new process, Prefetch, recent-items entries).
 function Open-ViewerTool([string]$what, [string]$target, [string]$arguments = '') {
     Add-Custody 'Viewer tool opened for the player (no setting changed)' ("{0}: {1} {2}" -f $what, $target, $arguments)
+    if ($target -match '^https?://') { if (-not (Start-AsPlayer -Target $target)) { Write-Host ('  Could not open it. Go to: {0}' -f $target) -ForegroundColor Red }; return }
     try { if ($arguments) { Start-Process $target -ArgumentList $arguments } else { Start-Process $target } }
     catch { Add-Note ("Could not open {0}: {1}" -f $what, $_.Exception.Message) }
 }
@@ -6542,7 +6564,7 @@ function Invoke-RobloxManualReinstall {
     # 1. look at the old install and keep what it shows BEFORE the player removes anything
     $before = $null; $beforeError = ''; try { $before = Invoke-InstallCheck 'before reinstall' } catch { $beforeError = $_.Exception.Message; Add-Note ('The check of the old install failed: ' + $beforeError) }
     if ($null -eq $before) { $saved = [PSCustomObject]@{ Ok = $false; Path = ''; Files = @(); ManifestSha256 = ''; Why = ('the old install could not be examined, so its details cannot be saved ' + $beforeError).Trim() } }
-    else { $saved = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Get-AcFolder) -Assessment $before -RobloxRoot $root }
+    else { $saved = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Get-AcFolder) -Assessment $before -RobloxRoot @(Get-RobloxInstallFolders) }
     if (-not $saved.Ok) {
         & $fail 'The manual reinstall was not started because the existing Roblox evidence could not be saved first' $saved.Why 'Manual reinstall stopped: evidence could not be saved'
         Write-Host '  Do NOT remove Roblox yet. Fix the problem shown, then run the script again.' -ForegroundColor Yellow
@@ -6552,14 +6574,14 @@ function Invoke-RobloxManualReinstall {
     # 2. instructions for the player
     Write-Host '  Do these steps on camera:' -ForegroundColor Yellow
     Write-Host '    1. Close Roblox and its launcher.' -ForegroundColor White
-    Write-Host ('    2. Uninstall Roblox and delete the folder {0}' -f $root) -ForegroundColor White
+    Write-Host ('    2. Uninstall Roblox and delete: {0}' -f (@(Get-RobloxInstallFolders) -join ' and ')) -ForegroundColor White
     Write-Host '    3. Install Roblox again from the page that opens now. Use the installer from roblox.com only.' -ForegroundColor White
     Open-ViewerTool 'Roblox download page' 'https://www.roblox.com/download'
-    $versions = Join-Path $root 'Versions'; $found = $false
+    $places = @(Get-SupportedRobloxRoots); $found = $false
     for ($try = 1; $try -le 3; $try++) {
         $a = Read-Host '  When Roblox is installed again, press Enter to CHECK IT. Or type CANCEL to stop'
         if ($a.Trim() -match '^(?i)(n|no|cancel)$') { Add-Custody 'Player stopped the run at the Roblox reinstall step'; Write-Host '  Stopped. Roblox was not reinstalled, so the run cannot continue.' -ForegroundColor Red; return $false }
-        if (Test-Path -LiteralPath $versions) { $found = $true; break }
+        if (@($places | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) { $found = $true; break }
         Write-Host ('  Roblox is not installed yet in {0}. Install it, then press Enter.' -f $root) -ForegroundColor DarkYellow
     }
     if (-not $found) {
@@ -6567,7 +6589,7 @@ function Invoke-RobloxManualReinstall {
         return $false
     }
     # 3. is there a new install, made during this run?
-    $dirs = @(Get-ChildItem -LiteralPath $versions -Directory -ErrorAction SilentlyContinue)
+    $dirs = @(); foreach ($v in $places) { if (Test-Path -LiteralPath $v) { $dirs += @(Get-ChildItem -LiteralPath $v -Directory -ErrorAction SilentlyContinue) } }
     $txt = (@($dirs | ForEach-Object { '{0} created {1}' -f $_.Name, $_.CreationTime.ToString('yyyy-MM-dd HH:mm:ss') }) -join '; ')
     Add-Custody 'Roblox install folders read after manual reinstall' $txt
     $fresh = @(); if ($global:SessionStart) { $fresh = @($dirs | Where-Object { $_.CreationTime -ge $global:SessionStart }) }
@@ -6630,10 +6652,24 @@ function Read-ProxyValue {
         return [PSCustomObject]@{ Ok = $true; Bytes = $props.WinHttpSettings; Why = '' }
     } catch { return [PSCustomObject]@{ Ok = $false; Bytes = $null; Why = $_.Exception.Message } }
 }
+# This script's own network lock. An address such as 127.0.0.1:1080 is somebody's real local proxy and does not match.
+function Test-OwnProxyLock($Bytes) { return [bool]($Bytes -and [System.Text.Encoding]::ASCII.GetString([byte[]]$Bytes) -match '127\.0\.0\.1:1(?!\d)') }
+# If an earlier run was closed before its end, the lock is still on. Without this it would be saved as "the player's own setting" and put back for good.
+function Clear-LeftoverProxyLock {
+    $r = Read-ProxyValue
+    if (-not $r.Ok -or -not (Test-OwnProxyLock $r.Bytes)) { return }
+    if (-not (Request-SystemChange 'Remove the network lock that an earlier, unfinished run of this script left on' 'netsh winhttp reset proxy')) { return }
+    $global:LASTEXITCODE = 0
+    try { & netsh winhttp reset proxy 2>&1 | Out-Null } catch {}
+    $now = Read-ProxyValue
+    if ($LASTEXITCODE -eq 0 -and $now.Ok -and -not (Test-OwnProxyLock $now.Bytes)) { Add-Custody 'Leftover network lock removed' 'an earlier run of this script was closed before it finished'; Write-Host 'A network lock left over from an earlier run was removed.' -ForegroundColor Green }
+    else { Add-Note 'A network lock from an earlier run is still on and could not be removed.' }
+}
 function Save-ProxyBaseline {
     if ($null -ne $global:ProxyBaseline) { return $true }
     $r = Read-ProxyValue
     if (-not $r.Ok) { Add-Note ('The WinHTTP proxy setting could not be read: ' + $r.Why); return $false }
+    if (Test-OwnProxyLock $r.Bytes) { $r.Bytes = $null; Add-Custody 'Leftover network lock found' 'it came from an earlier run of this script, so it is not kept as the setting to put back' }
     $global:ProxyBaseline = [PSCustomObject]@{ Bytes = $r.Bytes; Text = $(if ($r.Bytes) { [BitConverter]::ToString([byte[]]$r.Bytes) } else { 'not set' }) }
     Add-Custody 'WinHTTP proxy value saved before change' $global:ProxyBaseline.Text
     return $true
@@ -14943,6 +14979,27 @@ function Get-SupportedRobloxRoots {
     if ($env:ProgramFiles) { $r += (Join-Path $env:ProgramFiles 'Roblox\Versions') }
     return @($r)
 }
+# The folders a clean reinstall removes: the player's own install, and an install made for the whole PC (Roblox's installer makes that one when it is
+# started as administrator, which earlier versions of this script did). The player's own folder is always listed, the others only if they exist.
+function Get-RobloxInstallFolders {
+    $r = @(Join-Path $env:LOCALAPPDATA 'Roblox')
+    foreach ($b in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if (-not $b) { continue }
+        $p = Join-Path $b 'Roblox'
+        if ($r -notcontains $p -and (Test-Path -LiteralPath $p -PathType Container)) { $r += $p }
+    }
+    return @($r)
+}
+# Roblox Studio installs into the same Versions folder and ships many files that Roblox did not sign. A folder counts as Studio only when it holds
+# the real Studio program (signed by Roblox) and no game program.
+function Test-RobloxStudioFolder([string]$Dir) {
+    if (Test-Path -LiteralPath (Join-Path $Dir 'RobloxPlayerBeta.exe') -PathType Leaf) { return $false }
+    $st = Join-Path $Dir 'RobloxStudioBeta.exe'
+    if (-not (Test-Path -LiteralPath $st -PathType Leaf)) { return $false }
+    $s = $null; try { $s = Get-SigInfo $st } catch {}
+    return ($null -ne $s -and [string]$s.Status -eq 'Valid' -and [string]$s.Cn -ieq $global:RobloxSignerCn)
+}
+
 function Test-PathUnder([string]$Path, [string[]]$Roots) {
     $k = Get-NormalizedPathKey $Path
     if (-not $k) { return $false }
@@ -14961,7 +15018,7 @@ function Get-ExePathFromCommand([string]$Command) {
     if (-not $Command) { return '' }
     $m = [regex]::Match($Command, '^\s*"([^"]+)"')
     if ($m.Success) { return $m.Groups[1].Value }
-    $m = [regex]::Match($Command, '^\s*(\S+\.exe)', 'IgnoreCase')
+    $m = [regex]::Match($Command, '^\s*(.+?\.exe)(\s|$)', 'IgnoreCase')   # a path without quotes can still hold spaces
     if ($m.Success) { return $m.Groups[1].Value }
     return ''
 }
@@ -14993,8 +15050,10 @@ function Get-RobloxInstallFacts {
     param([switch]$LaunchersOnly, [int]$MaxFiles = 400)
     $roots = @(Get-SupportedRobloxRoots)
     $facts = [PSCustomObject]@{ Taken = (Get-Date); Roots = $roots; Launchers = @(); Protocol = $null; RobloxProcesses = @(); Files = @(); FilesCapped = $false
-        ClientSettings = @(); VersionDirs = @(); Errors = @() }
-    $table = @(); try { $table = @(Get-ProcTable) } catch { $facts.Errors += 'process list unavailable' }
+        ClientSettings = @(); VersionDirs = @(); StudioDirs = @(); Errors = @() }
+    # Get-ProcTable catches its own errors and returns nothing, and a real process list is never empty
+    $table = @(); try { $table = @(Get-ProcTable) } catch {}
+    if ($table.Count -eq 0) { $facts.Errors += 'process list unavailable' }
     $uninstall = @()
     try {
         foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
@@ -15002,7 +15061,8 @@ function Get-RobloxInstallFacts {
                 if ($e.DisplayName) { $uninstall += [PSCustomObject]@{ Key = [string]$e.PSChildName; DisplayName = [string]$e.DisplayName; Publisher = [string]$e.Publisher; InstallLocation = [string]$e.InstallLocation } }
             }
         }
-    } catch { $facts.Errors += 'uninstall list unavailable' }
+    } catch {}
+    if ($uninstall.Count -eq 0) { $facts.Errors += 'uninstall list unavailable' }   # no Windows PC has an empty list
     # launchers
     $bases = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
     $defs = @($global:ThirdPartyLaunchers)
@@ -15052,7 +15112,7 @@ function Get-RobloxInstallFacts {
         $pp = ''; $pprod = ''
         if ($parent -and $parent.Path) { $pp = [string]$parent.Path; if (-not (Test-PathUnder $pp $roots)) { $pprod = (Get-VersionResource $pp).Product } }
         $facts.RobloxProcesses += [PSCustomObject]@{ Pid = $p.PID; Path = [string]$p.Path; Created = $p.Created; ParentPath = $pp; ParentProduct = $pprod }
-        if ($pprod) { foreach ($L in $facts.Launchers) { if ($pprod -match ('(?i)' + [regex]::Escape($L.Product))) { $L.ParentOfRoblox += [PSCustomObject]@{ RobloxPid = $p.PID; ParentPath = $pp; Product = $pprod } } } }
+        if ($pprod) { foreach ($L in $facts.Launchers) { if ($pprod -match ('(?i)(^|\W)' + [regex]::Escape($L.Product) + '(\W|$)')) { $L.ParentOfRoblox += [PSCustomObject]@{ RobloxPid = $p.PID; ParentPath = $pp; Product = $pprod } } } }
     }
     if ($LaunchersOnly) { return $facts }
     # installed files
@@ -15060,6 +15120,7 @@ function Get-RobloxInstallFacts {
     foreach ($root in $roots) {
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
         foreach ($vd in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+            if (Test-RobloxStudioFolder $vd.FullName) { $facts.StudioDirs += $vd.FullName; continue }   # not part of the game
             $pl = Join-Path $vd.FullName 'RobloxPlayerBeta.exe'
             $facts.VersionDirs += [PSCustomObject]@{ Path = $vd.FullName; Name = $vd.Name; Created = $vd.CreationTime; HasPlayer = (Test-Path -LiteralPath $pl -PathType Leaf); PlayerPath = $pl }
             foreach ($f in @(Get-ChildItem -LiteralPath $vd.FullName -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable walkErr | Where-Object { $_.Extension -match '^\.(exe|dll|sys|bat|cmd|ps1|vbs)$' })) {
@@ -15145,14 +15206,20 @@ function Get-RobloxInstallVerdict($Facts) {
             'The link handler can be left pointing at a removed install, or at a launcher this tool does not know.' $(if ($pr.ExeExists) { 'Medium' } else { 'Low' }) $true @(('registry {0}: {1}' -f $pr.Key, $pr.Command)) 'Reinstall Roblox from roblox.com; the installer registers its own launcher.' ('handler|' + $pr.ExePath.ToLower()) @($pr.ExePath) @('registry') $when
     }
     # client files: signed by Roblox, or not
-    $bad = @(); $foreign = @(); $unknown = @()
+    $bad = @(); $foreign = @(); $unknown = @(); $notes = @()
+    if (@($Facts.StudioDirs | Where-Object { $_ }).Count -gt 0) { $notes += ('Roblox Studio is installed next to the game ({0}). Its files are not part of the game and were not checked here.' -f (@($Facts.StudioDirs) -join ', ')) }
     foreach ($f in @($Facts.Files)) {
         if ($f.SigStatus -eq 'Valid') {
             if ($f.SigCn -ieq $global:RobloxSignerCn -or $f.SigCn -match '(?i)^Microsoft (Corporation|Windows)') { continue }
             $foreign += $f
         }
         elseif ($f.SigStatus -in @('HashMismatch', 'NotTrusted')) { $bad += $f }
-        elseif ($f.SigStatus -eq 'NotSigned') { $foreign += $f }
+        elseif ($f.SigStatus -eq 'NotSigned') {
+            # Some Roblox releases ship their own copy of the installer without a signature (seen in untouched official installs). The game does not
+            # load it, so it is noted for staff. Every other unsigned program file, and every unsigned DLL, is still reported.
+            if ([string]$f.Path -match '(?i)[\\/]RobloxPlayerInstaller\.exe$') { $notes += ('{0} has no digital signature. Some official Roblox releases ship it that way, so this alone is not a problem ({1} bytes).' -f $f.Path, $f.Size) }
+            else { $foreign += $f }
+        }
         else { $unknown += $f }
     }
     $fmt = { param($rows) @($rows | Select-Object -First 15 | ForEach-Object { '{0} (signature {1}{2}; modified {3})' -f $_.Path, $_.SigStatus, $(if ($_.SigCn) { ', signer ' + $_.SigCn } else { '' }), ([datetime]$_.Modified).ToString('yyyy-MM-dd HH:mm') }) }
@@ -15175,14 +15242,14 @@ function Get-RobloxInstallVerdict($Facts) {
     elseif (@($findings | Where-Object { $_.Kind -in @('ModifiedFile', 'UnexpectedFile') }).Count -gt 0) { $status = 'Modified' }
     elseif (@($Facts.VersionDirs).Count -eq 0 -and @($Facts.RobloxProcesses).Count -eq 0) { $status = 'NotInstalled' }
     elseif (@($findings).Count -gt 0) { $status = 'Unverified' }
-    return [PSCustomObject]@{ Status = $status; Findings = @($findings) }
+    return [PSCustomObject]@{ Status = $status; Findings = @($findings); Notes = @($notes) }
 }
 
 function Get-RobloxInstallAssessment {
     param([switch]$LaunchersOnly)
     $facts = Get-RobloxInstallFacts -LaunchersOnly:$LaunchersOnly
     $v = Get-RobloxInstallVerdict $facts
-    return [PSCustomObject]@{ Facts = $facts; Status = $v.Status; Findings = @($v.Findings) }
+    return [PSCustomObject]@{ Facts = $facts; Status = $v.Status; Findings = @($v.Findings); Notes = @($v.Notes) }
 }
 
 # what the set-up step needs: which launchers are confirmed and which are only a matching name
@@ -15204,11 +15271,16 @@ function Test-LauncherRemoval {
 }
 
 # Registers the findings and keeps the assessment for the report. Safe to call twice; a finding already registered is not repeated.
+# -AssessOnly looks without registering anything (used while an install may still be unfinished). -Assessment registers a look that was already done.
 function Invoke-InstallCheck {
-    param([string]$Phase = 'scan')
-    $a = Get-RobloxInstallAssessment
+    param([string]$Phase = 'scan', $Assessment = $null, [switch]$AssessOnly)
+    $a = $Assessment; if ($null -eq $a) { $a = Get-RobloxInstallAssessment }
+    if ($AssessOnly) { return $a }
     $global:InstallAssessment = $a
+    foreach ($n in @($a.Notes | Where-Object { $_ })) { Add-Note ('Roblox install ({0}): {1}' -f $Phase, $n) }
     $why = @($a.Facts.Errors | Where-Object { $_ }); if ($a.Facts.FilesCapped) { $why += 'the file limit was reached, so some program files were not checked' }
+    # a look that found no game has checked nothing, so it must not read as a completed check
+    if (@($a.Facts.VersionDirs | Where-Object { $_.HasPlayer }).Count -eq 0) { $why += 'no Roblox game program was found in the supported folders, so no game file was checked' }
     if ($why.Count -gt 0) { Set-Collector 'Roblox installation check coverage' 'Partially Completed' ('{0}: {1}' -f $Phase, ($why -join '; ')) }
     else { Set-Collector 'Roblox installation check coverage' 'Completed' $Phase }
     foreach ($f in @($a.Findings)) {
@@ -15232,6 +15304,7 @@ function Get-InstallReportLines {
     [void]$L.Add(('   install versions found: {0}; program files signature-checked: {1}{2}; running clients: {3}' -f @($a.Facts.VersionDirs).Count, @($a.Facts.Files).Count, $(if ($a.Facts.FilesCapped) { ' (stopped at the limit, more files exist)' } else { '' }), @($a.Facts.RobloxProcesses).Count))
     if (@($a.Facts.ClientSettings).Count -gt 0) { [void]$L.Add(('   flag override files present: {0} (assessed by the flag check, not repeated here)' -f @($a.Facts.ClientSettings).Count)) }
     foreach ($e in @($a.Facts.Errors)) { [void]$L.Add('   could not read: ' + $e) }
+    foreach ($n in @($a.Notes | Where-Object { $_ })) { [void]$L.Add('   note: ' + $n) }
     if (@($a.Findings).Count -eq 0) { [void]$L.Add('   no launcher, location or file problem was found.') }
     foreach ($f in @($a.Findings)) {
         [void]$L.Add('')
@@ -15256,7 +15329,7 @@ function Test-RobloxInstaller {
     if ($fi.Length -lt 200KB -or $fi.Length -gt 200MB) { $r.Why = ('the installer is {0} bytes, which is not a plausible size for the Roblox installer' -f $fi.Length); & $add 'size' $false $r.Why; return $r }
     & $add 'size' $true ('{0} bytes' -f $fi.Length)
     $head = New-Object byte[] 2
-    try { $fs = [System.IO.File]::OpenRead($Path); try { [void]$fs.Read($head, 0, 2) } finally { $fs.Dispose() } } catch {}
+    try { $fs = [System.IO.File]::OpenRead($Path); try { [void]$fs.Read($head, 0, 2) } finally { $fs.Dispose() } } catch { $r.Why = ('the installer file could not be opened: ' + $_.Exception.Message); & $add 'program header' $false $r.Why; return $r }
     if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { $r.Why = 'the file is not a Windows program (no MZ header)'; & $add 'program header' $false $r.Why; return $r }
     & $add 'program header' $true 'MZ'
     $r.Sha256 = [string](Get-FileSha $Path -OwnArtifact)
@@ -15279,6 +15352,28 @@ function Test-RobloxInstaller {
     return $r
 }
 
+# Downloads one file with real time limits and returns the address it finally came from. Invoke-WebRequest is not used: in Windows PowerShell 5.1 its
+# time limit does not cover a download that stalls halfway, and its progress bar makes the download many times slower.
+function Save-RobloxDownload {
+    param([string]$Url, [string]$Path, [int]$TimeoutSeconds = 300, [int]$StallSeconds = 30, [long]$MaxBytes = 200MB)
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+    $req = [System.Net.WebRequest]::Create($Url)
+    $req.Timeout = $StallSeconds * 1000
+    try { $req.ReadWriteTimeout = $StallSeconds * 1000; $req.AllowAutoRedirect = $true; $req.UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } catch {}
+    $resp = $null; $in = $null; $fs = $null; $total = [long]0; $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        $resp = $req.GetResponse(); $final = [string]$resp.ResponseUri.AbsoluteUri
+        $in = $resp.GetResponseStream(); $fs = [System.IO.File]::Create($Path); $buf = New-Object byte[] 262144
+        while ($true) {
+            $n = $in.Read($buf, 0, $buf.Length); if ($n -le 0) { break }
+            $fs.Write($buf, 0, $n); $total += $n
+            if ($total -gt $MaxBytes) { throw 'the file is far larger than the Roblox installer' }
+            if ($clock.Elapsed.TotalSeconds -gt $TimeoutSeconds) { throw ('the download took longer than {0} seconds' -f $TimeoutSeconds) }
+        }
+        if ($resp.ContentLength -gt 0 -and $total -ne $resp.ContentLength) { throw ('the download stopped early ({0} of {1} bytes)' -f $total, $resp.ContentLength) }
+        return $final
+    } finally { if ($fs) { $fs.Dispose() }; if ($in) { $in.Dispose() }; if ($resp) { $resp.Close() } }
+}
 # Downloads only from roblox.com or rbxcdn.com over HTTPS, and checks where redirects ended up.
 function Get-OfficialRobloxInstaller {
     param([string]$Url = $global:RobloxInstallerUrl, [string]$DestinationFolder, [scriptblock]$Downloader = $null)
@@ -15290,10 +15385,7 @@ function Get-OfficialRobloxInstaller {
     try {
         if ($Downloader) { $r.FinalUrl = [string](& $Downloader $Url $out) }
         else {
-            try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-            $resp = Invoke-WebRequest -Uri $Url -OutFile $out -UseBasicParsing -PassThru -ErrorAction Stop
-            try { $r.FinalUrl = [string]$resp.BaseResponse.ResponseUri.AbsoluteUri } catch {}
-            if (-not $r.FinalUrl) { try { $r.FinalUrl = [string]$resp.BaseResponse.RequestMessage.RequestUri.AbsoluteUri } catch {} }
+            $r.FinalUrl = [string](Save-RobloxDownload -Url $Url -Path $out)
         }
     } catch { $r.Why = ('the download failed: ' + $_.Exception.Message); return $r }
     if (-not $r.FinalUrl) { $r.FinalUrl = $Url }
@@ -15303,15 +15395,83 @@ function Get-OfficialRobloxInstaller {
     return $r
 }
 
+# Who is signed in to Windows? If another account's administrator password was typed at the Windows prompt, this window belongs to that other account,
+# and every "my files" folder and setting the checks read would be the wrong person's. Returns $null when it cannot be read.
+function Get-DesktopOwner {
+    try {
+        $session = [int](Get-Process -Id $PID -ErrorAction Stop).SessionId
+        $ex = @(Get-CimInstance Win32_Process -Filter ("Name='explorer.exe' AND SessionId={0}" -f $session) -ErrorAction Stop | Select-Object -First 1)
+        if ($ex.Count -eq 0) { return $null }
+        $sid = [string](Invoke-CimMethod -InputObject $ex[0] -MethodName GetOwnerSid -ErrorAction Stop).Sid
+        if (-not $sid) { return $null }
+        $name = ''; try { $name = [string](Invoke-CimMethod -InputObject $ex[0] -MethodName GetOwner -ErrorAction Stop).User } catch {}
+        return [PSCustomObject]@{ Sid = $sid; Name = $name }
+    } catch { return $null }
+}
+# $true = this window belongs to somebody else than the player. Unknown counts as "no": it is only written down.
+function Test-WrongAccount($Owner, [string]$MySid) { return [bool]($Owner -and $Owner.Sid -and $MySid -and $Owner.Sid -ne $MySid) }
+# ---------- starting something with the player's normal rights ----------
+# This window runs as administrator, and a program it starts gets the same rights. Roblox's installer then installs for the whole PC instead of for
+# the player (or refuses to install), so the script waited for a folder that never appeared: "the installer never finishes". A web browser should not
+# run as administrator either. Both are therefore opened through the Windows desktop (explorer.exe), which has the player's normal rights.
+function Test-RunningAsAdmin {
+    try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { return $true }
+}
+# Asks the desktop to open a program or a web address. Runs apart from this window with a time limit, so a desktop that does not answer cannot hold the script.
+function Invoke-DesktopOpen([string]$Target, [int]$TimeoutSeconds = 20) {
+    $rs = $null; $ps = $null; $stuck = $false
+    try {
+        $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+        $ps = [powershell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript({
+            param($t)
+            $ErrorActionPreference = 'Stop'
+            $dir = ''; if ($t -notmatch '^[a-z][a-z0-9+.-]+://') { $dir = Split-Path -Parent $t }
+            $windows = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39')); $hwnd = 0
+            $desktop = $windows.FindWindowSW([ref]0, [ref]0, 8, [ref]$hwnd, 1)
+            if ($null -eq $desktop) { throw 'the Windows desktop did not answer' }
+            $desktop.Document.Application.ShellExecute($t, '', $dir, 'open', 1)
+        }).AddArgument($Target)
+        $h = $ps.BeginInvoke()
+        if (-not $h.AsyncWaitHandle.WaitOne($TimeoutSeconds * 1000)) { $stuck = $true; Add-Note 'The Windows desktop did not answer in time when it was asked to open something.'; return $false }
+        [void]$ps.EndInvoke($h)
+        return $true
+    } catch { Add-Note ('The Windows desktop could not open it: ' + $_.Exception.Message); return $false }
+    finally { if (-not $stuck) { try { if ($ps) { $ps.Dispose() }; if ($rs) { $rs.Dispose() } } catch {} } }   # disposing a stuck one would wait for it
+}
+# Opens a program or web address as the player. -Expect is the process name that must appear (wildcards allowed).
+# Returns 'normal rights', 'administrator rights' (only when nothing else worked) or '' (it did not start).
+function Start-AsPlayer {
+    param([string]$Target, [string]$Expect = '', [int]$WaitSeconds = 30)
+    $came = {
+        if (-not $Expect) { return $true }
+        for ($i = 0; $i -le $WaitSeconds; $i++) { if (@(Get-Process -Name $Expect -ErrorAction SilentlyContinue).Count -gt 0) { return $true }; Start-Sleep -Seconds 1 }
+        return $false
+    }
+    $rights = 'normal rights'
+    if (Test-RunningAsAdmin) {
+        if ((Invoke-DesktopOpen $Target) -and (& $came)) { return $rights }
+        try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"{0}"' -f $Target) -ErrorAction Stop | Out-Null; if (& $came) { return $rights } } catch {}
+        $rights = 'administrator rights'
+    }
+    try { Start-Process -FilePath $Target -ErrorAction Stop | Out-Null; if (& $came) { return $rights } } catch { Add-Note ('Could not start {0}: {1}' -f $Target, $_.Exception.Message) }
+    return ''
+}
 # ---------- reinstall ----------
 function Get-ReinstallExplanation {
-    return @(
-        'Roblox will now be deleted and installed again.',
-        ('  1. The script closes Roblox and deletes this folder: {0}' -f (Join-Path $env:LOCALAPPDATA 'Roblox')),
-        '  2. Your browser opens roblox.com/download. You download and install Roblox there.',
-        '  3. Your account, progress and purchases are NOT affected. Roblox settings reset and you sign in again.',
-        '  Before anything is deleted, install details, logs and flag files are copied to the evidence folder. Your other programs and files are not touched.'
-    )
+    $folders = @(Get-RobloxInstallFolders)
+    $studio = $false
+    foreach ($f in $folders) { foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $f 'Versions') -Directory -ErrorAction SilentlyContinue)) { if (Test-RobloxStudioFolder $d.FullName) { $studio = $true } } }
+    $l = @('Roblox will now be deleted and installed again.')
+    if ($global:AllowSystemChanges) {
+        $l += ('  1. The script closes Roblox and deletes: {0}' -f ($folders -join ' and '))
+        $l += '  2. The script downloads the official installer from roblox.com, checks it and starts it. If that does not work, your browser opens and you install it there.'
+        $l += '  3. When Roblox is installed, the script closes it and checks it. You do not have to click anything.'
+    } else { $l += ('  You delete this folder and install Roblox again from roblox.com: {0}' -f ($folders -join ' and ')) }
+    $l += '  Your account, progress and purchases are NOT affected. Roblox settings reset and you sign in again.'
+    if ($studio) { $l += '  ROBLOX STUDIO is in the same folder, so it is closed and removed too. Save your Studio work NOW. You can install Studio again after your match.' }
+    $l += '  Before anything is deleted, install details, logs and flag files are copied to the evidence folder. Your other programs and files are not touched.'
+    return $l
 }
 function Get-ReinstallRecoveryLines {
     return @(
@@ -15324,26 +15484,58 @@ function Get-ReinstallRecoveryLines {
     )
 }
 
-# ---------- Roblox install done by the player in the browser; the script waits for it and checks the result ----------
-# Ready = the game program is on disk and no installer is running. (The Versions folder alone is not enough: it appears at the START of the install.)
+# ---------- waiting for the Roblox install ----------
+# A browser saves the file as "RobloxPlayerInstaller (1).exe" or "RobloxPlayerInstaller-XXXX.exe", so the name is matched by its start.
+function Get-RobloxInstallerProcess { return @(Get-Process -Name 'RobloxPlayerInstaller*' -ErrorAction SilentlyContinue) }
+# Ready = the game program is on disk, in a folder made since the attempt began, and the installer is done with it. (The Versions folder alone is not
+# enough: it appears at the START of the install.) The installer sometimes stays open after it has finished, so an open installer does not block for
+# ever: the game program must then have stayed unchanged for a while. AppSettings.xml is the last file the installer writes.
+$global:InstallWatch = @{ Key = ''; At = [datetime]::MinValue }
 function Test-RobloxInstallReady {
-    param([string]$Root = (Join-Path $env:LOCALAPPDATA 'Roblox'))
-    $versions = Join-Path $Root 'Versions'
-    if (-not (Test-Path -LiteralPath $versions)) { return $false }
-    $player = @(Get-ChildItem -LiteralPath $versions -Recurse -Filter 'RobloxPlayerBeta.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if ($player.Count -eq 0) { return $false }
-    if (@(Get-Process -Name 'RobloxPlayerInstaller' -ErrorAction SilentlyContinue).Count -gt 0) { return $false }
-    return $true
-}
-# Returns $true only when "ready" holds for 3 checks in a row, so a half-finished install is never checked.
-function Wait-RobloxInstalled {
-    param([int]$TimeoutSeconds = 900, [scriptblock]$Ready = { Test-RobloxInstallReady }, [scriptblock]$Pause = { param($s) Start-Sleep -Seconds $s }, [int]$StepSeconds = 3)
-    $waited = 0; $stable = 0
-    while ($waited -lt $TimeoutSeconds) {
-        if ([bool](& $Ready)) { $stable++; if ($stable -ge 3) { return $true } } else { $stable = 0 }
-        if ($waited -gt 0 -and ($waited % 30) -eq 0) { Write-Host ('  Still waiting for Roblox to finish installing... {0} seconds' -f $waited) -ForegroundColor Gray }
-        & $Pause $StepSeconds; $waited += $StepSeconds
+    param([string]$Root = '', [datetime]$Since = [datetime]::MinValue)
+    $places = @(Get-SupportedRobloxRoots); if ($Root) { $places = @(Join-Path $Root 'Versions') }
+    foreach ($versions in $places) {
+        if (-not (Test-Path -LiteralPath $versions -PathType Container)) { continue }
+        foreach ($d in @(Get-ChildItem -LiteralPath $versions -Directory -ErrorAction SilentlyContinue)) {
+            $exe = Join-Path $d.FullName 'RobloxPlayerBeta.exe'
+            if ($d.CreationTime -lt $Since -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+            if (@(Get-RobloxInstallerProcess).Count -eq 0) { return $true }
+            $it = Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue; if (-not $it) { continue }
+            $key = '{0}|{1}|{2}' -f $exe, $it.Length, $it.LastWriteTimeUtc.Ticks
+            if ($global:InstallWatch.Key -ne $key) { $global:InstallWatch.Key = $key; $global:InstallWatch.At = Get-Date; continue }
+            $need = 180; if (Test-Path -LiteralPath (Join-Path $d.FullName 'AppSettings.xml') -PathType Leaf) { $need = 45 }
+            if (((Get-Date) - $global:InstallWatch.At).TotalSeconds -ge $need) { return $true }
+        }
     }
+    return $false
+}
+# Returns $true only when "ready" holds for 3 checks in a row, so a half-finished install is never checked. Returns $false at the time limit, or
+# earlier when the installer was seen running and has been gone for a while without installing anything. $global:RobloxWaitWhy says which.
+function Wait-RobloxInstalled {
+    param([int]$TimeoutSeconds = 1200, [scriptblock]$Ready = { Test-RobloxInstallReady }, [scriptblock]$Pause = { param($s) Start-Sleep -Seconds $s }, [int]$StepSeconds = 3,
+        [scriptblock]$Running = { @(Get-RobloxInstallerProcess).Count -gt 0 }, [int]$GoneSeconds = 60)
+    $global:RobloxWaitWhy = ''
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()    # real time: the checks themselves take time too
+    $waited = 0; $stable = 0; $seen = $false; $goneAt = -1; $nextLine = 30
+    while ($waited -lt $TimeoutSeconds) {
+        $run = $true
+        if ([bool](& $Ready)) { $stable++; $goneAt = -1; if ($stable -ge 3) { return $true } }
+        else {
+            $stable = 0; $run = [bool](& $Running)
+            if ($run) { $seen = $true; $goneAt = -1 }
+            elseif ($seen) {
+                if ($goneAt -lt 0) { $goneAt = $waited }
+                elseif (($waited - $goneAt) -ge $GoneSeconds) { $global:RobloxWaitWhy = 'closed'; return $false }
+            }
+        }
+        if ($waited -ge $nextLine) {
+            Write-Host ('  Still waiting for Roblox to finish installing... {0} min {1} s{2}' -f [math]::Floor($waited / 60), ($waited % 60), $(if ($run) { '' } else { ' (no Roblox installer is running)' })) -ForegroundColor Gray
+            $nextLine = $waited + 30
+        }
+        & $Pause $StepSeconds
+        $waited = [math]::Max($waited + $StepSeconds, [int]$clock.Elapsed.TotalSeconds)
+    }
+    $global:RobloxWaitWhy = 'time'
     return $false
 }
 # The installer the player downloaded is checked the same way the script used to check its own download. Never blocks.
@@ -15370,7 +15562,7 @@ function Confirm-TypedAction {
     # now anything unclear just asks again, and only the word CANCEL stops. The word is accepted in any case.
     param([string]$Message, [string]$Phrase = 'REINSTALL', [scriptblock]$Reader = $null)
     $prompt = ('{0} Type {1} and press Enter to continue, or type CANCEL to stop' -f $Message, $Phrase)
-    for ($try = 1; $try -le 5; $try++) {
+    for ($try = 1; $try -le 50; $try++) {
         $a = ''
         if ($Reader) { $a = [string](& $Reader $prompt) } else { $a = [string](Read-Host $prompt) }
         $a = $a.Trim()
@@ -15381,10 +15573,33 @@ function Confirm-TypedAction {
     return $false
 }
 
+# One evidence file. The copy gets today's date, because the upload ZIP leaves out files dated before this run; the original date is kept in the list.
+# A file that is too big is never dropped silently: a log keeps its start and its end, and every such file is listed with its size, date and fingerprint.
+function Copy-EvidenceFile([System.IO.FileInfo]$File, [string]$Destination, [long]$Limit) {
+    $row = [PSCustomObject]@{ Source = $File.FullName; Copy = ''; Kept = 'complete copy'; Size = $File.Length; SourceModified = $File.LastWriteTime.ToString('o'); Sha256 = ''; SourceSha256 = '' }
+    if ($File.Length -le $Limit) { Copy-Item -LiteralPath $File.FullName -Destination $Destination -ErrorAction Stop }
+    else {
+        $row.SourceSha256 = [string](Get-FileSha $File.FullName -OwnArtifact)
+        $head = 1MB; $tail = 3MB
+        if ($File.Extension -notmatch '^\.(log|txt)$' -or $Limit -lt ($head + $tail)) { $row.Kept = 'not copied (too large); listed with its fingerprint'; return $row }
+        $row.Kept = 'first 1 MB and last 3 MB'
+        $in = [System.IO.File]::Open($File.FullName, 'Open', 'Read', 'ReadWrite'); $out = [System.IO.File]::Create($Destination)
+        try {
+            $buf = New-Object byte[] $head; $n = $in.Read($buf, 0, $head); $out.Write($buf, 0, $n)
+            $mark = [System.Text.Encoding]::ASCII.GetBytes("`r`n[... middle part left out: the full file has $($in.Length) bytes ...]`r`n"); $out.Write($mark, 0, $mark.Length)
+            [void]$in.Seek(-$tail, [System.IO.SeekOrigin]::End); $in.CopyTo($out)
+        } finally { $out.Dispose(); $in.Dispose() }
+    }
+    $c = Get-Item -LiteralPath $Destination -ErrorAction Stop
+    try { $c.IsReadOnly = $false; $c.LastWriteTime = Get-Date } catch {}
+    $row.Copy = $Destination; $row.Sha256 = [string](Get-FileSha $Destination -OwnArtifact)
+    if ($row.Sha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw ('the saved copy {0} could not be fingerprinted' -f $Destination) }
+    return $row
+}
 # Copies what the old install can show (file details, logs, flag files) before anything is deleted.
 function Save-RobloxEvidenceBeforeReinstall {
-    param([string]$DestinationRoot, $Assessment, [string]$RobloxRoot = (Join-Path $env:LOCALAPPDATA 'Roblox'))
-    $r = [PSCustomObject]@{ Ok = $false; Path = ''; Files = @(); ManifestSha256 = ''; Why = '' }
+    param([string]$DestinationRoot, $Assessment, [string[]]$RobloxRoot = @(Get-RobloxInstallFolders), [long]$Budget = 20MB, [long]$MaxFlagFile = 5MB)
+    $r = [PSCustomObject]@{ Ok = $false; Path = ''; Files = @(); NotCopied = 0; ManifestSha256 = ''; Why = '' }
     try {
         $dest = Join-Path $DestinationRoot ('PRE-REINSTALL-' + (Get-Date).ToString('yyyy-MM-dd_HH-mm-ss'))
         New-Item -ItemType Directory -Path $dest -Force | Out-Null
@@ -15392,39 +15607,34 @@ function Save-RobloxEvidenceBeforeReinstall {
         $facts = $null; if ($Assessment) { $facts = $Assessment }
         $json = ConvertTo-Json -InputObject ([PSCustomObject]@{ Saved = (Get-Date).ToString('o'); Assessment = $facts }) -Depth 6
         [System.IO.File]::WriteAllText((Join-Path $dest 'install_details.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
-        $logDir = Join-Path $RobloxRoot 'logs'; $budget = 20MB; $copied = @()
-        if (Test-Path -LiteralPath $logDir -PathType Container) {
-            $ld = Join-Path $dest 'logs'; New-Item -ItemType Directory -Path $ld -Force | Out-Null
-            foreach ($f in @(Get-ChildItem -LiteralPath $logDir -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 20)) {
-                if ($f.Length -gt $budget) { continue }
-                $budget -= $f.Length
-                $to = Join-Path $ld $f.Name; Copy-Item -LiteralPath $f.FullName -Destination $to -ErrorAction Stop; $copied += [PSCustomObject]@{ Source = $f.FullName; Copy = $to }
+        $rows = @(); $n = 0
+        foreach ($root in @($RobloxRoot | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) })) {
+            # flag files first. The game reads them only from these places, so the whole folder tree does not have to be searched.
+            $flagDirs = @(Join-Path $root 'ClientSettings'); $vers = Join-Path $root 'Versions'
+            if (Test-Path -LiteralPath $vers -PathType Container) { $flagDirs += @(Get-ChildItem -LiteralPath $vers -Directory -Force -ErrorAction Stop | ForEach-Object { Join-Path $_.FullName 'ClientSettings' }) }
+            foreach ($cs in @($flagDirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container })) {
+                foreach ($f in @(Get-ChildItem -LiteralPath $cs -File -Force -ErrorAction Stop)) {
+                    $to = Join-Path $dest 'flag_files'; if (-not (Test-Path -LiteralPath $to)) { New-Item -ItemType Directory -Path $to -Force | Out-Null }
+                    $n++; $rows += Copy-EvidenceFile $f (Join-Path $to ('{0}_{1}' -f $n, $f.Name)) $MaxFlagFile
+                }
             }
-        }
-        $cd = Join-Path $dest 'flag_files'
-        $flagDirs = @(); if (Test-Path -LiteralPath $RobloxRoot -PathType Container) {
-            $walkErr = @(); $flagDirs = @(Get-ChildItem -LiteralPath $RobloxRoot -Recurse -Directory -Filter ClientSettings -ErrorAction SilentlyContinue -ErrorVariable walkErr)
-            if (@($walkErr).Count -gt 0) { throw ('part of {0} could not be searched for flag files: {1}' -f $RobloxRoot, @($walkErr)[0].Exception.Message) }
-        }
-        if ($flagDirs.Count -gt 10) { throw ('{0} ClientSettings folders were found, more than the 10 that can be saved, so the backup would be incomplete' -f $flagDirs.Count) }
-        foreach ($cs in $flagDirs) {
-            foreach ($f in @(Get-ChildItem -LiteralPath $cs.FullName -File -ErrorAction Stop | Where-Object { $_.Length -lt 1MB })) {
-                if (-not (Test-Path -LiteralPath $cd)) { New-Item -ItemType Directory -Path $cd -Force | Out-Null }
-                $to = Join-Path $cd ('{0}_{1}' -f $copied.Count, $f.Name); Copy-Item -LiteralPath $f.FullName -Destination $to -ErrorAction Stop; $copied += [PSCustomObject]@{ Source = $f.FullName; Copy = $to }
+            $logDir = Join-Path $root 'logs'
+            if (Test-Path -LiteralPath $logDir -PathType Container) {
+                foreach ($f in @(Get-ChildItem -LiteralPath $logDir -File -Recurse -Force -ErrorAction Stop | Sort-Object LastWriteTime -Descending)) {
+                    $to = Join-Path $dest 'logs'; if (-not (Test-Path -LiteralPath $to)) { New-Item -ItemType Directory -Path $to -Force | Out-Null }
+                    $n++; $row = Copy-EvidenceFile $f (Join-Path $to ('{0}_{1}' -f $n, $f.Name)) ([math]::Min($Budget, 8MB))
+                    if ($row.Copy) { $Budget -= (Get-Item -LiteralPath $row.Copy).Length }
+                    $rows += $row
+                }
             }
-        }
-        $rows = @()
-        foreach ($c in $copied) {
-            $h = [string](Get-FileSha $c.Copy -OwnArtifact)
-            if ($h -notmatch '^[0-9A-Fa-f]{64}$') { throw ('the saved copy {0} could not be fingerprinted' -f $c.Copy) }
-            $rows += [PSCustomObject]@{ Source = $c.Source; Copy = $c.Copy; Sha256 = $h }
         }
         $mf = Join-Path $dest 'manifest.json'
         [System.IO.File]::WriteAllText($mf, (ConvertTo-Json -InputObject @($rows) -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
-        $r.Files = @($rows); $r.ManifestSha256 = [string](Get-FileSha $mf -OwnArtifact)
+        $r.Files = @($rows | Where-Object { $_.Copy }); $r.NotCopied = @($rows | Where-Object { -not $_.Copy }).Count
+        $r.ManifestSha256 = [string](Get-FileSha $mf -OwnArtifact)
         if ($r.ManifestSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'the backup manifest could not be fingerprinted' }
         $r.Ok = $true
-        try { Add-Custody 'Roblox evidence saved before reinstall' ('{0}; {1} file(s) copied; manifest sha256 {2}' -f $dest, $rows.Count, $r.ManifestSha256) } catch {}
+        try { Add-Custody 'Roblox evidence saved before reinstall' ('{0}; {1} file(s) copied; {2} too large to copy (listed with size, date and fingerprint); manifest sha256 {3}' -f $dest, @($r.Files).Count, $r.NotCopied, $r.ManifestSha256) } catch {}
     } catch { $r.Why = $_.Exception.Message }
     return $r
 }
@@ -15436,14 +15646,23 @@ function Remove-FolderSafely {
     try {
         $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/'); $exp = [System.IO.Path]::GetFullPath($ExpectedPath).TrimEnd('\', '/')
         if ($full -ine $exp) { $r.Why = ('refused: {0} is not the expected folder {1}' -f $full, $exp); return $r }
+        # never a whole user, program or Windows folder, whatever the caller passed
+        foreach ($b in @($env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE, $env:SystemRoot, $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}, [System.IO.Path]::GetPathRoot($full))) {
+            if ($b -and $full -ieq $b.TrimEnd('\', '/')) { $r.Why = ('refused: {0} is a main folder of this PC' -f $full); return $r }
+        }
         if (-not (Test-Path -LiteralPath $full)) { $r.Ok = $true; $r.Why = 'already absent'; return $r }
         $it = Get-Item -LiteralPath $full -Force
         if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $r.Why = 'refused: the folder is a link, so deleting it could remove something else'; return $r }
-        for ($i = 1; $i -le 3; $i++) {
-            try { Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop; break } catch { if ($i -lt 3) { Start-Sleep -Seconds 2 } else { $r.Why = $_.Exception.Message } }
+        for ($i = 1; $i -le 4; $i++) {
+            $r.Why = ''
+            try { Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop } catch { $r.Why = $_.Exception.Message }
+            if (-not (Test-Path -LiteralPath $full)) { break }
+            # paths longer than 260 characters are beyond Remove-Item in Windows PowerShell 5.1; rd handles them, and it does not follow links
+            if ($i -eq 2 -and $env:OS -eq 'Windows_NT') { try { & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c rd /s /q ('\\?\' + $full) 2>&1 | Out-Null } catch {}; if (-not (Test-Path -LiteralPath $full)) { break } }
+            if ($i -lt 4) { Start-Sleep -Seconds 2 }
         }
         if (Test-Path -LiteralPath $full) { if (-not $r.Why) { $r.Why = 'the folder is still there' }; return $r }
-        $r.Ok = $true
+        $r.Ok = $true; $r.Why = ''
     } catch { $r.Why = $_.Exception.Message }
     return $r
 }
@@ -15459,7 +15678,7 @@ function Get-InstallVerification($Assessment, $SessionStart = $null) {
     $player = @($f.Files | Where-Object { $_.Path -match '(?i)\\RobloxPlayerBeta\.exe$' })
     $okSig = ($player.Count -gt 0 -and @($player | Where-Object { $_.SigStatus -eq 'Valid' -and $_.SigCn -ieq $global:RobloxSignerCn }).Count -eq $player.Count)
     $checks += & $add 'the game program is signed by Roblox Corporation' $okSig $(if ($player.Count) { ($player | ForEach-Object { '{0}: {1} {2}' -f $_.Path, $_.SigStatus, $_.SigCn }) -join '; ' } else { 'no signature result' })
-    $problem = @($Assessment.Findings | Where-Object { $_.Kind -in @('UnsupportedLauncher', 'UnsupportedLocation', 'UnsupportedHandler', 'ModifiedFile', 'UnexpectedFile') })
+    $problem = @($Assessment.Findings | Where-Object { $_.Kind -in @('UnsupportedLauncher', 'UnsupportedLocation', 'UnsupportedHandler', 'ModifiedFile', 'UnexpectedFile', 'UnverifiedFile') })
     $checks += & $add 'no launcher, location or file problem' ($problem.Count -eq 0) $(if ($problem.Count) { ($problem | ForEach-Object { $_.Headline }) -join '; ' } else { 'none found' })
     if ($SessionStart) {
         $fresh = @($dirs | Where-Object { $_.Created -ge $SessionStart })
@@ -15483,46 +15702,82 @@ function Register-InstallVerification($Verification, [string]$Where) {
     if (-not $Verification.Ok) { Add-Finding 'CHECK' 'Set-up' 'The Roblox install could not be verified after the reinstall' ((@($Verification.Failures | ForEach-Object { '{0}: {1}' -f $_.Name, $_.Detail })) -join ' | ') }
 }
 
-# Downloads the official installer, checks it is signed by Roblox Corporation, records its fingerprint and starts it. Returns $false when
-# anything fails; the player then installs from the browser as before.
+# Downloads the official installer, checks its signature, records its fingerprint and starts it with the player's normal rights. Returns $false when
+# anything fails; the player then installs from the browser as before. The second address is an older copy that updates itself.
+$global:InstallerTempFolder = ''
 function Start-AutoRobloxInstall {
-    $dest = Join-Path $env:TEMP ('RobloxPlayerInstaller_{0}.exe' -f (Get-Date -Format 'HHmmss'))
+    Remove-InstallerDownload
+    $folder = Join-Path $env:TEMP ('RecRobloxInstall_{0}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     foreach ($url in @($global:RobloxInstallerUrl, 'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe')) {
-        try {
-            try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-            Write-Host '  Downloading the official Roblox installer...' -ForegroundColor Cyan
-            if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
-            Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
-            $len = (Get-Item -LiteralPath $dest -ErrorAction Stop).Length
-            if ($len -lt 500KB) { Add-Custody 'Roblox installer download rejected' ('{0}: only {1} bytes' -f $url, $len); continue }
-            $sig = Get-AuthenticodeSignature -LiteralPath $dest -ErrorAction Stop
-            $subject = ''; try { $subject = [string]$sig.SignerCertificate.Subject } catch {}
-            $ok = ([string]$sig.Status -eq 'Valid' -and $subject -match [regex]::Escape($global:RobloxSignerCn))
-            $sha = Get-FileSha $dest -OwnArtifact
-            Add-Custody 'Roblox installer downloaded by the script' ('{0}; {1} bytes; sha256 {2}; signature {3}; signer {4}' -f $url, $len, $sha, $sig.Status, $subject)
-            if (-not $ok) {
-                Add-Finding 'CHECK' 'Set-up' 'The Roblox installer the script downloaded did not pass the signature check' ('{0}; signature {1}; signer {2}' -f $url, $sig.Status, $subject)
-                Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue; continue
-            }
-            Start-Process -FilePath $dest | Out-Null
-            Write-Host '  The Roblox installer is running. If Windows asks, click Yes. Do not open Roblox yet.' -ForegroundColor Yellow
-            return $true
-        } catch { Add-Custody 'Roblox installer download failed' ('{0}: {1}' -f $url, $_.Exception.Message) }
+        Write-Host '  Downloading the official Roblox installer...' -ForegroundColor Cyan
+        $dl = Get-OfficialRobloxInstaller -Url $url -DestinationFolder $folder
+        if (-not $dl.Ok) { Add-Custody 'Roblox installer download failed' ('{0}: {1}' -f $url, $dl.Why); continue }
+        $global:InstallerTempFolder = $folder
+        $chk = Test-RobloxInstaller -Path $dl.Path -KnownHashes $global:KnownInstallerHashes
+        Add-Custody 'Roblox installer downloaded by the script' ('{0}; sha256 {1}; signature {2}; signer {3}; {4}' -f ($dl.FinalUrl -replace '\?.*$', ''), $chk.Sha256, $chk.Status, $chk.Signer, $chk.Why)
+        if (-not $chk.Ok) {
+            Add-Finding 'CHECK' 'Set-up' 'The Roblox installer the script downloaded did not pass the signature check' ('{0}; {1}' -f $url, $chk.Why)
+            Remove-InstallerDownload; continue
+        }
+        $how = Start-AsPlayer -Target $dl.Path -Expect 'RobloxPlayerInstaller*'
+        Add-Custody 'Roblox installer started' $(if ($how) { 'with ' + $how } else { 'it did not start' })
+        if (-not $how) { continue }
+        Write-Host '  The Roblox installer is running. You do not have to click anything. If Roblox opens, leave it: the script closes it.' -ForegroundColor Yellow
+        return $true
     }
-    Write-Host '  The script could not download the installer. You will install it from the browser instead.' -ForegroundColor Yellow
+    Write-Host '  The script could not start the installer. You will install Roblox from the browser instead.' -ForegroundColor Yellow
     return $false
+}
+# Deletes the installer this script downloaded. It is this script's own temporary file; its fingerprint is in the custody log.
+function Remove-InstallerDownload {
+    $f = [string]$global:InstallerTempFolder
+    if ($f -and (Split-Path -Leaf $f) -like 'RecRobloxInstall_*' -and (Test-Path -LiteralPath $f)) { try { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction Stop } catch { return } }
+    $global:InstallerTempFolder = ''
+}
+# Closes everything of Roblox that keeps files in its folder open. Studio runs from the same folder.
+function Stop-RobloxPrograms {
+    $procs = @(Get-Process -Name 'RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler', 'RobloxPlayerInstaller*', 'RobloxStudioBeta', 'RobloxStudioLauncherBeta', 'RobloxStudioInstaller*' -ErrorAction SilentlyContinue)
+    if ($procs.Count -gt 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+    try { foreach ($w in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction Stop | Where-Object { [string]$_.CommandLine -match '(?i)\\Roblox\\' })) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } } catch {}
+    return $procs.Count
+}
+# Deletes every install folder. If a program holds a file open, the player can close it and try again; only STOP ends the run.
+function Remove-RobloxFolders([string[]]$Folders) {
+    foreach ($p in @($Folders)) {
+        while ($true) {
+            Write-Host ('  Deleting {0} ... this can take a minute.' -f $p) -ForegroundColor Cyan
+            $del = Remove-FolderSafely -Path $p -ExpectedPath $p
+            if ($del.Ok) {
+                Write-Host ('  {0} {1}' -f $(if ($del.Why -eq 'already absent') { 'Was not there:' } else { 'Removed' }), $p) -ForegroundColor Green
+                Add-Custody 'Roblox folder removed' ('{0} {1}' -f $p, $del.Why); break
+            }
+            Write-Host ('  The Roblox folder was not deleted: {0}' -f $del.Why) -ForegroundColor Red
+            Add-Custody 'Roblox folder not deleted' ('{0}: {1}' -f $p, $del.Why)
+            $a = Read-Host '  Close every program that uses Roblox, then press Enter to TRY AGAIN. Or type STOP to end this run'
+            if ($a -match '^\s*(stop|cancel)\s*$') { Add-Finding 'CHECK' 'Set-up' 'The old Roblox folder could not be deleted, so the clean reinstall did not happen' ('{0}: {1}' -f $p, $del.Why); return $false }
+            [void](Stop-RobloxPrograms)
+        }
+    }
+    return $true
+}
+# The installer opens Roblox by itself at the end. The script closes it, so the player does not have to.
+function Close-RobloxAfterInstall {
+    for ($i = 0; $i -lt 10 -and @(Get-RobloxInstallerProcess).Count -gt 0; $i++) { Start-Sleep -Seconds 2 }   # let the installer finish by itself first
+    for ($i = 0; $i -lt 5 -and -not (Test-RobloxRunning -Fresh); $i++) { Start-Sleep -Seconds 2 }
+    if ((Stop-RobloxPrograms) -gt 0) { Add-Custody 'Roblox closed by the script after the install' 'the installer opens it by itself'; Write-Host '  Roblox was opened by its installer. The script closed it.' -ForegroundColor Gray }
+    [void](Test-RobloxRunning -Fresh)
 }
 function Invoke-RobloxReinstall {
     Section "Roblox Clean Reinstall"
     foreach ($l in (Get-ReinstallExplanation)) { Write-Host ('  ' + $l) -ForegroundColor Gray }
     Write-Host ''
     if (-not $global:AllowSystemChanges) { return (Invoke-RobloxManualReinstall) }
-    $robloxPath = Join-Path $env:LOCALAPPDATA 'Roblox'
+    $folders = @(Get-RobloxInstallFolders)
     # 1. look at the old install and keep the evidence
     Write-Host '  Checking the current install and saving what it shows...' -ForegroundColor Cyan
     $before = $null; $beforeError = ''; try { $before = Invoke-InstallCheck 'before reinstall' } catch { $beforeError = $_.Exception.Message; Add-Note ('The check of the old install failed: ' + $beforeError) }
     if ($null -eq $before) { $saved = [PSCustomObject]@{ Ok = $false; Path = ''; Files = @(); ManifestSha256 = ''; Why = ('the old install could not be examined, so its details cannot be saved ' + $beforeError).Trim() } }
-    else { $saved = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Get-AcFolder) -Assessment $before -RobloxRoot $robloxPath }
+    else { $saved = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Get-AcFolder) -Assessment $before -RobloxRoot $folders }
     if (-not $saved.Ok) {
         Write-Host ('  The evidence could not be saved ({0}). Nothing was deleted.' -f $saved.Why) -ForegroundColor Red
         Add-Custody 'Reinstall stopped: evidence could not be saved' $saved.Why
@@ -15532,51 +15787,52 @@ function Invoke-RobloxReinstall {
     }
     Write-Host ('  Saved to {0} ({1} file(s)).' -f $saved.Path, @($saved.Files).Count) -ForegroundColor Green
     # 2. ask before deleting
-    if (-not (Confirm-TypedAction -Message ('The script will now close Roblox and delete {0}.' -f $robloxPath) -Phrase 'REINSTALL')) {
+    if (-not (Confirm-TypedAction -Message ('The script will now close Roblox and delete {0}.' -f ($folders -join ' and ')) -Phrase 'REINSTALL')) {
         Add-Custody 'Reinstall declined at the confirmation'
         Write-Host '  Cancelled. Nothing was deleted.' -ForegroundColor Cyan
         return $false
     }
-    $global:OldRobloxFpsCap = Get-RobloxFpsCapFromFile (Join-Path $robloxPath 'GlobalBasicSettings_13.xml')
+    $global:OldRobloxFpsCap = Get-RobloxFpsCapFromFile (Join-Path $env:LOCALAPPDATA 'Roblox\GlobalBasicSettings_13.xml')
     if ($null -ne $global:OldRobloxFpsCap) { Add-Custody 'Roblox FPS limit before the reinstall' ([string]$global:OldRobloxFpsCap) }
-    [void](Request-SystemChange 'Close Roblox and delete its folder, then install the official Roblox' $robloxPath)
-    $procs = @(Get-Process RobloxPlayerBeta, RobloxPlayerLauncher, RobloxCrashHandler -ErrorAction SilentlyContinue)
-    if ($procs.Count -gt 0) { Write-Host '  Closing Roblox...' -ForegroundColor Cyan; $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
-    $del = Remove-FolderSafely -Path $robloxPath -ExpectedPath (Join-Path $env:LOCALAPPDATA 'Roblox')
-    if (-not $del.Ok) {
-        Write-Host ('  The Roblox folder was not deleted: {0}' -f $del.Why) -ForegroundColor Red
-        Add-Custody 'Roblox folder not deleted' $del.Why
-        Add-Finding 'CHECK' 'Set-up' 'The old Roblox folder could not be deleted, so the clean reinstall did not happen' $del.Why
-        foreach ($l in (Get-ReinstallRecoveryLines)) { Write-Host ('  ' + $l) -ForegroundColor Yellow }
-        return $false
-    }
-    Write-Host ('  Removed {0}' -f $robloxPath) -ForegroundColor Green
-    # 3. the player installs Roblox again from roblox.com in the browser; the script waits for it and checks the result
-    $oldFps = $global:OldRobloxFpsCap
+    [void](Request-SystemChange 'Close Roblox and delete its folder, then install the official Roblox' ($folders -join '; '))
+    if ((Stop-RobloxPrograms) -gt 0) { Write-Host '  Roblox was open. The script closed it.' -ForegroundColor Cyan }
+    if (-not (Remove-RobloxFolders $folders)) { foreach ($l in (Get-ReinstallRecoveryLines)) { Write-Host ('  ' + $l) -ForegroundColor Yellow }; return $false }
+    # 3. install again and check the result. The first two tries are automatic; the third one uses the browser.
+    $after = $null; $passed = $false; $tries = 0
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $installStart = Get-Date
-        $auto = Start-AutoRobloxInstall
+        $tries = $attempt; $installStart = Get-Date; $global:InstallWatch = @{ Key = ''; At = [datetime]::MinValue }
+        $auto = $false; if ($attempt -lt 3) { $auto = [bool](Start-AutoRobloxInstall) }
         if (-not $auto) {
-        Write-Banner @('INSTALL ROBLOX AGAIN', 'Roblox is deleted. Your browser is opening roblox.com/download now.', '1. Click the Download button on that page.', '2. Open the file it downloads (RobloxPlayerInstaller.exe). Click Yes if Windows asks.', '3. Wait for the installer to finish. Do NOT play yet.', '4. If Roblox opens or asks you to sign in, close it.', 'This window carries on by itself when the install is finished. Do not close it.', 'If your browser did not open, go to: https://www.roblox.com/download') 'Yellow'
-        Add-Custody 'Roblox download page opened for the player' ('attempt {0}' -f $attempt)
-        try { Start-Process 'https://www.roblox.com/download' -ErrorAction Stop } catch { Write-Host '  The browser did not open. Open it yourself and go to: https://www.roblox.com/download' -ForegroundColor Red }
+            Write-Banner @('INSTALL ROBLOX AGAIN', 'Roblox is deleted. Your browser is opening roblox.com/download now.', '1. Click the Download button on that page.', '2. Open the file it downloads (RobloxPlayerInstaller.exe).', '3. Wait for the installer to finish. Do NOT play yet.', 'This window carries on by itself when the install is finished. Do not close it.', 'If your browser did not open, go to: https://www.roblox.com/download') 'Yellow'
+            Add-Custody 'Roblox download page opened for the player' ('attempt {0}' -f $attempt)
+            if (-not (Start-AsPlayer -Target 'https://www.roblox.com/download')) { Write-Host '  The browser did not open. Open it yourself and go to: https://www.roblox.com/download' -ForegroundColor Red }
         }
-        Write-Host '  Waiting for the install to finish...' -ForegroundColor Cyan
-        $done = [bool](Wait-RobloxInstalled)
+        Write-Host '  Waiting for the install to finish. This can take several minutes...' -ForegroundColor Cyan
+        $ready = { Test-RobloxInstallReady -Since $installStart.AddMinutes(-1) }
+        $done = [bool](Wait-RobloxInstalled -Ready $ready); $stop = $false
+        # slow internet is not a failure: nothing is thrown away while the installer is still working
+        while (-not $done -and @(Get-RobloxInstallerProcess).Count -gt 0) {
+            $a = Read-Host '  The Roblox installer is still working. Press Enter to give it 10 more minutes. Or type RETRY to start again, or STOP to end this run'
+            if ($a -match '^\s*(stop|cancel)\s*$') { $stop = $true; break }
+            if ($a -match '^\s*retry\s*$') { break }
+            $done = [bool](Wait-RobloxInstalled -TimeoutSeconds 600 -Ready $ready)
+        }
         $problem = ''
-        if (-not $done) { $problem = 'Roblox did not finish installing within 15 minutes.' }
-        else {
+        if (-not $done) {
+            if ($global:RobloxWaitWhy -eq 'closed') { $problem = 'The Roblox installer closed, but Roblox was not installed.' } else { $problem = 'Roblox did not finish installing.' }
+        } else {
             Write-Host '  Roblox is installed. Checking it...' -ForegroundColor Cyan
-            Start-Sleep -Seconds 3
+            Close-RobloxAfterInstall
             if (-not $auto) {
-            $dl = Test-DownloadedRobloxInstaller -Since $installStart
-            if ($dl.Found -and $dl.Ok) { Add-Custody 'Downloaded Roblox installer verified' ('{0}; {1}' -f $dl.Path, $dl.Why) }
-            elseif ($dl.Found) { Add-Custody 'Downloaded Roblox installer NOT verified' ('{0}; {1}' -f $dl.Path, $dl.Why); Add-Finding 'CHECK' 'Set-up' 'The Roblox installer the player downloaded did not pass the signature check' ('{0}; {1}' -f $dl.Path, $dl.Why) }
-            else { Add-Note ('The installer file was not checked: ' + $dl.Why) }
+                $dl = Test-DownloadedRobloxInstaller -Since $installStart
+                if ($dl.Found -and $dl.Ok) { Add-Custody 'Downloaded Roblox installer verified' ('{0}; {1}' -f $dl.Path, $dl.Why) }
+                elseif ($dl.Found) { Add-Custody 'Downloaded Roblox installer NOT verified' ('{0}; {1}' -f $dl.Path, $dl.Why); Add-Finding 'CHECK' 'Set-up' 'The Roblox installer the player downloaded did not pass the signature check' ('{0}; {1}' -f $dl.Path, $dl.Why) }
+                else { Add-Note ('The installer file was not checked: ' + $dl.Why) }
             }
-            $after = $null
-            try { $after = Invoke-InstallCheck 'after reinstall' }
+            # only looked at here: a failed try must not leave flags behind when a later try is fine
+            try { $after = Invoke-InstallCheck 'after reinstall' -AssessOnly }
             catch {
+                $after = $null
                 Add-Custody 'Install check failed after reinstall' $_.Exception.Message
                 Add-Finding 'CHECK' 'Set-up' 'The new Roblox install could not be checked' $_.Exception.Message
                 $problem = ('The new install could not be checked: ' + $_.Exception.Message)
@@ -15584,27 +15840,26 @@ function Invoke-RobloxReinstall {
             if (-not $problem) {
                 $ver = Get-InstallVerification $after $global:SessionStart
                 Show-InstallVerification $ver
-                Register-InstallVerification $ver 'reinstall in the browser'
                 if (-not $ver.Installed) { $problem = 'Roblox was not found after the install.' }
                 elseif (-not $ver.Ok) { $problem = 'Roblox is installed, but it did NOT pass the check.' }
-                else {
-                    if ($null -ne $oldFps) { Write-Host ('  Roblox settings were reset. Your FPS limit before was {0}. Set it again in Roblox (Esc, then Settings) or use the FPS step below.' -f $oldFps) -ForegroundColor Yellow }
-                    return $true
-                }
+                else { $passed = $true }
+                if ($passed -or $attempt -eq 3) { Register-InstallVerification $ver $(if ($auto) { 'automatic reinstall' } else { 'reinstall in the browser' }) }
             }
         }
+        if ($passed) { break }
         Write-Host ('  ' + $problem) -ForegroundColor Red
         Add-Custody 'Reinstall attempt did not pass' ('attempt {0}: {1}' -f $attempt, $problem)
-        if ($attempt -lt 3) {
-            $a = Read-Host 'Press Enter to delete it and try the install again. Or type STOP to end this run'
-            if ($a -match '^\s*stop') { break }
-            $procs = @(Get-Process RobloxPlayerBeta, RobloxPlayerLauncher, RobloxPlayerInstaller, RobloxCrashHandler -ErrorAction SilentlyContinue)
-            if ($procs.Count -gt 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }
-            $del2 = Remove-FolderSafely -Path $robloxPath -ExpectedPath (Join-Path $env:LOCALAPPDATA 'Roblox')
-            if (-not $del2.Ok) { Write-Host ('  The Roblox folder was not deleted: {0}' -f $del2.Why) -ForegroundColor Red; Add-Custody 'Roblox folder not deleted before retry' $del2.Why; break }
+        if (-not $stop -and $attempt -lt 3) {
+            $a = 'x'; while ($a -notmatch '^\s*(retry|stop|cancel)?\s*$') { $a = [string](Read-Host '  Press Enter to delete it and try the install again. Or type STOP to end this run') }
+            if ($a -match '(?i)stop|cancel') { $stop = $true }
         }
+        if ($stop) { break }
+        if ($attempt -lt 3) { [void](Stop-RobloxPrograms); if (-not (Remove-RobloxFolders @(Get-RobloxInstallFolders))) { break } }
     }
-    Add-Finding 'CHECK' 'Set-up' 'The Roblox reinstall did not finish or did not pass the check' ('after {0} attempt(s)' -f $attempt)
+    if ($null -ne $after) { try { [void](Invoke-InstallCheck 'after reinstall' -Assessment $after) } catch { Add-Note ('The result of the install check could not be recorded: ' + $_.Exception.Message) } }
+    Remove-InstallerDownload
+    if ($passed) { return $true }
+    Add-Finding 'CHECK' 'Set-up' 'The Roblox reinstall did not finish or did not pass the check' ('after {0} attempt(s)' -f $tries)
     foreach ($l in (Get-ReinstallRecoveryLines)) { Write-Host ('  ' + $l) -ForegroundColor Yellow }
     return $false
 }
@@ -16001,6 +16256,12 @@ Write-Host "YOUR RECORDING MUST HAVE STARTED BEFORE YOU TYPED THE COMMAND, and m
 Write-Host "If it did not: type NO below, start recording, then run the command again." -ForegroundColor Red
 Write-Host "This script cannot see your recorder. Check yourself that it is recording." -ForegroundColor Red
 Write-Host ""
+$deskOwner = Get-DesktopOwner; $mySid = ''; try { $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch {}
+if (Test-WrongAccount $deskOwner $mySid) {
+    Write-Banner @('THIS WINDOW BELONGS TO ANOTHER WINDOWS ACCOUNT.', ('You are signed in as "{0}", but this window runs as "{1}".' -f $deskOwner.Name, $env:USERNAME), 'The checks would look at the wrong account, so the result would not count. Nothing was changed.', 'Fix: sign in to Windows with an administrator account and play from there, or make your own account an administrator.', 'Then start again. If you are stuck, ask staff.') 'Red'
+    return
+}
+if (-not $deskOwner) { Add-Note 'The account that owns the Windows desktop could not be read, so it was not compared with the account of this window.' }
 Write-Host "Make this window full screen now. Keep it full screen." -ForegroundColor $theme.Header
 if ($tier -in @('2','3') -and -not $global:AllowSystemChanges) {
     Write-Host ""
@@ -16042,6 +16303,7 @@ Start-BgForensic 'live sampler: CPU, GPU, processes, USB drives, clock, event lo
 Start-BgForensic 'download folders, browser history, Recycle Bin, hardware identity, input devices' 'origins'
 
 try {
+    Clear-LeftoverProxyLock
     if ($tier -in @('2','3')) { Invoke-ToolCheck }
     Invoke-Prerequisites
     if ($global:AbortRun) { return }

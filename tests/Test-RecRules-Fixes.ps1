@@ -2,7 +2,8 @@
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
-param([string]$Script = '', [string]$ResultPath = '')
+# -Part 1/3 runs only the first third of the test groups (then 2/3 and 3/3), so the parts can run at the same time. Without it every test runs.
+param([string]$Script = '', [string]$ResultPath = '', [string]$Part = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Script) {
     # no path given: test the newest recrules_v*.ps1 in the folder above this one, so a version bump cannot leave this pointing at a file that is gone
@@ -31,20 +32,28 @@ foreach ($f in @($libTree.EndBlock.Statements | Where-Object { $_ -is [System.Ma
 function Import-Assignment([string]$left) {
     foreach ($a in @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq $left })) { . ([scriptblock]::Create($a.Extent.Text)) }
 }
-foreach ($n in '$global:FindingCatalog', '$global:StrongCats', '$global:InconclusiveCats', '$global:InconclusiveRx', '$global:RuleDefs', '$global:GapRx', '$global:States', '$global:RobloxSignerCn', '$global:ThirdPartyLaunchers', '$global:HeavyScanSteps') { Import-Assignment $n }
+foreach ($n in '$global:FindingCatalog', '$global:StrongCats', '$global:InconclusiveCats', '$global:InconclusiveRx', '$global:RuleDefs', '$global:GapRx', '$global:States', '$global:RobloxSignerCn', '$global:ThirdPartyLaunchers', '$global:HeavyScanSteps', '$global:RobloxRunningCache', '$global:InstallWatch') { Import-Assignment $n }
 foreach ($a in @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$global:FindingCatalog\s*(\+=|=)' })) { }
 $theme = @{ Accent = 'White'; Header = 'White' }
 
 $script:Results = New-Object System.Collections.ArrayList
+$partNo = 1; $partOf = 1; if ($Part) { if ($Part -notmatch '^(\d+)/(\d+)$' -or [int]$matches[1] -lt 1 -or [int]$matches[1] -gt [int]$matches[2]) { throw '-Part must look like 1/3' }; $partNo = [int]$matches[1]; $partOf = [int]$matches[2] }
+$script:GroupPart = @{}
 function T([string]$Kind, [string]$Group, [string]$Name, [scriptblock]$Body) {
-    $ok = $false; $msg = ''
+    if ($partOf -gt 1) {
+        # groups are handed out in the order they first appear; the tests of one group stay together, because some build on the one before
+        if (-not $script:GroupPart.ContainsKey($Group)) { $script:GroupPart[$Group] = ($script:GroupPart.Count % $partOf) + 1 }
+        if ($script:GroupPart[$Group] -ne $partNo) { return }
+    }
+    $ok = $false; $msg = ''; $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try { Reset-State; $r = & $Body; $ok = ($r -is [bool] -and $r); if (-not $ok) { $msg = "returned: $r" } } catch { $msg = $_.Exception.Message }
-    [void]$script:Results.Add([PSCustomObject]@{ Kind = $Kind; Group = $Group; Name = $Name; Passed = $ok; Message = $msg })
+    [void]$script:Results.Add([PSCustomObject]@{ Kind = $Kind; Group = $Group; Name = $Name; Passed = $ok; Message = $msg; Ms = [int]$clock.ElapsedMilliseconds })
 }
 
+$savedTemp = $env:TEMP
 $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ('recfix_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
-$savedLocal = $env:LOCALAPPDATA
+$savedLocal = $env:LOCALAPPDATA; $savedPf = $env:ProgramFiles; $savedPf86 = ${env:ProgramFiles(x86)}
 
 # ---- Windows-facing calls are stubbed ----
 function Write-Host {}
@@ -69,6 +78,7 @@ function Start-BitsTransfer { throw 'the tests never use the network (Start-Bits
 function Start-Process {}
 function Stop-Process {}
 function Set-Clipboard {}
+function Invoke-DesktopOpen { $global:DesktopOpened += @([string]$args[0]); return $false }
 # what is running on the tester's PC must not change a result: by default the tests see no running programs
 function Get-Process {}
 
@@ -210,6 +220,8 @@ T executed install 'a partial install check is recorded as a coverage gap' {
     function Get-RobloxInstallAssessment { New-Assessment @() $true }; [void](Invoke-InstallCheck 'end of match'); (Outcome) -eq 'INCOMPLETE' }
 function Use-ReinstallSandbox([string[]]$old = @(), [string[]]$new = @('version-new')) {
     $env:LOCALAPPDATA = Join-Path $sandbox ([guid]::NewGuid().ToString('N'))
+    # an install for the whole PC on the tester's own computer must not change a result
+    $env:ProgramFiles = Join-Path $env:LOCALAPPDATA 'pf'; ${env:ProgramFiles(x86)} = Join-Path $env:LOCALAPPDATA 'pf86'
     $v = Join-Path $env:LOCALAPPDATA 'Roblox' | Join-Path -ChildPath 'Versions'; New-Item -ItemType Directory -Path $v -Force | Out-Null
     foreach ($n in $old) { New-Item -ItemType Directory -Path (Join-Path $v $n) | Out-Null }
     if ($old.Count) { [System.Threading.Thread]::Sleep(1100) }
@@ -221,7 +233,7 @@ function Use-ReinstallSandbox([string[]]$old = @(), [string[]]$new = @('version-
 # Linux does not keep a creation time, so folder times are supplied by a stub in the two-folder cases
 function Use-DirTimes {
     function script:Get-ChildItem {
-        [CmdletBinding()] param([string]$LiteralPath, [switch]$Directory, [switch]$Recurse, [switch]$File, [string]$Filter)
+        [CmdletBinding()] param([string]$LiteralPath, [switch]$Directory, [switch]$Recurse, [switch]$File, [string]$Filter, [switch]$Force)
         $items = @(Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters)
         foreach ($i in $items) { if ($i.Name -like 'version-*') { [PSCustomObject]@{ Name = $i.Name; FullName = $i.FullName; CreationTime = $(if ($i.Name -like '*old*') { $global:SessionStart.AddDays(-3) } else { $global:SessionStart.AddSeconds(30) }) } } else { $i } }
     }
@@ -240,9 +252,21 @@ T executed reinstall 'manual: stops before any instruction if the old install ca
 T executed reinstall 'backup fails if a saved copy cannot be fingerprinted' {
     [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs') | Out-Null; Set-Content (Join-Path $r 'logs/a.log') 'x'
     function Get-FileSha($p) { if ($p -like '*manifest.json') { 'A' * 64 } else { 'not readable' } }; -not (Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b1') -Assessment (New-Assessment) -RobloxRoot $r).Ok }
-T executed reinstall 'backup fails if there are more flag folders than it can save' {
-    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; 1..11 | ForEach-Object { New-Item -ItemType Directory (Join-Path $r "Versions/v$_/ClientSettings") -Force | Out-Null }
-    -not (Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b2') -Assessment (New-Assessment) -RobloxRoot $r).Ok }
+T executed reinstall 'backup saves the flag files of every version folder (more than 10 used to block the reinstall for good)' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; 1..25 | ForEach-Object { New-Item -ItemType Directory (Join-Path $r "Versions/v$_/ClientSettings") -Force | Out-Null; Set-Content (Join-Path $r "Versions/v$_/ClientSettings/ClientAppSettings.json") "{$_}" }
+    $s = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b2') -Assessment (New-Assessment) -RobloxRoot $r; $s.Ok -and @($s.Files).Count -eq 25 }
+T executed reinstall 'saved copies get a new date, so the upload ZIP takes them; the old date is kept in the list' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs/sub') -Force | Out-Null
+    foreach ($n in 'logs/a.log', 'logs/sub/b.log') { Set-Content (Join-Path $r $n) 'x'; (Get-Item (Join-Path $r $n)).LastWriteTime = (Get-Date).AddDays(-9) }
+    $global:SessionStart = (Get-Date).AddMinutes(-1)
+    $s = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b4') -Assessment (New-Assessment) -RobloxRoot $r
+    $s.Ok -and @($s.Files).Count -eq 2 -and @($s.Files | Where-Object { (Get-Item $_.Copy).LastWriteTime -lt $global:SessionStart }).Count -eq 0 -and @($s.Files | Where-Object { ([datetime]$_.SourceModified) -gt (Get-Date).AddDays(-8) }).Count -eq 0 }
+T executed reinstall 'a log that is too big keeps its start and its end; a big other file is listed, not dropped silently' {
+    [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs') -Force | Out-Null
+    $b = New-Object byte[] (10MB); $b[0] = 65; $b[$b.Length - 1] = 90; [IO.File]::WriteAllBytes((Join-Path $r 'logs/big.log'), $b); [IO.File]::WriteAllBytes((Join-Path $r 'logs/big.dmp'), $b)
+    $s = Save-RobloxEvidenceBeforeReinstall -DestinationRoot (Join-Path $sandbox 'b5') -Assessment (New-Assessment) -RobloxRoot $r
+    $c = [IO.File]::ReadAllBytes(@($s.Files)[0].Copy); $m = Get-Content (Join-Path $s.Path 'manifest.json') -Raw
+    $s.Ok -and @($s.Files).Count -eq 1 -and $s.NotCopied -eq 1 -and $c[0] -eq 65 -and $c[$c.Length - 1] -eq 90 -and $c.Length -lt 5MB -and $m -match 'big\.dmp' }
 T executed reinstall 'backup succeeds and fingerprints logs and flag files' {
     [void](Use-ReinstallSandbox); $r = Join-Path $env:LOCALAPPDATA 'Roblox'; New-Item -ItemType Directory (Join-Path $r 'logs') | Out-Null; Set-Content (Join-Path $r 'logs/a.log') 'x'
     New-Item -ItemType Directory (Join-Path $r 'Versions/version-new/ClientSettings') | Out-Null; Set-Content (Join-Path $r 'Versions/version-new/ClientSettings/ClientAppSettings.json') '{}'
@@ -280,7 +304,67 @@ T executed reinstall 'waiting needs 3 ready checks in a row' {
     $global:N = 0; $seq = @($false, $true, $true, $false, $true, $true, $true)
     $ok = Wait-RobloxInstalled -TimeoutSeconds 60 -Ready { $v = $seq[[Math]::Min($global:N, $seq.Count - 1)]; $global:N++; $v } -Pause { param($s) }
     $ok -and $global:N -eq 7 }
-T executed reinstall 'waiting gives up at the time limit' { -not (Wait-RobloxInstalled -TimeoutSeconds 9 -Ready { $false } -Pause { param($s) }) }
+T executed reinstall 'waiting gives up at the time limit' { -not (Wait-RobloxInstalled -TimeoutSeconds 9 -Ready { $false } -Pause { param($s) } -Running { $true }) -and $global:RobloxWaitWhy -eq 'time' }
+T executed installer 'an install for the whole PC (Program Files) is found too: this is why the wait never ended' {
+    [void](Use-ReinstallSandbox @() @()); $d = Join-Path ${env:ProgramFiles(x86)} 'Roblox/Versions/version-x'; $none = -not (Test-RobloxInstallReady)
+    New-Item -ItemType Directory $d -Force | Out-Null; Set-Content (Join-Path $d 'RobloxPlayerBeta.exe') 'x'; $none -and (Test-RobloxInstallReady) -and @(Get-RobloxInstallFolders).Count -eq 2 }
+T executed installer 'an install from before this attempt does not count as finished' {
+    $v = Use-ReinstallSandbox @() @('version-a'); Set-Content (Join-Path $v 'version-a/RobloxPlayerBeta.exe') 'x'
+    (Test-RobloxInstallReady -Since (Get-Date).AddMinutes(-5)) -and -not (Test-RobloxInstallReady -Since (Get-Date).AddMinutes(5)) }
+T executed installer 'an installer that stays open does not block for ever, whatever its file is called' {
+    $v = Use-ReinstallSandbox @() @('version-a'); Set-Content (Join-Path $v 'version-a/RobloxPlayerBeta.exe') 'x'; Set-Content (Join-Path $v 'version-a/AppSettings.xml') 'x'
+    function Get-Process { param($Name) if ('RobloxPlayerInstaller (1)' -like $Name) { 1 } }
+    $global:InstallWatch = @{ Key = ''; At = [datetime]::MinValue }; $first = Test-RobloxInstallReady; $second = Test-RobloxInstallReady
+    $global:InstallWatch.At = (Get-Date).AddSeconds(-60); -not $first -and -not $second -and (Test-RobloxInstallReady) }
+T executed installer 'the wait ends early when the installer closed without installing anything' {
+    $global:N = 0; $ok = Wait-RobloxInstalled -TimeoutSeconds 1200 -Ready { $false } -Running { $global:N++; $global:N -le 3 } -Pause { param($s) } -GoneSeconds 30
+    -not $ok -and $global:RobloxWaitWhy -eq 'closed' -and $global:N -lt 20 }
+T executed installer 'the wait does not end early while the player has not opened the browser download yet' {
+    $global:N = 0; $ok = Wait-RobloxInstalled -TimeoutSeconds 300 -Ready { $global:N++; $global:N -gt 60 } -Running { $false } -Pause { param($s) } -GoneSeconds 30; $ok }
+T executed installer 'the time limit is real time, not only the pauses between checks' {
+    $w = [Diagnostics.Stopwatch]::StartNew(); [void](Wait-RobloxInstalled -TimeoutSeconds 3 -StepSeconds 1 -Ready { [Threading.Thread]::Sleep(1500); $false } -Running { $true } -Pause { param($s) }); $w.Elapsed.TotalSeconds -lt 5.5 }
+T executed installer 'as administrator the installer is opened through the desktop (normal rights) first' {
+    function Test-RunningAsAdmin { $true }; $global:Direct = 0; function Start-Process { $global:Direct++ }; function Invoke-DesktopOpen { $true }; function Get-Process { 1 }
+    (Start-AsPlayer -Target 'C:\t\RobloxPlayerInstaller.exe' -Expect 'RobloxPlayerInstaller*') -eq 'normal rights' -and $global:Direct -eq 0 }
+T executed installer 'when the desktop cannot open it, it still starts, and the log says it had administrator rights' {
+    function Test-RunningAsAdmin { $true }; $global:Last = ''; function Start-Process { param($FilePath, $ArgumentList, $ErrorAction) $global:Last = $FilePath }; function Invoke-DesktopOpen { $false }
+    function Get-Process { if ($global:Last -like '*RobloxPlayerInstaller.exe') { 1 } }
+    (Start-AsPlayer -Target 'C:\t\RobloxPlayerInstaller.exe' -Expect 'RobloxPlayerInstaller*' -WaitSeconds 1) -eq 'administrator rights' }
+T executed installer 'a program that never starts is reported as not started' {
+    function Test-RunningAsAdmin { $true }; function Start-Process {}; function Invoke-DesktopOpen { $true }; function Get-Process {}; (Start-AsPlayer -Target 'C:\t\x.exe' -Expect 'x*' -WaitSeconds 1) -eq '' }
+T executed installer 'a download that is not signed by Roblox is never started; the second address is tried' {
+    $global:Started = @(); $global:Urls = @(); $env:TEMP = $sandbox
+    function Get-OfficialRobloxInstaller { param($Url, $DestinationFolder) $global:Urls += $Url; [PSCustomObject]@{ Ok = $true; Path = "$Url"; FinalUrl = $Url; Why = '' } }
+    function Test-RobloxInstaller { param($Path, $KnownHashes) [PSCustomObject]@{ Ok = ($Path -like '*rbxcdn*'); Why = 'w'; Sha256 = 'h'; Status = 's'; Signer = 'x' } }
+    function Start-AsPlayer { param($Target, $Expect) $global:Started += $Target; 'normal rights' }
+    try { $r = Start-AutoRobloxInstall } finally { $env:TEMP = $savedTemp }
+    $r -and $global:Urls.Count -eq 2 -and $global:Started.Count -eq 1 -and $global:Started[0] -like '*rbxcdn*' -and @($global:Findings).Count -eq 1 }
+T executed installer 'a failed first try leaves no install flags behind when a later try passes' {
+    Use-StaffStubs $true; [void](Use-ReinstallSandbox); $global:Reg = 0; $global:Look = 0
+    function Invoke-InstallCheck { param($Phase, $Assessment, [switch]$AssessOnly) if ($AssessOnly) { $global:Look++; if ($global:Look -eq 1) { return (New-Assessment 'half written') } } else { $global:Reg++ }; New-Assessment }
+    $global:Answers.Enqueue(''); try { $ok = Invoke-RobloxReinstall } finally { Remove-StaffStubs }; $ok -and $global:Look -eq 2 -and $global:Reg -eq 2 }
+T executed installer 'slow internet: while the installer still works, Enter keeps waiting and nothing is deleted' {
+    Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:W = 0; $global:Del = 0
+    function Wait-RobloxInstalled { $global:W++; ($global:W -ge 3) }; function Get-RobloxInstallerProcess { if ($global:W -lt 3) { 1 } }; function Remove-FolderSafely { $global:Del++; [PSCustomObject]@{ Ok = $true; Why = '' } }
+    $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); try { $ok = Invoke-RobloxReinstall } finally { Remove-StaffStubs }; $ok -and $global:W -eq 3 -and $global:Del -eq 1 }
+T executed installer 'an unclear answer after a failed try asks again instead of deleting' {
+    Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:Del = 0; function Remove-FolderSafely { $global:Del++; [PSCustomObject]@{ Ok = $true; Why = '' } }
+    foreach ($x in 'no', 'what', 'STOP') { $global:Answers.Enqueue($x) }; try { $ok = Invoke-RobloxReinstall } finally { Remove-StaffStubs }; -not $ok -and $global:Del -eq 1 -and $global:Answers.Count -eq 0 }
+function New-InstallFacts($files, $studio = @()) { [PSCustomObject]@{ Taken = (Get-Date); Roots = @('C:\r\Versions'); Launchers = @(); Protocol = $null; RobloxProcesses = @(); FilesCapped = $false; ClientSettings = @(); Errors = @(); StudioDirs = @($studio)
+    VersionDirs = @([PSCustomObject]@{ HasPlayer = $true }); Files = @($files | ForEach-Object { [PSCustomObject]@{ Path = "C:\r\Versions\v\$_"; SigStatus = 'NotSigned'; SigCn = ''; Size = 1; Modified = (Get-Date) } }) } }
+T executed installer 'Roblox''s own unsigned installer copy is a note, not a problem' { $v = Get-RobloxInstallVerdict (New-InstallFacts 'RobloxPlayerInstaller.exe'); $v.Status -eq 'Supported' -and @($v.Findings).Count -eq 0 -and @($v.Notes).Count -eq 1 }
+T executed installer 'any other unsigned file next to the game is still reported' { $ok = $true; foreach ($n in 'evil.dll', 'RobloxPlayerInstaller.dll', 'xRobloxPlayerInstaller.exe') { if (@((Get-RobloxInstallVerdict (New-InstallFacts $n)).Findings | Where-Object Kind -eq 'UnexpectedFile').Count -ne 1) { $ok = $false } }; $ok }
+T executed installer 'only a real Studio folder is skipped: the game or a fake Studio program in it brings it back' {
+    $d = Join-Path $sandbox 'studio1'; New-Item -ItemType Directory $d -Force | Out-Null; Set-Content (Join-Path $d 'RobloxStudioBeta.exe') 'x'
+    function Get-SigInfo { [PSCustomObject]@{ Status = $global:Sg; Cn = 'Roblox Corporation' } }
+    $global:Sg = 'Valid'; $a = Test-RobloxStudioFolder $d; $global:Sg = 'NotSigned'; $b = Test-RobloxStudioFolder $d; $global:Sg = 'Valid'; Set-Content (Join-Path $d 'RobloxPlayerBeta.exe') 'x'; $a -and -not $b -and -not (Test-RobloxStudioFolder $d) }
+T executed installer 'a check that found no game does not read as completed' { [void](& $origInstallCheck 'end of match' -Assessment ([PSCustomObject]@{ Status = 'NotInstalled'; Findings = @(); Notes = @(); Facts = [PSCustomObject]@{ VersionDirs = @(); Errors = @(); FilesCapped = $false } })); (Outcome) -eq 'INCOMPLETE' }
+T executed installer 'a main folder of the PC is never deleted, even if it is the expected one' {
+    [void](Use-ReinstallSandbox); New-Item -ItemType Directory $env:ProgramFiles -Force | Out-Null
+    $r = @($env:LOCALAPPDATA, $env:ProgramFiles | ForEach-Object { Remove-FolderSafely -Path $_ -ExpectedPath $_ }); @($r | Where-Object Ok).Count -eq 0 -and (Test-Path $env:LOCALAPPDATA) -and (Test-Path $env:ProgramFiles) }
+T executed installer 'the old FPS limit is written back and read back' { $f = Join-Path $sandbox 'gbs2.xml'; Set-Content $f '<roblox><int name="FramerateCap">-1</int></roblox>'; (Set-RobloxFpsCap $f 144) -and (Get-RobloxFpsCapFromFile $f) -eq 144 }
+T executed installer 'a window of another Windows account is noticed; an unknown owner is not an accusation' { (Test-WrongAccount ([PSCustomObject]@{ Sid = 'S-1-5-21-1' }) 'S-1-5-21-2') -and -not (Test-WrongAccount ([PSCustomObject]@{ Sid = 'S-1-5-21-2' }) 'S-1-5-21-2') -and -not (Test-WrongAccount $null 'S-1-5-21-2') }
+$env:ProgramFiles = $savedPf; ${env:ProgramFiles(x86)} = $savedPf86
 Set-Item function:script:Invoke-InstallCheck $origInstallCheck; Set-Item function:script:Show-InstallVerification $origShow; Set-Item function:script:Register-InstallVerification $origReg
 foreach ($f in $orig.Keys) { Set-Item "function:script:$f" $orig[$f] }
 
@@ -451,6 +535,12 @@ function netsh { [void]$global:Netsh.Add(($args -join ' ')); if ($global:GuardCt
 T executed proxy 'an unreadable setting is never changed' { Set-FakeProxy ([byte[]](1, 2, 3)) 0 $false; Enable-ProxyLock; $global:Netsh.Count -eq 0 -and -not $global:ProxyChangedByUs }
 T executed proxy 'a lock command that fails is not recorded as a change' { Set-FakeProxy $null 1; Enable-ProxyLock; -not $global:ProxyChangedByUs -and -not $global:GuardCtl.ProxyLock }
 T executed proxy 'the guard lock is released before the setting is restored' { Set-FakeProxy $null; Enable-ProxyLock; $on = $global:GuardCtl.ProxyLock; $ok = Restore-ProxyBaseline; $on -and $ok -and $global:LockSeen -eq $false -and $null -eq $global:Reg -and -not $global:ProxyChangedByUs }
+T executed proxy 'a lock left on by an earlier run is not kept as the player''s own setting' {
+    Set-FakeProxy ([Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1')); [void](Save-ProxyBaseline); $a = $null -eq $global:ProxyBaseline.Bytes
+    Set-FakeProxy ([Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1080')); [void](Save-ProxyBaseline); $a -and $null -ne $global:ProxyBaseline.Bytes }
+T executed proxy 'a leftover lock is removed at the start of a run; a real local proxy is left alone' {
+    Set-FakeProxy ([Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1')); Clear-LeftoverProxyLock; $a = $null -eq $global:Reg -and $global:Netsh.Count -eq 1
+    Set-FakeProxy ([Text.Encoding]::ASCII.GetBytes('xx127.0.0.1:1080')); Clear-LeftoverProxyLock; $a -and $null -ne $global:Reg -and $global:Netsh.Count -eq 0 }
 T executed proxy 'an existing proxy value is put back exactly' { Set-FakeProxy ([byte[]](9, 8, 7)); Enable-ProxyLock; $ok = Restore-ProxyBaseline; $ok -and ($global:Reg -join ',') -eq '9,8,7' }
 T executed proxy 'a failed restore says so, stays pending, and cannot end Compliant; a retry works' {
     Set-FakeProxy $null; Enable-ProxyLock; $global:NetshExit = 1; $first = Restore-ProxyBaseline; $pending = $global:ProxyChangedByUs; $o = Outcome
@@ -633,7 +723,7 @@ T executed labels 'the RESULT block at the top of flags.txt is replaced when the
     Add-Finding 'RULE' 'Display' 'two displays' 'd'; Update-FinalOutcomeFiles $w
     $t = @(Get-Content (Join-Path $w 'flags.txt')); ([string]$t[0]) -match 'RESULT: REVIEW REQUIRED \(a league rule was broken\)' -and ($t -contains 'body line') -and (@($t | Where-Object { $_ -like ' RESULT:*' }).Count -eq 1) }
 T static labels 'the PowerShell window never shows the result: no Show-FinalOutcome and no console print of the outcome' { $source -notmatch 'function Show-FinalOutcome' -and $source -notmatch 'Write-Host[^\r\n]*Get-CurrentFinalOutcome' -and $source -notmatch 'Write-Host[^\r\n]*FINAL OUTCOME' }
-T static reinstall 'the script no longer downloads and runs the installer itself' { $source -notmatch 'Get-OfficialRobloxInstaller -DestinationFolder' -and $source -match "Start-Process 'https://www.roblox.com/download'" }
+T static reinstall 'the installer and the download page are only opened with the player''s own rights' { $f = ($funcAsts | Where-Object Name -eq 'Start-AutoRobloxInstall').Extent.Text; $g = ($funcAsts | Where-Object Name -eq 'Invoke-RobloxReinstall').Extent.Text; $f -match 'Start-AsPlayer -Target \$dl\.Path' -and $f -notmatch 'Start-Process' -and $g -match "Start-AsPlayer -Target 'https://www\.roblox\.com/download'" -and $g -notmatch 'Start-Process' }
 T static prompts 'Autoruns download is not a yes/no question' { $source -notmatch 'was not found. Is it installed' }
 T static prompts 'the end tells the player to send only the AC-FINDINGS zip' { $source -match 'SEND THIS ONE FILE: the AC-FINDINGS zip' -and $source -match 'Do NOT send the AC-FINDINGS folder' }
 T static prompts 'no player-facing text says the player did or did not cheat' { $source -notmatch 'Write-Host[^\r\n]*(does not mean you cheated|not evidence of cheating)' }
@@ -1027,7 +1117,7 @@ T executed bugs 'evidence index shows the same class as the rest of the report (
 T static bugs 'the regex cache is raised so the flag catalog is not recompiled on every lookup' { $source -match '\[regex\]::CacheSize = 800' }
 T static speed 'zip entries use Fastest or NoCompression, never Optimal' { $source -notmatch 'CompressionLevel\]::Optimal' }
 T static speed 'every sealing phase is timed in the custody record' { @([regex]::Matches($source, "Mark-Phase '")).Count -ge 15 }
-T static reinstall 'the script downloads the installer, checks the Roblox signature, and falls back to the browser' { $source -match 'function Start-AutoRobloxInstall' -and $source -match 'Get-AuthenticodeSignature -LiteralPath \$dest' -and $source -match "if \(-not \`$auto\)" -and $source -match "Start-Process 'https://www.roblox.com/download'" }
+T static reinstall 'the script downloads the installer, checks the Roblox signature, and falls back to the browser' { $f = ($funcAsts | Where-Object Name -eq 'Start-AutoRobloxInstall').Extent.Text; $f.IndexOf('Test-RobloxInstaller -Path') -gt 0 -and $f.IndexOf('Test-RobloxInstaller -Path') -lt $f.IndexOf('Start-AsPlayer') -and $source -match 'if \(-not \$auto\)' -and $source -notmatch 'Invoke-WebRequest -Uri' }
 
 T executed flags 'START HERE separates rule breaks and possible cheat types from reviewable leads, names no flag ID' {
     Add-Finding 'RULE' 'Display' 'two displays' 'd'; Add-Finding 'CHECK' 'Drivers' 'A driver matches the vulnerable/abused-driver name list' 'x'; Add-Finding 'CHECK' 'Software' 'Hotkey software is running' 'y'
