@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.8).
+﻿# Regression tests for the REC Rules script (V12.3.9).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2275,6 +2275,77 @@ T executed correlation 'two names for one file in the same installed program fol
     $pf = Join-Path $env:ProgramFiles 'WindowsApps\Ms.G_1\'; $script:cc = @((& $mk ($pf + 'a.exe') ($pf + 'b.exe'))); function Get-Correlations { $script:cc }
     Invoke-Correlation; $n1 = $global:Findings.Count; $script:cc = @((& $mk ($pf + 'a.exe') 'C:\Users\a\b.exe')); Invoke-Correlation; $n2 = $global:Findings.Count
     $script:cc = @((& $mk 'C:\Users\a\c.exe' 'C:\Users\a\d.exe')); Invoke-Correlation; $n1 -eq 0 -and $n2 -eq 1 -and $global:Findings.Count -eq 2 }
+
+# ---- V12.3.9: four checks taken from another league's scanner (written anew), and a calmer screen ----
+T executed hiddenwin 'a window hidden from recordings is a strong concern when nobody signed its program, and a lead for a signed one' {
+    function Get-ProcVerdict($n, $p, $i) { [PSCustomObject]@{ Class = $(if ($n -eq 'obs64.exe') { 'OBS' } else { 'Unverified' }); Verified = ($n -eq 'obs64.exe'); Reason = 'r' } }
+    Report-HiddenWindow '40|1|0x11|Menu|aim' 'menu.exe' 'C:\Users\a\menu.exe'; Report-HiddenWindow '41|2|0x11|Qt|OBS' 'obs64.exe' 'C:\Program Files\obs\obs64.exe'
+    $c = @($global:Findings | ForEach-Object { Get-Classification $_ (Get-FindingInfo $_) }); $global:Findings.Count -eq 2 -and $c[0] -eq 'Strong concern' -and $c[1] -eq 'Investigative lead' -and $global:Findings[0].Detail -match 'capture setting 0x11' }
+T executed hiddenwin 'windows hidden from recordings are looked for at every scan and by the live watcher during the match' {
+    $sc = $source.Substring($source.IndexOf('function Scan-Overlays')); $sc = $sc.Substring(0, $sc.IndexOf("`n}"))
+    $sc -match '\[RecForensic\]::CaptureHidden\(\)' -and $source -match "Rec 'HIDDENWIN'" -and $source -match "'HIDDENWIN' \{ Report-HiddenWindow" }
+T executed polling 'a program that runs tasklist again and again through a command window is named; five times, or this script itself, is not' {
+    $t0 = (Get-Date).AddMinutes(-3); $recs = New-Object System.Collections.ArrayList
+    [void]$recs.Add([PSCustomObject]@{ Time = $t0; PID = 500; PPID = 4; Name = 'watch.exe'; Path = 'C:\Users\a\watch.exe'; Cmd = ''; Own = $false })
+    for ($i = 0; $i -lt 7; $i++) { [void]$recs.Add([PSCustomObject]@{ Time = $t0.AddSeconds(5 * $i + 1); PID = 600 + $i; PPID = 500; Name = 'cmd.exe'; Path = 'C:\Windows\System32\cmd.exe'; Cmd = 'cmd /c tasklist'; Own = $false }); [void]$recs.Add([PSCustomObject]@{ Time = $t0.AddSeconds(5 * $i + 2); PID = 700 + $i; PPID = 600 + $i; Name = 'tasklist.exe'; Path = 'C:\Windows\System32\tasklist.exe'; Cmd = 'tasklist'; Own = $false }) }
+    for ($i = 0; $i -lt 5; $i++) { [void]$recs.Add([PSCustomObject]@{ Time = $t0.AddSeconds(3 * $i); PID = 800 + $i; PPID = 900; Name = 'wmic.exe'; Path = 'C:\Windows\System32\wbem\wmic.exe'; Cmd = 'wmic process list'; Own = $false }) }
+    for ($i = 0; $i -lt 9; $i++) { [void]$recs.Add([PSCustomObject]@{ Time = $t0.AddSeconds($i); PID = 950 + $i; PPID = $PID; Name = 'tasklist.exe'; Path = 'C:\Windows\System32\tasklist.exe'; Cmd = 'tasklist'; Own = $true }) }
+    $byPid = @{}; foreach ($r in $recs) { if (-not $byPid.ContainsKey([int]$r.PID)) { $byPid[[int]$r.PID] = New-Object System.Collections.ArrayList }; [void]$byPid[[int]$r.PID].Add($r) }
+    $so = { param([int]$procId, $when) $best = $null; foreach ($x in @($byPid[$procId])) { if ($x -and $x.Time -le $when) { $best = $x } }; return $best }
+    Test-ProcessListPolling $recs $so @{}
+    $f = @($global:Findings); $f.Count -eq 1 -and $f[0].Detail -match '^watch\.exe \(process number 500\)' -and $f[0].Detail -match 'tasklist\.exe 7 times' -and (Get-Classification $f[0] (Get-FindingInfo $f[0])) -eq 'Investigative lead' }
+T executed polling 'PowerShell asking for the program list counts; PowerShell doing something else does not' {
+    $t0 = (Get-Date).AddMinutes(-3); $recs = @(for ($i = 0; $i -lt 6; $i++) { [PSCustomObject]@{ Time = $t0.AddSeconds($i); PID = 300 + $i; PPID = 77; Name = 'powershell.exe'; Path = 'p'; Cmd = $(if ($i -lt 6) { 'powershell -c Get-Process' }); Own = $false } }) + @(for ($i = 0; $i -lt 8; $i++) { [PSCustomObject]@{ Time = $t0.AddSeconds($i); PID = 400 + $i; PPID = 78; Name = 'powershell.exe'; Path = 'p'; Cmd = 'powershell -c Get-Date'; Own = $false } })
+    Test-ProcessListPolling $recs { param($a, $b) $null } @{ 77 = [PSCustomObject]@{ PID = 77; PPID = 1; Name = 'helper.exe'; Path = 'C:\h\helper.exe' } }
+    @($global:Findings).Count -eq 1 -and $global:Findings[0].Detail -match '^helper\.exe' }
+T executed polling 'the program-list check runs when the session guard log is turned into findings' { $source -match 'Test-ProcessListPolling \$recs \$\{function:Local-StartOf\} \$startProcs' }
+T executed libhistory 'the Windows 11 launch list is read with its times and counts as a run; a missing list is no gap' {
+    . $lib; New-LibContext; $w = Join-Path $sandbox 'win11'; $d = Join-Path $w 'appcompat\pca'; New-Item -ItemType Directory -Path $d -Force | Out-Null
+    [IO.File]::WriteAllLines((Join-Path $d 'PcaAppLaunchDic.txt'), @('C:\Users\a\Downloads\Solara.exe|2026-12-20 10:00:00.000', 'not a line'), [Text.Encoding]::Default)
+    [IO.File]::WriteAllLines((Join-Path $d 'PcaGeneralDb0.txt'), @('2026-12-21 11:00:00.000|2|%SystemDrive%\Tools\krnl.exe|krnl|maker|1.0|id|0'), [Text.Encoding]::Unicode)
+    $global:FWinDir = $w; $r = @(FReadPca); $global:FWinDir = Join-Path $sandbox 'nowin'; $none = @(FReadPca)
+    $ok = $r.Count -eq 2 -and $r[0].Source -eq 'PCA' -and $r[0].Time -and $r[0].Time.ToUniversalTime().Hour -eq 10 -and $r[1].Path -match '^[A-Z]:\\Tools\\krnl\.exe$' -and $none.Count -eq 0
+    [void](FAnalyzeExec $r 9999); $ok -and @(Get-LibTitles | Where-Object { $_ -like 'Execution history names a program on the*' }).Count -eq 2 -and @($global:FBag | Where-Object { $_.Kind -eq 'GAP' }).Count -eq 0 }
+T executed libhistory 'Amcache that cannot be read is a note, never a gap; its entries are read with their SHA-1' {
+    . $lib; New-LibContext; $global:FWinDir = Join-Path $sandbox 'nowin2'; $a = @(FReadAmcache)
+    $w = Join-Path $sandbox 'win12'; New-Item -ItemType Directory -Path (Join-Path $w 'AppCompat\Programs') -Force | Out-Null; $global:FWinDir = $w
+    $b = @(FReadAmcache); $gaps = @($global:FBag | Where-Object { $_.Kind -in 'GAP', 'COVER' }).Count
+    $global:FWinDir = Join-Path $sandbox 'win13'; New-Item -ItemType Directory -Path (Join-Path $global:FWinDir 'AppCompat\Programs') -Force | Out-Null
+    function FReadAmcacheCore { $l = @('F|c:\users\a\downloads\solara.exe|ABC|Maker||Solara', 'F|bad'); foreach ($x in $l) { $q = $x.Split('|'); if ($q.Count -ge 6) { [PSCustomObject]@{ Source = 'Amcache'; Path = $q[1]; Time = $null; Detail = 'SHA-1 ' + $q[2] } } } }
+    $c = @(FReadAmcache); $a.Count -eq 0 -and $b.Count -eq 0 -and $gaps -eq 0 -and @($global:FBag | Where-Object { $_.Kind -eq 'NOTE' -and $_.Title -match 'Amcache' }).Count -ge 2 -and $c.Count -eq 1 }
+T executed libhistory 'a folder with a cheat name in a File Explorer record is found; ordinary folder names are not' {
+    . $lib; New-LibContext; $b = [Text.Encoding]::Unicode.GetBytes("`0`0Downloads`0`0Solara`0`0") + [Text.Encoding]::Default.GetBytes('SOLARA~1')
+    $n = @(FShellItemNames $b); $hits = @($n | Where-Object { (FToolName $_) -eq 'cheat' }); $n -contains 'Downloads' -and @($hits | Where-Object { $_ -ieq 'Solara' }).Count -eq 1 -and @($n | Where-Object { $_ -eq 'Downloads' -and (FToolName $_) }).Count -eq 0 }
+T executed libdefender "Defender's own files: a hacking tool is reported, an ordinary virus and one already in the event log are not" {
+    . $lib; New-LibContext; $pd = Join-Path $sandbox 'pd'; $sup = Join-Path $pd 'Microsoft\Windows Defender\Support'; New-Item -ItemType Directory -Path $sup -Force | Out-Null
+    $now = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+    [IO.File]::WriteAllLines((Join-Path $sup 'MPLog-1.log'), @("$now DETECTION HackTool:Win32/Injector.A file:C:\Users\a\Downloads\inj.exe", "$now DETECTION Trojan:Win32/Wacatac.B!ml file:C:\Users\a\x.exe", "$now DETECTION HackTool:Win64/Known.B file:C:\k.exe", "$now DETECTION Trojan:Win32/Fake file:C:\Users\a\krnl.exe"), [Text.Encoding]::Unicode)
+    $old = $env:ProgramData; $env:ProgramData = $pd; try { FScanDefenderFiles @{ 'hacktool:win64/known.b' = 1 } } finally { $env:ProgramData = $old }
+    $d = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' } | ForEach-Object { $_.Detail }) -join "`n"; $d -match 'Injector\.A' -and $d -match 'krnl\.exe' -and $d -notmatch 'Wacatac' -and $d -notmatch 'Known\.B' }
+T executed libhardware 'a virtual game controller driver is reported as a lead' {
+    . $lib; New-LibContext; function Get-PnpDevice { @() }; function Test-Path { param($LiteralPath) [string]$LiteralPath -match 'ViGEmBus$' }; function Get-ItemProperty { [PSCustomObject]@{ ImagePath = '\SystemRoot\System32\drivers\ViGEmBus.sys' } }
+    FScanInputHardware; $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = $c[0].Area; Title = $c[0].Title; Detail = $c[0].Detail }
+    $c.Count -eq 1 -and $c[0].Detail -match 'ViGEmBus\.sys' -and (Get-Classification $f (Get-FindingInfo $f)) -eq 'Investigative lead' }
+T executed certs 'a leaked NVIDIA certificate makes a valid-looking signature untrusted; a Windows file is still trusted' {
+    $leak = [PSCustomObject]@{ SerialNumber = '43bb437d609866286dd839e1d00309f5' }
+    $win = (Get-AuthenticodeSignature -LiteralPath (Join-Path $env:WINDIR 'System32\kernelbase.dll')).SignerCertificate
+    $a = Get-CertTrustProblem $leak; $b = Get-CertTrustProblem $win
+    function Get-AuthenticodeSignature { [PSCustomObject]@{ Status = 'Valid'; SignerCertificate = [PSCustomObject]@{ SerialNumber = '14781BC862E8DC503A559346F5DCC518'; Subject = 'CN=NVIDIA Corporation' } } }
+    $global:SigCache = @{}; $global:SigStamp = @{}; $global:CacheTime = @{}; $f = Join-Path $sandbox 'leaked.sys'; Set-Content -LiteralPath $f -Value 'x'; $s = Get-SigInfo $f
+    $a -eq 'LeakedCertificate' -and $b -eq '' -and $s.Status -eq 'LeakedCertificate' }
+T executed certs 'a chain that ends in a root added by hand is untrusted; Microsoft roots and roots Windows hands out are not' {
+    $src = ${function:Get-CertTrustProblem}.ToString()
+    $src.Contains('-not $global:AuthRootSet.ContainsKey($tp)') -and $src.Contains('(CN|OU|O)=Microsoft') -and $src.Contains('if ($n -lt 2) { return') -and $src.Contains("`$bad = 'UntrustedRoot'") }
+T executed certs 'drivers signed with a leaked certificate or through a hand-added root are a strong concern' {
+    foreach ($t in 'A loaded driver is signed with a leaked NVIDIA certificate (its secret key was published in 2022; cheat drivers use it)', 'A loaded driver is signed through a root certificate that was added to this PC by hand') { $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = 'Drivers'; Title = $t; Detail = 'd' }; if ((Get-Classification $f (Get-FindingInfo $f)) -ne 'Strong concern') { return $false } }
+    $libText.Contains("if (`$s.Status -eq 'LeakedCertificate') { FCheck 'Drivers'") -and $libText.Contains('Get-CertTrustProblem $s.SignerCertificate') }
+T static screen 'the opening is a short header with no animation' {
+    $m = $source.Substring($source.IndexOf('$theme = $themes[$tier]'), 400)
+    $source -notmatch 'function Write-Typewriter' -and $source -notmatch 'function Show-LoadingBar' -and $m -notmatch 'Start-Sleep -Milliseconds' -and $m -match 'REC RULES' }
+T executed screen 'codes on camera are 16 characters in groups of 4, and the screen at the end shows three codes' {
+    $c = Format-ShortCode ('ab' * 32); $e = $source.Substring($source.IndexOf('SHOW THESE CODES ON CAMERA')); $e = $e.Substring(0, $e.IndexOf('Read-Host'))
+    $c -eq 'ABAB-ABAB-ABAB-ABAB' -and (Format-ShortCode 'short') -eq 'short' -and $e -match 'RUN CODE' -and $e -match 'START CODE' -and $e -match 'END CODE' -and $e -notmatch 'CUSTODY LAST HASH' -and $e -notmatch 'Seal file fingerprint' }
+T static screen 'a section title is one line' { $s0 = $source.Substring($source.IndexOf('function Section($title) {')); $s0 = $s0.Substring(0, $s0.IndexOf("`n}")); @([regex]::Matches($s0, 'Write-Host')).Count -eq 2 }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

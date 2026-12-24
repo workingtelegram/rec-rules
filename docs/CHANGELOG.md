@@ -1,3 +1,19 @@
+# REC Rules V12.3.9: four new checks and a calmer screen (build 2026-12-24e)
+
+Tests: 546 of 546 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (16 new). Practice runs of all three tiers went through to the ZIP. **Not run yet: this version as Administrator.**
+
+New checks (ideas taken from another league's scanner and written anew; none of its code is used):
+- Windows hidden from screen recording. A window can ask Windows to leave it out of screenshots and recordings, which cheat menus do. Looked for at every scan and every 15 seconds during the match. A program nobody signed is a strong concern; a signed one (OBS, Zoom and password managers do this too) is a lead.
+- A program that keeps listing the running programs (tasklist, wmic, Get-Process) six times or more. Cheat helpers do this to hide the moment a checker opens. The program behind the command windows is named. The script's own runs are left out.
+- More history that stays after a cheat is deleted: the Windows 11 launch list (with times; it counts as a run), Amcache (Windows' list of programs, with SHA-1), folders opened in File Explorer, and Defender's own log files, which keep hacking-tool detections after Protection History is cleared. Amcache and the launch list are optional: when they cannot be read that is a note, not a gap.
+- Signatures that only look valid: files signed with the two NVIDIA certificates whose secret key leaked in 2022, and chains that end in a root certificate added to the PC by hand, are no longer trusted. A loaded driver signed either way is a strong concern. On the test PC none of the 220 valid signatures was affected.
+- Virtual game controller drivers (ViGEm, HidHide, vJoy) are a lead: they can turn mouse input into controller input with aim assist.
+
+A calmer screen:
+- The opening is a three-line header instead of the animated banner and loading bar (about 1.5 seconds shorter).
+- The recording rules, what tier 2 and 3 change, and the list after the clean-up are shorter. Section titles are one line.
+- The codes on camera are short: START CODE and END CODE are the first 16 characters of the fingerprints, in groups of 4. The full fingerprints are in the report files, and HOW_TO_VERIFY says how to compare them.
+
 # REC Rules V12.3.8: clear words about the browser, fewer false alarms (build 2026-12-24d)
 
 Tests: 530 of 530 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (12 new). **Not run yet: this version as Administrator, and Tier 3 as Administrator.**

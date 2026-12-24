@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.8'
+$global:HelperBuild = 'V12.3.9'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -98,9 +98,14 @@ function Test-AllowedVpnPath([string]$path) {
 # =========================================================================
 function Section($title) {
     Write-Host ""
-    Write-Host ("=" * 70) -ForegroundColor $theme.Border
-    Write-Host " $title" -ForegroundColor $theme.Header
-    Write-Host ("=" * 70) -ForegroundColor $theme.Border
+    Write-Host ("== {0} {1}" -f $title, ('=' * [math]::Max(3, 64 - ([string]$title).Length))) -ForegroundColor $theme.Header
+}
+
+# The codes shown on camera: the first 16 characters of a SHA-256 fingerprint, in groups of 4. The whole fingerprint is in the report files.
+function Format-ShortCode([string]$h) {
+    if (-not $h -or $h.Length -lt 16) { return [string]$h }
+    $x = $h.Substring(0, 16).ToUpper()
+    return ('{0}-{1}-{2}-{3}' -f $x.Substring(0, 4), $x.Substring(4, 4), $x.Substring(8, 4), $x.Substring(12, 4))
 }
 
 # Every "press Enter" goes through here, so that the player can always end the run with the word STOP. The other way out was closing the window, and
@@ -144,24 +149,6 @@ function Get-SizeMB($path) {
         }
     } catch {}
     return $null
-}
-
-function Write-Typewriter($text, $color, $delayMs = 6) {
-    foreach ($ch in $text.ToCharArray()) {
-        Write-Host -NoNewline $ch -ForegroundColor $color
-        Start-Sleep -Milliseconds $delayMs
-    }
-    Write-Host ""
-}
-
-function Show-LoadingBar($label, $color, $steps = 24, $delayMs = 20) {
-    Write-Host -NoNewline "$label " -ForegroundColor $color
-    Write-Host -NoNewline "[" -ForegroundColor DarkGray
-    for ($i = 0; $i -lt $steps; $i++) {
-        Start-Sleep -Milliseconds $delayMs
-        Write-Host -NoNewline "#" -ForegroundColor $color
-    }
-    Write-Host "] READY" -ForegroundColor $color
 }
 
 # =========================================================================
@@ -259,7 +246,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -604,6 +591,33 @@ function Read-Events([hashtable]$Filter, [int]$Max = 0, [string]$What = 'records
     }
 }
 
+# Two ways a signature can look valid although nobody vouches for it: a certificate whose secret key was published (the NVIDIA leak
+# of 2022), and a chain that ends in a root certificate that was put on this PC by hand. Windows itself only hands out the roots in
+# the AuthRoot store, plus Microsoft's own.
+function Get-CertTrustProblem($cert) {
+    if (-not $cert) { return '' }
+    try { if (@('43BB437D609866286DD839E1D00309F5', '14781BC862E8DC503A559346F5DCC518') -contains ([string]$cert.SerialNumber).ToUpper()) { return 'LeakedCertificate' } } catch {}
+    try {
+        if (-not $global:RootVerdicts) { $global:RootVerdicts = @{} }
+        if ($null -eq $global:AuthRootSet) {
+            $set = @{}
+            $st = New-Object System.Security.Cryptography.X509Certificates.X509Store('AuthRoot', 'LocalMachine')
+            try { $st.Open('ReadOnly, OpenExistingOnly'); foreach ($c in $st.Certificates) { $set[[string]$c.Thumbprint] = 1 } } finally { $st.Close() }
+            $global:AuthRootSet = $set
+        }
+        $ch = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+        $ch.ChainPolicy.RevocationMode = 'NoCheck'; $ch.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid'
+        [void]$ch.Build($cert)
+        $n = $ch.ChainElements.Count; if ($n -lt 2) { return '' }
+        $root = $ch.ChainElements[$n - 1].Certificate; $tp = [string]$root.Thumbprint
+        if ($global:RootVerdicts.ContainsKey($tp)) { return $global:RootVerdicts[$tp] }
+        $bad = ''
+        if ($global:AuthRootSet.Count -gt 0 -and -not $global:AuthRootSet.ContainsKey($tp) -and [string]$root.Subject -notmatch '(?i)(^|,\s*)(CN|OU|O)=Microsoft\b') { $bad = 'UntrustedRoot' }
+        $global:RootVerdicts[$tp] = $bad
+        return $bad
+    } catch { return '' }
+}
+
 function Get-SigInfo($path) {
     if (-not $path) { return [PSCustomObject]@{ Status = 'NoPath'; Publisher = $null; Cn = $null } }
     $k = $path.ToLower()
@@ -630,7 +644,8 @@ function Get-SigInfo($path) {
                 $pub = $s.SignerCertificate.Subject
                 $cn = Get-CertName $pub
             }
-            $r = [PSCustomObject]@{ Status = [string]$s.Status; Publisher = $pub; Cn = $cn }
+            $st0 = [string]$s.Status; if ($st0 -eq 'Valid' -and $s.SignerCertificate) { $pb = Get-CertTrustProblem $s.SignerCertificate; if ($pb) { $st0 = $pb } }
+            $r = [PSCustomObject]@{ Status = $st0; Publisher = $pub; Cn = $cn }
         }
     } catch { $r = [PSCustomObject]@{ Status = 'Unreadable'; Publisher = $null; Cn = $null } }
     # Only a result for a file that exists and was read is kept, and only if the file did not change while it was read.
@@ -1590,7 +1605,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -1644,6 +1659,71 @@ public static class RecForensic
     [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int idx);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegLoadAppKeyW(string file, out IntPtr key, int sam, int options, int reserved);
+
+    // ------------------------------------------------------------------
+    // Visible windows that ask Windows to keep them out of screenshots and recordings (SetWindowDisplayAffinity).
+    // Line format: pid|hwnd|affinity(hex)|class|title
+    // ------------------------------------------------------------------
+    public static string[] CaptureHidden()
+    {
+        List<string> res = new List<string>();
+        uint self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        EnumProc cb = delegate(IntPtr hWnd, IntPtr lp)
+        {
+            try
+            {
+                if (res.Count >= 200 || !IsWindowVisible(hWnd)) return true;
+                uint aff;
+                if (!GetWindowDisplayAffinity(hWnd, out aff) || aff == 0) return true;
+                uint pid; GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == self) return true;
+                StringBuilder cn = new StringBuilder(128); GetClassName(hWnd, cn, 128);
+                StringBuilder tt = new StringBuilder(128); GetWindowText(hWnd, tt, 128);
+                res.Add(pid + "|" + hWnd.ToInt64() + "|0x" + aff.ToString("X") + "|" + cn.ToString().Replace("|", "/") + "|" + tt.ToString().Replace("|", "/"));
+            }
+            catch (Exception) { }
+            return true;
+        };
+        EnumWindows(cb, IntPtr.Zero);
+        GC.KeepAlive(cb);
+        return res.ToArray();
+    }
+
+    // ------------------------------------------------------------------
+    // Program entries of an Amcache hive, opened read-only. Lines: F|path|sha1|publisher|linkdate|product  or  ERR|why
+    // ------------------------------------------------------------------
+    public static string[] AppHiveFiles(string file)
+    {
+        List<string> o = new List<string>();
+        IntPtr h;
+        int rc = RegLoadAppKeyW(file, out h, 0x20019, 0, 0);
+        if (rc != 0) { o.Add("ERR|Windows error " + rc); return o.ToArray(); }
+        try
+        {
+            using (Microsoft.Win32.RegistryKey hive = Microsoft.Win32.RegistryKey.FromHandle(new Microsoft.Win32.SafeHandles.SafeRegistryHandle(h, true)))
+            using (Microsoft.Win32.RegistryKey files = hive.OpenSubKey(@"Root\InventoryApplicationFile"))
+            {
+                if (files == null) { o.Add("ERR|the hive has no program list (Root\\InventoryApplicationFile)"); return o.ToArray(); }
+                foreach (string sub in files.GetSubKeyNames())
+                {
+                    if (o.Count >= 20000) break;
+                    using (Microsoft.Win32.RegistryKey e = files.OpenSubKey(sub))
+                    {
+                        if (e == null) continue;
+                        string p = Convert.ToString(e.GetValue("LowerCaseLongPath") ?? "");
+                        if (p.Length < 3) continue;
+                        string sha = Convert.ToString(e.GetValue("FileId") ?? "");
+                        if (sha.StartsWith("0000")) sha = sha.Substring(4);
+                        o.Add("F|" + p.Replace("|", "/") + "|" + sha.ToUpperInvariant() + "|" + Convert.ToString(e.GetValue("Publisher") ?? "").Replace("|", "/") + "|" + Convert.ToString(e.GetValue("LinkDate") ?? "").Replace("|", "/") + "|" + Convert.ToString(e.GetValue("ProductName") ?? "").Replace("|", "/"));
+                    }
+                }
+            }
+        }
+        catch (Exception ex) { o.Clear(); o.Add("ERR|" + ex.Message.Replace("|", "/")); }
+        return o.ToArray();
+    }
 
     // ------------------------------------------------------------------
     // Drive letters -> device names
@@ -1934,7 +2014,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2083,7 +2163,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2174,7 +2254,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2398,7 +2478,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2658,7 +2738,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.8";
+    public const string Build = "V12.3.9";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -2943,6 +3023,7 @@ function FSig([string]$path) {
         if ($s.SignerCertificate) {
             $sub = [string]$s.SignerCertificate.Subject; $th = [string]$s.SignerCertificate.Thumbprint; $cn = Get-CertName $sub
             $self = ($s.SignerCertificate.Subject -eq $s.SignerCertificate.Issuer)
+            if ($st -eq 'Valid') { $pb = Get-CertTrustProblem $s.SignerCertificate; if ($pb) { $st = $pb } }
         } elseif ($st -eq 'NotSigned') {
             $by = FPackageMaker $path; if ($by) { $st = 'Valid'; $sub = $by; $cn = Get-CertName $by; $pkg = $true }
         }
@@ -3126,7 +3207,7 @@ function FAnalyzeExec($recs, $lookbackDays) {
         $g = $groups[$k]
         if ($g.Sources -notcontains $r.Source) { $g.Sources += $r.Source }
         # only BAM and UserAssist are written when a program runs. The times in the other lists belong to the file or to the list, not to a run.
-        if ($r.Source -in @('BAM', 'UserAssist')) { $g.Ran = $true; if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time } }
+        if ($r.Source -in @('BAM', 'UserAssist', 'PCA')) { $g.Ran = $true; if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time } }
         if ($r.Detail -and $g.Details.Count -lt 3) { $g.Details += $r.Detail }
     }
     $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $sigChecks = 0; $hashes = 0
@@ -3168,10 +3249,74 @@ function FAnalyzeExec($recs, $lookbackDays) {
     return $rows.Count
 }
 
+# Windows 11 keeps its own list of programs that were started (Program Compatibility Assistant), with the time, in two text files
+function FPcaTime([string]$t) {
+    $d = [datetime]::MinValue
+    if ([datetime]::TryParse($t.Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal', [ref]$d)) { return $d.ToLocalTime() }
+    return $null
+}
+function FReadPca { try { return @(FReadPcaCore) } catch { FNote ('The Windows 11 launch list (optional) was not read: ' + $_.Exception.Message); return @() } }
+function FReadPcaCore {
+    $dir = Join-Path $global:FWinDir 'appcompat\pca'
+    $out = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $dir)) { return @() }   # Windows 10 has no such list
+    $f = Join-Path $dir 'PcaAppLaunchDic.txt'
+    if (Test-Path -LiteralPath $f) {
+        foreach ($l in [IO.File]::ReadAllLines($f, [Text.Encoding]::Default)) {
+            $i = $l.LastIndexOf('|'); if ($i -le 0) { continue }
+            $p = [Environment]::ExpandEnvironmentVariables($l.Substring(0, $i).Trim())
+            if ($p -match '^[A-Za-z]:\\') { [void]$out.Add([PSCustomObject]@{ Source = 'PCA'; Path = $p; Time = (FPcaTime $l.Substring($i + 1)); Detail = 'Windows 11 launch list' }) }
+        }
+    }
+    foreach ($n in 'PcaGeneralDb0.txt', 'PcaGeneralDb1.txt') {
+        $f = Join-Path $dir $n; if (-not (Test-Path -LiteralPath $f)) { continue }
+        foreach ($l in [IO.File]::ReadAllLines($f, [Text.Encoding]::Unicode)) {
+            $q = $l.Split('|'); if ($q.Count -lt 3) { continue }
+            $p = [Environment]::ExpandEnvironmentVariables($q[2].Trim())
+            if ($p -match '^[A-Za-z]:\\') { [void]$out.Add([PSCustomObject]@{ Source = 'PCA'; Path = $p; Time = (FPcaTime $q[0]); Detail = ('Windows 11 compatibility list' + $(if ($q.Count -gt 3 -and $q[3].Trim()) { '; ' + $q[3].Trim() } else { '' })) }) }
+        }
+    }
+    return @($out)
+}
+# Amcache: Windows' inventory of programs that were on this PC, with a SHA-1 of each file. The entry stays after the file is deleted.
+function FReadAmcache { try { return @(FReadAmcacheCore) } catch { FNote ('Amcache (optional) was not read: ' + $_.Exception.Message); return @() } }
+function FReadAmcacheCore {
+    $hive = Join-Path $global:FWinDir 'AppCompat\Programs\Amcache.hve'
+    # a player without administrator rights may not even look at the file, so only the folder is looked for
+    if (-not (Test-Path -LiteralPath (Split-Path $hive) -ErrorAction SilentlyContinue)) { FNote 'Amcache: the folder is not on this PC.'; return @() }
+    $lines = @(); try { $lines = @([RecForensic]::AppHiveFiles($hive)) } catch { $lines = @('ERR|' + $_.Exception.Message) }
+    if ($lines.Count -gt 0 -and $lines[0] -like 'ERR|*') {
+        # Windows often keeps the file open. esentutl copies it from a temporary shadow copy and removes that shadow copy itself.
+        $why = $lines[0].Substring(4); $es = Join-Path $global:FWinDir 'System32\esentutl.exe'
+        if (-not (Test-Path -LiteralPath $es)) { throw ('Amcache could not be opened ({0}) and esentutl is missing' -f $why) }
+        FYieldToRoblox
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('rec_amcache_' + [guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $tmp)
+        $copy = Join-Path $tmp 'Amcache.hve'; $done = $false
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo($es, ('/y "{0}" /vss /d "{1}" /o' -f $hive, $copy))
+            $psi.CreateNoWindow = $true; $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true
+            $pr = [System.Diagnostics.Process]::Start($psi); $null = $pr.StandardOutput.ReadToEndAsync()
+            # never stopped halfway: a copy that is cut off could leave its shadow copy behind
+            $done = $pr.WaitForExit(90000)
+            if ($done -and $pr.ExitCode -eq 0 -and (Test-Path -LiteralPath $copy)) { $lines = @([RecForensic]::AppHiveFiles($copy)) }
+            elseif (-not $done) { throw ('Amcache could not be opened ({0}) and the copy took longer than 90 seconds' -f $why) }
+            else { throw ('Amcache could not be opened ({0}) and could not be copied (esentutl exit code {1})' -f $why, $pr.ExitCode) }
+        } finally { if ($done) { try { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop } catch {} } }
+        if ($lines.Count -gt 0 -and $lines[0] -like 'ERR|*') { throw ('the Amcache copy could not be read: ' + $lines[0].Substring(4)) }
+    }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($ln in $lines) {
+        $q = $ln.Split('|'); if ($q.Count -lt 6 -or $q[0] -ne 'F') { continue }
+        $det = 'Amcache inventory' + $(if ($q[2]) { '; SHA-1 ' + $q[2] } else { '' }) + $(if ($q[3]) { '; publisher ' + $q[3] } else { '' }) + $(if ($q[5]) { '; product ' + $q[5] } else { '' })
+        [void]$out.Add([PSCustomObject]@{ Source = 'Amcache'; Path = $q[1]; Time = $null; Detail = $det })
+    }
+    return @($out)
+}
+
 function FScanExecHistory {
     $map = @(); try { $map = @([RecForensic]::DeviceMap()) } catch {}
     $all = @()
-    foreach ($s in @('FReadBam', 'FReadUserAssist', 'FReadShim', 'FReadMui', 'FReadJumpLists')) {
+    foreach ($s in @('FReadBam', 'FReadUserAssist', 'FReadShim', 'FReadMui', 'FReadJumpLists', 'FReadPca', 'FReadAmcache')) {
         try {
             if ($s -eq 'FReadBam') { $r = @(FReadBam $map) } else { $r = @(& $s) }
             $all += $r
@@ -3179,8 +3324,8 @@ function FScanExecHistory {
         } catch { FGap ("ExecHistory source {0}" -f $s.Substring(5)) $_.Exception.Message }
     }
     $ss = $global:FCtx.SessionStart
-    foreach ($r in @($all | Where-Object { $_.Source -in @('BAM', 'UserAssist') -and $_.Time -and $ss -and $_.Time -ge $ss })) { FTl 'EXEC HISTORY' ("{0} records a run of {1} ({2})" -f $r.Source, $r.Path, $r.Detail) $r.Time }
-    FNote 'ShimCache is only written to the registry at shutdown/restart, so it lacks the newest programs; BAM keeps about 7 days; UserAssist keeps run counts only for programs started from the shell.'
+    foreach ($r in @($all | Where-Object { $_.Source -in @('BAM', 'UserAssist', 'PCA') -and $_.Time -and $ss -and $_.Time -ge $ss })) { FTl 'EXEC HISTORY' ("{0} records a run of {1} ({2})" -f $r.Source, $r.Path, $r.Detail) $r.Time }
+    FNote 'ShimCache is only written to the registry at shutdown/restart, so it lacks the newest programs; BAM keeps about 7 days; UserAssist keeps run counts only for programs started from the shell; the Windows 11 launch list (PCA) only exists on Windows 11; Amcache lists programs that were on the PC, not proof that they ran.'
     [void](FAnalyzeExec $all 14)
 }
 
@@ -3244,6 +3389,55 @@ function FScanDefender {
             FCheck 'Windows Defender' 'Windows Defender threat-detection history entry' ("{0}{1}; {2}; process {3}" -f $t.ThreatID, $(if ($tn) { " (name: $tn)" } else { '' }), (@($t.Resources) -join ' | '), $t.ProcessName) $t.InitialDetectionTime
         }
     } catch { }
+    FScanDefenderFiles $names
+}
+
+# Defender's own files keep detections even after Protection History is cleared in Windows Security. Only hacking tools and files with
+# a cheat name are reported from them; the event log above already has the rest.
+function FScanDefenderFiles($known) {
+    $root = Join-Path $env:ProgramData 'Microsoft\Windows Defender'
+    if (-not (Test-Path -LiteralPath $root)) { FNote "Defender's history files: Defender is not installed."; return }
+    $since = (Get-Date).AddDays(-30); $seen = @{}; $read = 0; $refused = 0
+    $tRx = '\b(HackTool|VirTool|Trojan|TrojanDownloader|TrojanDropper|Exploit|Backdoor|PUA|PUADlManager|Program|Behavior|Misleading|Virus|Worm|Ransom|Spyware|Tool)[A-Za-z]*:[A-Za-z0-9]+/[A-Za-z0-9_.!\-]+'
+    $pRx = '[A-Za-z]:\\[^\r\n\t"<>|?*\x00]{2,240}?\.(exe|dll|sys|scr|zip|rar|7z|lua|luau|bat|cmd|ps1|py|pyw|js)\b'
+    $take = { param($threat, $path, $when, $src)
+        $key = ('{0}|{1}' -f $threat, $path).ToLower(); if ($seen.ContainsKey($key)) { return }; $seen[$key] = 1
+        if ($known -and $known.ContainsKey($threat.ToLower())) { return }
+        $leaf = $(if ($path) { FBase $path } else { '' })
+        if ($threat -notmatch '^(HackTool|VirTool)' -and $threat -notmatch '(?i)roblox|exploit' -and -not ($leaf -and (FToolName $leaf) -eq 'cheat')) { return }
+        FCheck 'Windows Defender' "Defender's own history files name a hacking tool or a cheat (they keep it after Protection History is cleared)" ("{0}; {1}; source {2}" -f $threat, $(if ($path) { $path } else { '(path not recorded)' }), $src) $when
+    }
+    $sup = Join-Path $root 'Support'
+    try {
+        foreach ($f in @(Get-ChildItem -LiteralPath $sup -Filter 'MPLog-*.log' -ErrorAction Stop)) {
+            if ($f.LastWriteTime -lt $since) { continue }
+            $txt = ''
+            try {
+                $fs = New-Object System.IO.FileStream($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+                try { $len = [int][math]::Min($fs.Length, 64MB); $b = New-Object byte[] $len; $got = 0; while ($got -lt $len) { $k = $fs.Read($b, $got, $len - $got); if ($k -le 0) { break }; $got += $k } } finally { $fs.Close() }
+                $txt = $(if ($got -gt 1 -and ($b[1] -eq 0 -or ($b[0] -eq 0xFF -and $b[1] -eq 0xFE))) { [Text.Encoding]::Unicode.GetString($b, 0, $got - ($got % 2)) } else { [Text.Encoding]::UTF8.GetString($b, 0, $got) })
+                $read++
+            } catch { $refused++; continue }
+            foreach ($line in $txt.Split("`n")) {
+                if ($line.IndexOf('DETECTION', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and $line.IndexOf('Threat', [StringComparison]::Ordinal) -lt 0) { continue }
+                $tm = [regex]::Match($line, $tRx); if (-not $tm.Success) { continue }
+                $when = $null; $dt = [datetime]::MinValue; if ($line.Length -ge 19 -and [datetime]::TryParse($line.Substring(0, 19).Replace('T', ' '), [ref]$dt)) { if ($dt -lt $since) { continue }; $when = $dt }
+                $pm = [regex]::Match($line, $pRx)
+                & $take $tm.Value $(if ($pm.Success) { $pm.Value } else { '' }) $when 'MPLog'
+            }
+        }
+    } catch { $refused++ }
+    $hist = Join-Path $root 'Scans\History\Service\DetectionHistory'
+    try {
+        foreach ($f in @(Get-ChildItem -LiteralPath $hist -Recurse -File -ErrorAction Stop | Where-Object { $_.LastWriteTime -ge $since } | Select-Object -First 500)) {
+            $b = $null; try { $b = [IO.File]::ReadAllBytes($f.FullName); $read++ } catch { $refused++; continue }
+            $txt = [Text.Encoding]::Unicode.GetString($b, 0, $b.Length - ($b.Length % 2))
+            $tm = [regex]::Match($txt, $tRx); if (-not $tm.Success) { continue }
+            $pm = [regex]::Match($txt, $pRx)
+            & $take $tm.Value $(if ($pm.Success) { $pm.Value } else { '' }) $f.LastWriteTime 'DetectionHistory'
+        }
+    } catch { $refused++ }
+    FNote ("Defender's history files: {0} read{1}." -f $read, $(if ($refused) { (", {0} could not be opened (they need administrator rights)" -f $refused) } else { '' }))
 }
 
 # ---------- security posture (also used for the report table) ----------
@@ -3346,6 +3540,8 @@ function FScanDrivers {
             if ($c -ge 600) { FPartial 'Driver signatures: only the first 600 loaded drivers were checked.'; break }
             $c++
             $s = FSig $p
+            if ($s.Status -eq 'LeakedCertificate') { FCheck 'Drivers' 'A loaded driver is signed with a leaked NVIDIA certificate (its secret key was published in 2022; cheat drivers use it)' ("{0} {1}; signer {2}; thumbprint {3}" -f $d.Name, $p, $s.Cn, $s.Thumb); continue }
+            if ($s.Status -eq 'UntrustedRoot') { FCheck 'Drivers' 'A loaded driver is signed through a root certificate that was added to this PC by hand' ("{0} {1}; signer {2}; thumbprint {3}" -f $d.Name, $p, $s.Cn, $s.Thumb); continue }
             if ($s.Self) { FCheck 'Drivers' 'A loaded driver is signed with a self-signed certificate' ("{0} {1}; signer {2}; thumbprint {3}; status {4}" -f $d.Name, $p, $s.Cn, $s.Thumb, $s.Status) }
             elseif ($s.Status -in 'NotSigned', 'HashMismatch') { FCheck 'Drivers' 'A loaded driver has no valid signature' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
             elseif (FBad $s) { FCheck 'Drivers' 'A loaded driver has a signature that this PC cannot confirm (an old or unknown maker certificate)' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
@@ -4575,6 +4771,39 @@ function FScanHwid {
 
 # Input hardware: one USB device that offers both a serial (COM) port and a mouse or keyboard is how Arduino-style
 # and KMBox-style input emulators present themselves. Some gaming peripherals do this too.
+# Names inside one ShellBag entry: the long name (UTF-16) and the short name (ANSI)
+function FShellItemNames([byte[]]$b) {
+    $o = @{}
+    foreach ($t in @([Text.Encoding]::Unicode.GetString($b, 0, $b.Length - ($b.Length % 2)), [Text.Encoding]::Default.GetString($b))) {
+        foreach ($m in [regex]::Matches($t, '[A-Za-z0-9][\w\-. ()\[\]]{2,79}')) { $v = $m.Value.Trim(); if ($v.Length -ge 3) { $o[$v.ToLower()] = $v } }
+    }
+    return @($o.Values)
+}
+# Folders opened in File Explorer. Windows remembers their names (ShellBags) even after the folder was deleted.
+function FScanShellBags {
+    $root = $null; try { $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU') } catch {}
+    if (-not $root) { FNote 'Folders opened in File Explorer (ShellBags): none recorded.'; return }
+    $hits = @{}; $n = 0; $budget = 6000
+    $queue = New-Object System.Collections.Queue; $queue.Enqueue(@($root, 0))
+    try {
+        while ($queue.Count -gt 0) {
+            $it = $queue.Dequeue(); $k = $it[0]; $d = [int]$it[1]
+            try {
+                foreach ($vn in $k.GetValueNames()) {
+                    if ($vn -notmatch '^\d+$') { continue }
+                    $b = $k.GetValue($vn) -as [byte[]]; if (-not $b -or $b.Length -lt 6) { continue }
+                    $n++
+                    foreach ($nm in (FShellItemNames $b)) { if ((FToolName $nm) -eq 'cheat') { $hits[$nm.ToLower()] = $nm } }
+                }
+                if ($d -lt 12) { foreach ($sn in $k.GetSubKeyNames()) { if ($budget -le 0) { break }; $budget--; $c = $k.OpenSubKey($sn); if ($c) { $queue.Enqueue(@($c, ($d + 1))) } } }
+            } finally { if (-not [object]::ReferenceEquals($k, $root)) { $k.Close() } }
+        }
+    } finally { while ($queue.Count -gt 0) { try { $queue.Dequeue()[0].Close() } catch {} }; $root.Close() }
+    if ($budget -le 0) { FPartial 'Folders opened in File Explorer: only the first 6000 entries were read.' }
+    if ($hits.Count -gt 0) { FCheck 'Software' 'A folder with a name on the cheat/injector tool-name list was opened in File Explorer (Windows keeps this after the folder is deleted)' ("{0} name(s): {1}" -f $hits.Count, ((@($hits.Values | Sort-Object | Select-Object -First 15)) -join ', ')) }
+    FNote ("Folders opened in File Explorer (ShellBags): {0} entries read." -f $n)
+}
+
 function FScanInputHardware {
     $devs = @()
     try { $devs = @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { [string]$_.Class -in @('Ports', 'Mouse', 'Keyboard') -or [string]$_.InstanceId -like 'HID\VID_*' }) } catch { FGap 'InputHardware: connected devices' $_.Exception.Message; return }
@@ -4597,6 +4826,11 @@ function FScanInputHardware {
         }
     }
     if ($rows.Count -gt 0) { FAdd 'DATA' '36_input_devices' '' '' $null @($rows) }
+    # virtual game controllers: they can turn mouse movement into controller input, which gets aim assist in some games
+    foreach ($svc in 'ViGEmBus', 'HidHide', 'vjoy') {
+        $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$svc"
+        if (Test-Path -LiteralPath $k) { $ip = ''; try { $ip = [string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).ImagePath } catch {}; FCheck 'Input hardware' 'A virtual game controller driver is installed (it can turn mouse input into controller input with aim assist; DS4Windows, Steam controller tools and controller adapters use it too)' ("service {0}; image {1}" -f $svc, $(if ($ip) { $ip } else { 'not recorded' })) }
+    }
     FNote ("Input hardware: {0} mouse, keyboard, HID and COM-port device(s) listed; grouped by USB container to find combined devices." -f $rows.Count)
 }
 
@@ -4738,7 +4972,7 @@ function FRun([string]$which) {
     $steps = @()
     if ($which -eq 'artifacts') { $steps = @('FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') }
     elseif ($which -eq 'roblox') { $steps = @('FScanRobloxInstall') }
-    elseif ($which -eq 'origins') { $steps = @('FScanOriginFiles', 'FScanRecentLinks', 'FScanRecycleBin', 'FScanBrowserHistory', 'FScanRenamedFiles', 'FScanHwid', 'FScanInputHardware') }
+    elseif ($which -eq 'origins') { $steps = @('FScanOriginFiles', 'FScanRecentLinks', 'FScanRecycleBin', 'FScanBrowserHistory', 'FScanShellBags', 'FScanRenamedFiles', 'FScanHwid', 'FScanInputHardware') }
     elseif ($which -eq 'sampler') { $steps = @('FRunSampler') }
     $global:FHoldForRoblox = ($which -ne 'sampler'); $global:FHeldSeconds = 0.0; $global:FYieldChecked = $null; $global:FHeldInMatch = $false
     foreach ($s in $steps) {
@@ -4964,7 +5198,7 @@ function Test-RemovableRuns {
 }
 
 # Small functions of this script that the background scans use too. A background scan starts empty, so their text is sent along.
-$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory')
+$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory')
 function Get-SharedFunctionText { return ((@($global:SharedFunctions | ForEach-Object { 'function ' + $_ + ' {' + (Get-Item ('Function:\' + $_) -ErrorAction Stop).Definition + '}' }) -join "`r`n") + "`r`n") }
 function Start-BgForensic([string]$name, [string]$entry) {
     if (-not $global:EnableForensics -or -not $global:FullChecks) { return }
@@ -5278,6 +5512,19 @@ function Scan-Localhost([string]$label = 'SCAN') {
     } catch { Add-Note "Localhost listener scan ($label) failed: $($_.Exception.Message)"; Add-StepLimit 'access' ('the list of local servers could not be read: ' + $_.Exception.Message) }
 }
 
+# A window that asked Windows to keep it out of screenshots and recordings. Cheat menus do this so that the recording does not show them.
+# OBS, Zoom and password managers can do it too, so a signed program is a lead and only an unverified one is a strong concern.
+function Report-HiddenWindow([string]$line, [string]$ownerName, [string]$ownerPath, $when = $null) {
+    $f = $line.Split('|'); if ($f.Count -lt 5) { return }
+    $opid = [int]$f[0]
+    $v = Get-ProcVerdict $ownerName $ownerPath $opid
+    $title = $f[4]; if ($v.Class -in @('Discord', 'Browser')) { $title = '(not recorded)' }
+    $d = "{0} (process number {1}) {2} | window class '{3}', title '{4}', capture setting {5} | identity: {6}; {7}" -f $ownerName, $opid, $ownerPath, $f[3], $title, $f[2], $v.Class, $v.Reason
+    Add-TL 'HIDDEN WINDOW' $d $when
+    if ($v.Verified -or $v.Class -eq 'Signed') { Add-Finding 'CHECK' 'Overlay' 'A window of a signed program is hidden from screen recording and screenshots' $d $when }
+    else { Add-Finding 'CHECK' 'Overlay' 'A window is hidden from screen recording and screenshots and its program has no verified identity (cheat menus hide this way)' $d $when }
+}
+
 function Scan-Overlays([string]$label = 'SCAN') {
     if (-not $global:EnableForensics) { return }
     if (-not $global:ForensicNativeOk) { Set-Step 'Unavailable' ('the window helper could not be compiled on this PC: ' + $global:ForensicNativeErr); return }
@@ -5290,6 +5537,15 @@ function Scan-Overlays([string]$label = 'SCAN') {
             Report-OverlayLine $ln $name $path
         }
     } catch { Add-Note "Overlay window scan ($label) failed: $($_.Exception.Message)"; Add-StepLimit 'error' ('the list of overlay windows is incomplete: ' + $_.Exception.Message) }
+    try {
+        foreach ($ln in @([RecForensic]::CaptureHidden())) {
+            $f = $ln.Split('|'); if ($f.Count -lt 5) { continue }
+            $name = ''; $path = ''
+            try { $pr = Get-Process -Id ([int]$f[0]) -ErrorAction Stop; $name = $pr.ProcessName + '.exe'; $path = [string]$pr.Path } catch {}
+            if (-not $path -and $global:NativeOk) { try { $path = [RecNative]::ImagePath([int]$f[0]) } catch {} }
+            Report-HiddenWindow $ln $name $path
+        }
+    } catch { Add-Note "Hidden-window scan ($label) failed: $($_.Exception.Message)"; Add-StepLimit 'error' ('the list of windows hidden from recording is incomplete: ' + $_.Exception.Message) }
 }
 
 function Start-MouseWatch {
@@ -5908,6 +6164,11 @@ function Start-SessionGuard {
                                 $key = $pp[0] + '|' + $pp[3]; if ($knownOvl.ContainsKey($key)) { continue }; $knownOvl[$key] = 1
                                 Rec 'OVERLAY' (Get-NameOf ([int]$pp[0])) ([int]$pp[0]) 0 (Get-FileOf ([int]$pp[0])) $ln $null $null $null
                             }
+                            foreach ($ln in @([RecForensic]::CaptureHidden())) {
+                                $pp = $ln.Split('|'); if ($pp.Count -lt 5) { continue }
+                                $key = 'h' + $pp[0] + '|' + $pp[3]; if ($knownOvl.ContainsKey($key)) { continue }; $knownOvl[$key] = 1
+                                Rec 'HIDDENWIN' (Get-NameOf ([int]$pp[0])) ([int]$pp[0]) 0 (Get-FileOf ([int]$pp[0])) $ln $null $null $null
+                            }
                         } catch {}
                     }
                     if (($now - $lastHnd).TotalSeconds -ge 60) {
@@ -6253,6 +6514,38 @@ function Test-OneDriveHelper([string]$path, $v, [string]$parent) {
     return [bool]($v.Verified -and [string]$v.Signer -eq 'Microsoft Corporation' -and $path -match '(?i)^[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\onedrive\\([\d.]+\\)?(FileCoAuth|OneDrive|OneDriveStandaloneUpdater|Microsoft\.SharePoint)\.exe$' -and $parent -match '(?i)^svchost(\.exe)?$')
 }
 
+# A program that keeps listing the running programs (tasklist, wmic ...). Cheat helpers do this every few seconds so that they can hide
+# the moment a checker opens. The program that asked is found by skipping the command windows in between; this script's own runs are left out.
+function Test-ProcessListPolling($recs, $startOf, $startProcs, [int]$min = 6) {
+    $lister = '(?i)^(tasklist|wmic|qprocess|query|pslist|pslist64|handle|handle64)(\.exe)?$'
+    $polls = @{}
+    foreach ($r in @($recs)) {
+        if ($r.Own) { continue }
+        $nm = [string]$r.Name
+        if (-not ($nm -match $lister -or ($nm -match '(?i)^(powershell|pwsh)(\.exe)?$' -and [string]$r.Cmd -match '(?i)Get-Process|\bgps\b|Win32_Process'))) { continue }
+        $cur = $r; $origin = $null
+        for ($i = 0; $i -lt 5; $i++) {
+            $up = & $startOf ([int]$cur.PPID) $cur.Time
+            if (-not $up -and $startProcs -and $startProcs.ContainsKey([int]$cur.PPID)) { $sp = $startProcs[[int]$cur.PPID]; $up = [PSCustomObject]@{ PID = [int]$sp.PID; PPID = [int]$sp.PPID; Time = $cur.Time; Name = [string]$sp.Name; Path = [string]$sp.Path; Own = $false } }
+            if (-not $up) { break }
+            if ($up.Own -or [int]$up.PID -eq [int]$PID) { $origin = 'own'; break }
+            $origin = $up
+            if ((([string]$up.Name) -replace '(?i)\.exe$', '') -notmatch $global:ShellProcRx -and [string]$up.Name -notmatch '(?i)^conhost') { break }
+            $cur = $up
+        }
+        if ($origin -eq 'own') { continue }
+        $key = $(if ($origin) { '{0}|{1}' -f $origin.PID, $origin.Name } else { 'parent|' + $r.PPID })
+        if (-not $polls.ContainsKey($key)) { $polls[$key] = [PSCustomObject]@{ Origin = $origin; Parent = [int]$r.PPID; Tools = @{}; Times = New-Object System.Collections.ArrayList } }
+        $polls[$key].Tools[$nm.ToLower()] = 1; [void]$polls[$key].Times.Add([datetime]$r.Time)
+    }
+    foreach ($p in $polls.Values) {
+        if ($p.Times.Count -lt $min) { continue }
+        $t = @($p.Times | Sort-Object); $span = ($t[-1] - $t[0]).TotalSeconds; $gap = [math]::Round($span / [math]::Max(1, $t.Count - 1), 1)
+        $who = $(if ($p.Origin) { '{0} (process number {1}) {2}' -f $p.Origin.Name, $p.Origin.PID, $(if ($p.Origin.Path) { $p.Origin.Path } else { '(path not recorded)' }) } else { 'a program that was not recorded (process number {0})' -f $p.Parent })
+        Add-Finding 'CHECK' 'Software' 'A program kept listing the running programs again and again (cheat helpers do this to hide the moment a checker opens; some launchers and monitoring tools do it too)' ("{0} started {1} {2} times in {3} s (about every {4} s); first {5}, last {6}" -f $who, ((@($p.Tools.Keys) | Sort-Object) -join ', '), $t.Count, [int]$span, $gap, $t[0].ToString('HH:mm:ss'), $t[-1].ToString('HH:mm:ss')) $t[0]
+    }
+}
+
 function Convert-GuardLog {
     $log = @($global:GuardLog | Sort-Object Time)
     $ms = $global:MatchStart; $me = $global:MatchEnd
@@ -6374,6 +6667,7 @@ function Convert-GuardLog {
         }
     }
     $global:FindingTimeOverride = $null
+    Test-ProcessListPolling $recs ${function:Local-StartOf} $startProcs
     if ($ownSkipped -gt 0) { Add-TL 'PROC START' ("({0} start-ups by this script and its own helper programs were left out)" -f $ownSkipped) }
 
     # ----- other guard events -----
@@ -6425,6 +6719,7 @@ function Convert-GuardLog {
                 }
             }
             'OVERLAY' { Report-OverlayLine ([string]$e.Detail) ([string]$e.Name) ([string]$e.Path) $e.Time }
+            'HIDDENWIN' { Report-HiddenWindow ([string]$e.Detail) ([string]$e.Name) ([string]$e.Path) $e.Time }
             'HANDLE'  { $hp = ([string]$e.Detail).Split('|'); Report-HandleHit ([int]$e.PID) ([int]$hp[0]) $hp[1] ([string]$e.Name) ([string]$e.Path) $e.Time }
             'LISTEN'  { $lp = ([string]$e.Detail).Split('|'); Report-ListenEntry $lp[0] ([int]$lp[1]) ([int]$e.PID) ([string]$e.Name) ([string]$e.Path) $e.Time }
             'AUDITOFF' { Add-TL 'GUARD' $e.Detail $e.Time; Add-Finding 'CHECK' 'Tampering evidence' 'Process-creation auditing was found switched off during the session (the script switched it back on)' $e.Detail $e.Time }
@@ -6456,6 +6751,12 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
+    @{ Rx = 'Overlay \|[^|]*hidden from screen recording[^|]*no verified identity'; Cat = 'Hidden from recording'; Pri = 1; Meaning = 'A window asked Windows to keep it out of screenshots and recordings, and nobody signed its program. Cheat menus do this so that the recording does not show them.'; Look = 'Compare the time with the recording: something on screen that the recording does not show. Check the program in the detail line.' }
+    @{ Rx = 'Overlay \|[^|]*hidden from screen recording'; Cat = 'Hidden from recording'; Pri = 2; Meaning = 'A window of a signed program asked Windows to keep it out of screenshots and recordings. OBS (its own window), Zoom and password managers do this; cheat menus do it too.'; Look = 'Is the program in the detail line one the player was allowed to run?' }
+    @{ Rx = 'Software \|[^|]*kept listing the running programs'; Cat = 'Process-list watching'; Pri = 2; Meaning = 'A program kept asking Windows which programs are running, every few seconds. Cheat helpers do this so that they can hide the moment a checker opens; some launchers and monitoring tools do it too.'; Look = 'Check the program named in the detail line and what it was for.' }
+    @{ Rx = 'Drivers \|[^|]*(leaked NVIDIA certificate|root certificate that was added)'; Cat = 'Disguised file'; Pri = 1; Meaning = 'A driver is loaded whose signature only looks valid: either the certificate is one of the two NVIDIA certificates whose secret key was published in 2022 (cheat drivers are signed with them; some very old NVIDIA drivers are too), or the chain ends in a root certificate that was added to this PC by hand.'; Look = 'Read the driver name and signer; ask the player what installed it.' }
+    @{ Rx = 'Windows Defender \|[^|]*own history files'; Cat = 'Windows Defender'; Pri = 2; Meaning = "Defender's own log files name a hacking tool or a file with a cheat name. These files keep the record after Protection History is cleared. Windows activators (KMS tools) are also reported as hacking tools."; Look = 'Read the threat name, file and date.' }
+    @{ Rx = 'Input hardware \|[^|]*virtual game controller'; Cat = 'Input hardware'; Pri = 2; Meaning = 'A driver for virtual game controllers is installed. It can turn mouse movement into controller input, which gets aim assist in some games. DS4Windows, Steam controller tools and controller adapters install it too.'; Look = 'Ask what it is used for; check the video for controller-like aiming.' }
     @{ Rx = 'Memory \|[^|]*(keeps its own copies of Windows files|runs from a mapped copy of its own signed file)'; Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox runs from protected copies in memory instead of straight from the files. Roblox''s own protection can do this, so on its own it proves nothing; it matters only if other players on the same Roblox version do not show it. The files on disk are signed and their build stamp and size match the copies.'; Look = 'Compare with other submissions of the same Roblox version; read the API-hook part of INTEGRITY_AND_ACCESS.txt for changes inside the copies.' }
     @{ Rx = 'Software \| A program with the name of a Windows program could not be examined'; Cat = 'Running programs'; Pri = 2
        Meaning = 'A running program has the name of a Windows program, but Windows would not say which file it runs. Real Windows programs can normally be examined by an administrator.'
@@ -7427,25 +7728,9 @@ $themes = @{
 $theme = $themes[$tier]
 
 Clear-Host
-$banner = @"
-    _    ____    ____  _____ ____ ___  ____  ____ ___ _   _  ____
-   / \  / ___|  |  _ \| ____/ ___/ _ \|  _ \|  _ \_ _| \ | |/ ___|
-  / _ \| |      | |_) |  _|| |  | | | | |_) | | | | ||  \| | |  _
- / ___ \ |___   |  _ <| |__| |__| |_| |  _ <| |_| | || |\  | |_| |
-/_/   \_\____|  |_| \_\_____\____\___/|_| \_\____/___|_| \_|\____|
-
-                 $($theme.Name)  R U L E S
-"@
-
-foreach ($line in ($banner -split "`n")) {
-    Write-Host $line -ForegroundColor $theme.Banner
-    Start-Sleep -Milliseconds 25
-}
 Write-Host ""
-Write-Typewriter "  Roblox Recording Rules Enforcement" DarkGray 5
-Write-Host "  ------------------------------------------------------------" -ForegroundColor DarkGray
-Show-LoadingBar "  Initializing $($theme.Name) protocols" $theme.Accent
-Write-Host ""
+Write-Host ("  REC RULES  -  {0}" -f $theme.Name) -ForegroundColor $theme.Header
+Write-Host "  Roblox recording rules check" -ForegroundColor DarkGray
 
 # =========================================================================
 # AUTORUNS: everything that starts with Windows
@@ -7787,13 +8072,10 @@ function Assert-TaskbarVisible {
     Add-Note 'Set-up: the taskbar was still set to hide itself, so it may be missing on the recording.'
 }
 function Show-RecordingRules {
-    Write-Host " Your recording must meet ALL of these:" -ForegroundColor $theme.Accent
-    Write-Host "  1. Started   : BEFORE you typed the command. The recording must show the command." -ForegroundColor White
-    Write-Host "  2. Quality   : 1920x1080 (1080p) MIN  |  60 FPS MIN  |  5000 kbps MIN" -ForegroundColor White
-    Write-Host "  3. Capture   : DISPLAY CAPTURE (full screen) only - no Game/Window/App Capture" -ForegroundColor White
-    Write-Host "  4. Audio     : desktop audio captured (the script opens the sound mixer page so you can look)" -ForegroundColor White
-    if ($tier -eq '3') { Write-Host "  5. Phone rec : started BEFORE powering on the PC, landscape, keyboard/mouse/monitor in frame" -ForegroundColor White }
-    Write-Host "  Below the quality values = automatic re-record. The script cannot see your recorder, so check it yourself." -ForegroundColor Red
+    Write-Host " Your recording (check it yourself - the script cannot see your recorder):" -ForegroundColor $theme.Accent
+    Write-Host "  - started BEFORE you typed the command, Display Capture (full screen), with desktop sound" -ForegroundColor White
+    Write-Host "  - at least 1080p, 60 FPS and 5000 kbps. Anything less = record again." -ForegroundColor White
+    if ($tier -eq '3') { Write-Host "  - phone recording started BEFORE you turned the PC on: landscape, keyboard, mouse and monitor in view" -ForegroundColor White }
 }
 
 function Invoke-Prerequisites {
@@ -7898,9 +8180,6 @@ function Show-AppStateAfterCleanup($before) {
     $global:AppStateBefore = $before; $global:AppStateAfter = $after
     Add-TL 'CLEANUP' ("Allowed apps before cleanup: " + (Format-AppState $before))
     Add-TL 'CLEANUP' ("Allowed apps after cleanup : " + (Format-AppState $after))
-    Write-Host ""
-    Write-Host ("Allowed apps before: " + (Format-AppState $before)) -ForegroundColor Gray
-    Write-Host ("Allowed apps after : " + (Format-AppState $after)) -ForegroundColor Gray
     $lostVpn = @(@($before.Vpn) | Where-Object { @($after.Vpn) -notcontains $_ })
     if ($lostVpn.Count -gt 0) {
         Write-Host ("WARNING: VPN program(s) stopped during cleanup: " + ($lostVpn -join ', ')) -ForegroundColor Yellow
@@ -8096,7 +8375,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.8'
+$global:ToolVersion = 'V12.3.9'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -9564,7 +9843,7 @@ function Write-Manifest([string]$work) {
     $startChanged = $global:Recheck.Changed; $work = Get-LongFolder $work
     $how = @(
         'HOW TO CHECK THIS PACKAGE WITHOUT TRUSTING THE SCRIPT',
-        '1. Compare the START SEAL, ZIP and SEAL hashes shown on the recording with: Get-FileHash <zip>, and the fingerprint (hash) of START_SEAL.txt / SEAL.txt.',
+        '1. Compare the codes shown on the recording: START CODE = the first 16 characters of the fingerprint (hash) of START_SEAL.txt, END CODE = the first 16 characters of Get-FileHash <FINDINGS zip>, both in groups of 4. Full values: 00_CUSTODY_CHAIN.csv.',
         '2. For any file: Get-FileHash <file> -Algorithm SHA256, then compare with the line for that file in SEAL.txt and in 00_MANIFEST.json.',
         '3. 00_CUSTODY_CHAIN.csv lists every recorded action with UTC and local time. EntryHash = SHA-256 of "Seq|TimeUtc|Action|Detail|PrevHash" (UTF-8 text). Each PrevHash must equal the EntryHash above it; the first PrevHash is GENESIS.',
         '4. The same entries were appended while the script ran to CUSTODY-<start time>.log in AC-FINDINGS (tab-separated). It is outside this zip and goes on after the manifest was written. The entry in it whose number is "CustodyEntries" in 00_MANIFEST.json must have the EntryHash "CustodyTip"; the CUSTODY LAST HASH shown on camera is the EntryHash of an entry further down; every PrevHash must equal the EntryHash above it.',
@@ -9905,7 +10184,7 @@ function Get-InjectedStatus($rec) {
 # Inconclusive       : the script could not establish what it saw (access limits, short-lived programs, gaps).
 # Observation reliability (High / Medium / Low) is a separate field: it says how directly Windows reported the fact.
 $global:Classes = @('Rule violation', 'Strong concern', 'Investigative lead', 'Informational', 'Inconclusive')
-$global:StrongCats = @('Known cheat file', 'Evidence tampering', 'Game memory access', 'Windows Defender', 'Disguised file', 'V12 Detected')
+$global:StrongCats = @('Known cheat file', 'Evidence tampering', 'Game memory access', 'Windows Defender', 'Disguised file', 'V12 Detected', 'Hidden from recording')
 $global:InconclusiveCats = @('Script health', 'Hidden process', 'Process trace', 'Unidentified software', 'V12 Inconclusive')
 $global:InconclusiveRx = '(?i)(cause not determined|exited before|just exited|could not be identified|could not be read|cannot be found|missing from the normal|did not run for|ran far less often|internal errors)'
 function Get-Classification($f, $info) {
@@ -11997,7 +12276,7 @@ function Invoke-StartSealRecheck([string]$work) {
                 $sealNow = [string]$eh['START_SEAL.txt']; $sealSame = (-not $global:StartSealHash -or $sealNow -eq [string]$global:StartSealHash)
                 $startChanged = @($recheck | Where-Object { $_.Result -ne 'unchanged' }).Count
                 if (-not $sealSame) { $startChanged++; $recheck += [PSCustomObject]@{ File = 'START_SEAL.txt'; Result = 'CHANGED since the seal'; Sealed = [string]$global:StartSealHash; Now = $sealNow } }
-                $lines = @('Start-of-match files compared with START_SEAL.txt (hashes taken at the start, re-read from the zip just before the final seal).', ("START SEAL SHA256 shown on camera at the start: {0}" -f $global:StartSealHash), ("Hash of START_SEAL.txt as it is in the zip now: {0}{1}" -f $sealNow, $(if ($sealSame) { '' } else { '   <- NOT the one shown on camera' })), '')
+                $lines = @('Start-of-match files compared with START_SEAL.txt (hashes taken at the start, re-read from the zip just before the final seal).', ("START SEAL SHA256 (its first 16 characters were shown on camera as the START CODE): {0}" -f $global:StartSealHash), ("Hash of START_SEAL.txt as it is in the zip now: {0}{1}" -f $sealNow, $(if ($sealSame) { '' } else { '   <- NOT the one shown on camera' })), '')
                 $lines += @($recheck | ForEach-Object { "{0,-26} {1}" -f $_.Result, $_.File })
                 if ($startChanged -eq 0) { $lines += '', 'Result: every start-of-match file still has the same fingerprint (hash) that was recorded at the start.' } else { $lines += '', "Result: $startChanged start-of-match file(s) differ from the start seal. See the lines above." }
                 Set-Content -LiteralPath (Join-Path $work '00_START_SEAL_RECHECK.txt') -Value $lines -Encoding UTF8
@@ -16243,12 +16522,8 @@ function Show-ReopenWarning {
     $st = $global:AppStateAfter
     if (-not $st) { try { $st = Get-AllowedAppState } catch { $st = $null } }
     if ($st) {
-        Write-Host ""
         if ($st.Discord -gt 0) { Write-Host "   Discord is ALREADY RUNNING - do not open a second copy." -ForegroundColor Green }
-        else { Write-Host "   Discord is not running - open it only if you need it." -ForegroundColor Gray }
         if (@($st.Vpn).Count -gt 0) { Write-Host ("   VPN already running: " + (@($st.Vpn) -join ', ') + " - leave it as it is.") -ForegroundColor Green }
-        else { Write-Host "   No VPN is running." -ForegroundColor Gray }
-        Write-Host ""
     }
     Write-Host " Opening ANYTHING else before you finish playing = AUTOMATIC FAIL." -ForegroundColor Red
     Write-Host ("!" * 70) -ForegroundColor Red
@@ -16474,9 +16749,7 @@ function Invoke-StartCollection {
     $v11c = Get-ClockContext $global:MonitorStart
     Add-Custody 'Monitoring start recorded (start seal created)' ("UTC {0}; local {1}; UTC offset {2}; zone {3}" -f $v11c.UtcIso, $v11c.LocalIso, $v11c.UtcOffset, $v11c.TimeZoneId)
     Write-Host ""
-    Write-Host "  SHOW THIS ON CAMERA NOW (it proves the start-of-match files cannot be changed during the match):" -ForegroundColor Yellow
-    Write-Host "    Start-of-match fingerprint (SHA-256): $global:StartSealHash" -ForegroundColor White
-    Write-Host ""
+    Write-Host ("  START CODE: {0}   (keep it on your recording: it proves these files cannot be changed later)" -f (Format-ShortCode $global:StartSealHash)) -ForegroundColor Yellow
     [void](Read-Enter "  When this code is on your recording, press Enter to CONTINUE")
     Write-Host ""
     Write-Host "  Start-of-match files saved. One last look at your PC - do NOT start playing yet." -ForegroundColor Yellow
@@ -18726,7 +18999,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.8 build 2026-12-24d'
+$global:BuildStamp = '12.3.9 build 2026-12-24e'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
@@ -18803,12 +19076,11 @@ if ($tier -in @('2','3') -and -not $global:AllowSystemChanges) {
     Write-Host "You will reinstall Roblox and close programs yourself, on camera. Then the script checks again." -ForegroundColor $theme.Accent
 } elseif ($tier -in @('2','3')) {
     Write-Host ""
-    Write-Host "This script WILL change your PC. Each change is written down. At the end it tries to put internet and logging settings back, and tells you if it cannot." -ForegroundColor Red
-    Write-Host "It will delete Roblox and install it again." -ForegroundColor $theme.Accent
-    Write-Host "After you join your match, it will close programs you do not need." -ForegroundColor $theme.Accent
-    if ($tier -eq '2') { Write-Host "Your BROWSER closes too. That is normal: you can open it again when the script says so. Press Ctrl + Shift + T in it to get your tabs back." -ForegroundColor $theme.Accent }
-    else { Write-Host "Your BROWSER closes too. Keep it closed until you finish playing. Press Ctrl + Shift + T in it afterwards to get your tabs back." -ForegroundColor $theme.Accent }
-    Write-Host ""
+    Write-Host "This script WILL change your PC (every change is written down, and settings are put back at the end):" -ForegroundColor Red
+    Write-Host "  - Roblox is deleted and installed again (Roblox Studio too)." -ForegroundColor $theme.Accent
+    Write-Host "  - After you join your match, programs you do not need are closed." -ForegroundColor $theme.Accent
+    if ($tier -eq '2') { Write-Host "  - Your BROWSER closes too. That is normal: you can open it again when the script says so. Ctrl + Shift + T brings your tabs back." -ForegroundColor $theme.Accent }
+    else { Write-Host "  - Your BROWSER closes too. Keep it closed until you finish playing. Ctrl + Shift + T brings your tabs back afterwards." -ForegroundColor $theme.Accent }
     Write-Host "Save your work now. Unsaved work in other apps WILL be lost." -ForegroundColor Red
     if (-not (Test-OnCamera 'Autoruns')) { Write-Host "The script also runs Microsoft Autoruns for you. By starting you accept Microsoft's licence for it: https://learn.microsoft.com/sysinternals/license-terms" -ForegroundColor Gray }
 } else {
@@ -18991,12 +19263,10 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Write-Host "Findings sealed." -ForegroundColor Green
     Write-Host ""
     Write-Host "SHOW THESE CODES ON CAMERA (they show the files were not changed later):" -ForegroundColor Yellow
-    Write-Host ("  RUN CODE: {0}   (same code as at the start)     time: {1} UTC" -f $global:RunCode, (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor White
-    if ($global:StartSealHash) { Write-Host "  Start-of-match fingerprint (SHA-256): $global:StartSealHash   (same value as shown before the match)" -ForegroundColor White }
-    Write-Host "  Evidence zip fingerprint (SHA-256)  : $global:ZipHash" -ForegroundColor White
-    Write-Host "  Seal file fingerprint (SHA-256)    : $global:SealHash" -ForegroundColor White
-    Write-Host "  CUSTODY LAST HASH : $global:CustodyPrev   (live log: $global:CustodyFile)" -ForegroundColor White
-    Write-Host "  Sealed at         : $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))" -ForegroundColor White
+    Write-Host ("  RUN CODE  : {0}   (same as at the start)" -f $global:RunCode) -ForegroundColor White
+    if ($global:StartSealHash) { Write-Host ("  START CODE: {0}   (same as before the match)" -f (Format-ShortCode $global:StartSealHash)) -ForegroundColor White }
+    Write-Host ("  END CODE  : {0}" -f (Format-ShortCode $global:ZipHash)) -ForegroundColor White
+    Write-Host ("  Sealed at : {0} UTC" -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) -ForegroundColor White
     Write-Host ""
     Read-Host "When these codes are on your recording, press Enter to CONTINUE"
 
