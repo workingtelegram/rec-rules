@@ -441,7 +441,7 @@ function Invoke-FakeRun([bool]$robloxAtStart, $matchStart, [bool]$stop = $false)
     $global:Added = New-Object System.Collections.ArrayList; $global:Open = $robloxAtStart
     function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
     function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
-    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
+    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:local:$n" {} }
     FRun 'artifacts'; $global:FHoldForRoblox = $false
     return @($global:Added)
 }
@@ -452,7 +452,7 @@ T executed round2 'a process check held into the match is reported as delayed' {
     $global:Added = New-Object System.Collections.ArrayList; $global:Open = $false
     function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
     function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
-    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
+    foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:local:$n" {} }
     Set-Item function:FScanDma { $global:Open = $true }
     FRun 'artifacts'; $global:FHoldForRoblox = $false
     @($global:Added | Where-Object { $_ -like 'delayed into the match: ScanProcessMemory*' }).Count -eq 1 -and @($global:Added | Where-Object { $_ -like 'delayed*' }).Count -eq 1 }
@@ -474,8 +474,8 @@ foreach ($heldAt in 'FScanExecHistory', 'FScanDma') {
         $global:Added = New-Object System.Collections.ArrayList; $global:Open = $false
         function FAdd($k, $a, $t) { [void]$global:Added.Add([string]$t) }; function FNote {}
         function FRobloxIsOpen { $global:Open }; function Start-Sleep { [System.Threading.Thread]::Sleep(20); $global:Open = $false }
-        foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:$n" {} }
-        Set-Item "function:$heldAt" { $global:Open = $true }
+        foreach ($n in 'FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') { Set-Item "function:local:$n" {} }
+        Set-Item "function:local:$heldAt" { $global:Open = $true }
         FRun 'artifacts'; $global:FHoldForRoblox = $false
         $d = @($global:Added | Where-Object { $_ -like 'delayed*' })
         $d.Count -eq 1 -and $d[0] -like 'delayed into the match: ScanProcessMemory*' }
@@ -683,12 +683,12 @@ T static recording 'the player confirms recording was on before the command' { $
 
 T executed l2 'Tier 2 steps: set-up has Core isolation, proxy and join; match end repeats neither and uses the desktop check' {
     $log = New-Object System.Collections.ArrayList
-    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:local:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
     $tier = '2'; Invoke-BeforeLaunching; $a = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; $b = $log -join ','
     $a -eq 'TrayIcons,Autoruns,UAC,RegeditExclusions,CoreIsolation,Hotkeys,ProxyLock,JoinGame' -and $b -eq 'TrayIcons,UAC,RegeditExclusions,DesktopCheck' }
 T executed l2 'at match end with Roblox open, memory is read once and the start-of-match postponement is settled' {
     $ran = New-Object System.Collections.ArrayList
-    foreach ($n in 'Scan-Processes','Scan-RobloxModules','Scan-RobloxMemory','Scan-RobloxAccess','Scan-Integrity','Scan-Startup','Scan-Network','Scan-Localhost','Scan-Overlays','Scan-Tamper','Scan-Hardware','Scan-RobloxLogs','Scan-Displays','Invoke-Scans') { Set-Item "function:$n" ([scriptblock]::Create("[void]`$ran.Add('$n'); 1")) }
+    foreach ($n in 'Scan-Processes','Scan-RobloxModules','Scan-RobloxMemory','Scan-RobloxAccess','Scan-Integrity','Scan-Startup','Scan-Network','Scan-Localhost','Scan-Overlays','Scan-Tamper','Scan-Hardware','Scan-RobloxLogs','Scan-Displays','Invoke-Scans') { Set-Item "function:local:$n" ([scriptblock]::Create("[void]`$ran.Add('$n'); 1")) }
     function Get-ActiveScanProfile { 'Gameplay' }
     function Measure-Step($name, $block) { & $block | Out-Null; Set-Collector $name 'Completed' '' }
     $global:FullChecks = $true; $global:Collectors = [ordered]@{}; $global:DeferredScanSteps = New-Object System.Collections.ArrayList
@@ -1093,12 +1093,12 @@ T executed silent 'the silent-checks report lists every check with its result' {
     $t = (Get-Content (Join-Path $w '00_SILENT_CHECKS.txt')) -join "`n"; $t -match 'UAC level \(start\)\s+as expected' -and $t -match 'EnableLUA=1' }
 T executed silent 'the end repeat has no Autoruns and no hotkey step; set-up keeps both' {
     $log = New-Object System.Collections.ArrayList
-    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:local:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
     $tier = '2'; Invoke-BeforeLaunching; $a = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; $b = $log -join ','
     $a -match 'Autoruns' -and $a -match 'Hotkeys' -and $b -notmatch 'Autoruns' -and $b -notmatch 'Hotkeys' -and $b -notmatch 'CoreIsolation' }
 T executed silent 'Tier 3 keeps the Device Manager step at the end' {
     $log = New-Object System.Collections.ArrayList
-    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
+    foreach ($n in 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck') { Set-Item "function:local:Step-$n" ([scriptblock]::Create("[void]`$log.Add('$n')")) }
     $tier = '3'; Invoke-BeforeLaunching -Repeat; ($log -join ',') -match 'DeviceManager' }
 T executed silent 'Task Manager is still shown at the end' { $tm = @($top | Where-Object { $_.Name -eq 'Invoke-AfterLaunching' }); $tm.Count -eq 1 -and $tm[0].Extent.Text -match 'Step-TaskManager' }
 
@@ -1124,9 +1124,9 @@ T executed bugs 'finding info: cached answer is identical to the uncached one' {
 T executed bugs 'finding info: two different findings never share a cached answer' {
     Add-Finding 'CHECK' 'Windows Defender' 'Windows Defender detected a threat (event 1116)' 'x'; Add-Finding 'CHECK' 'Network' 'A completely different observation about something else' 'y'
     $a = Get-FindingInfo $global:Findings[0]; $b = Get-FindingInfo $global:Findings[1]; $a.Cat -ne $b.Cat -or $a.Meaning -ne $b.Meaning }
-T executed bugs 'evidence index shows the same class as the rest of the report (Possible Kernel Cheat vs Investigative lead)' {
+T executed bugs 'evidence index shows the same class as the rest of the report; a driver name alone is a lead and never "Possible"' {
     Add-Finding 'CHECK' 'Drivers' 'A driver matches the vulnerable/abused-driver name list' 'x'; $f = $global:Findings[0]
-    (Get-ClassFor $f 'Investigative lead') -eq 'Possible Kernel Cheat' -and $source -match [regex]::Escape('(Get-ClassFor $r.F $r.Class), $r.F.Title))') }
+    (Get-ClassFor $f 'Investigative lead') -ceq 'Investigative Lead' -and $source -match [regex]::Escape('(Get-ClassFor $r.F $r.Class), $r.F.Title))') }
 T static bugs 'the regex cache is raised so the flag catalog is not recompiled on every lookup' { $source -match '\[regex\]::CacheSize = 800' }
 T static speed 'zip entries use Fastest or NoCompression, never Optimal' { $source -notmatch 'CompressionLevel\]::Optimal' }
 T static speed 'every sealing phase is timed in the custody record' { @([regex]::Matches($source, "Mark-Phase '")).Count -ge 15 }
@@ -1136,7 +1136,7 @@ T executed flags 'START HERE separates rule breaks and possible cheat types from
     Add-Finding 'RULE' 'Display' 'two displays' 'd'; Add-Finding 'CHECK' 'Drivers' 'A driver matches the vulnerable/abused-driver name list' 'x'; Add-Finding 'CHECK' 'Software' 'Hotkey software is running' 'y'
     $rows = @($global:Findings | ForEach-Object { $i = Get-FindingInfo $_; [PSCustomObject]@{ F = $_; I = $i; Class = (Get-Classification $_ $i) } })
     $t = @(Get-FlagsStartHere $rows) -join "`n"
-    $t -match 'START HERE' -and $t -match '1\. Look at first: 2 flag' -and $t -match 'flag 1: League rule' -and $t -match 'Possible Kernel Cheat' -and $t -match 'None of these is proof' -and $t -notmatch 'F-\d{4}' }
+    $t -match 'START HERE' -and $t -match '1\. Look at first: 2 flag' -and $t -match 'flag 1: League rule' -and $t -match 'flag 2: Investigative Lead - A driver matches' -and $t -match 'None of these is proof' -and $t -notmatch 'F-\d{4}' }
 T executed flags 'START HERE with no flags says so with zero counts' { $t = @(Get-FlagsStartHere @()) -join "`n"; $t -match 'Look at first: 0 flag' -and $t -match 'Background only: 0' }
 T executed bugs 'Nearby Sharing settings that were read count as Completed, not Failed' { (Get-StateFromText 'read 3 setting value(s): NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Completed' -and (Get-StateFromText 'NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Failed' }
 
@@ -1207,7 +1207,7 @@ T executed programs 'Discord, Steam and a recorder are known by maker on any dri
     $ok = Get-ProcVerdict 'Discord.exe' 'C:\Users\a\AppData\Local\Discord\app-1.0.9\Discord.exe'; $bad = Get-ProcVerdict 'Discord.exe' 'C:\Users\a\AppData\Local\fake\Discord.exe'
     $ok.Class -eq 'Discord' -and $ok.Verified -and $ok.Spare -and $bad.Mismatch -and -not $bad.Verified }
 T executed programs 'the signature read while a program ran is used, and a file swapped afterwards is reported' {
-    foreach ($f in 'Get-ProcessAuditEvents', 'Report-OverlayLine', 'Report-HandleHit', 'Report-ListenEntry') { Set-Item "function:$f" { } }
+    foreach ($f in 'Get-ProcessAuditEvents', 'Report-OverlayLine', 'Report-HandleHit', 'Report-ListenEntry') { Set-Item "function:local:$f" { } }
     function Get-SigInfo($p) { [PSCustomObject]@{ Status = 'Valid'; Cn = 'Good Company'; Publisher = 'CN=Good Company' } }
     $global:SnapStart = $null; $global:GuardLog = @([PSCustomObject]@{ Kind = 'PROC'; Time = (Get-Date).AddMinutes(-1); PID = 4321; PPID = 1; Name = 'tool.exe'; Path = 'C:\Users\a\AppData\Local\t\tool.exe'; Detail = ''; Sig = 'NotSigned'; Signer = ''; Sha256 = 'aa' })
     Convert-GuardLog; $t = @($global:Findings | ForEach-Object { $_.Title }) -join '|'; $t -match 'A program file was replaced after the program ran' }
@@ -1231,7 +1231,7 @@ T static session 'every command the script calls is on the protected list' {
 T static session 'the player''s window is put back in every way a run can end' { @([regex]::Matches($source, '(?m)^\s+Restore-PlayerWindow\s*$')).Count -ge 3 -and $source -match '(?s)\} finally \{.{0,6000}Restore-PlayerWindow' }
 
 # ===================== the background scans (their library is loaded the way a background window loads it) =====================
-foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions') { Import-Assignment $n }
+foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions', '$global:FFlagPrefixRx', '$global:RobloxAllowedFlags') { Import-Assignment $n }
 $lib = [scriptblock]::Create($libText)      # inside a test: . $lib, then New-LibContext, then stand-ins for single functions
 function New-LibContext([hashtable]$More = @{}) {
     $global:FBag = New-Object System.Collections.ArrayList; $global:FSeen = @{}; $global:FSigCache = @{}; $global:FPkgRoots = $null; $global:FUserFileList = $null; $global:FWinOwned = @{}; $global:FHeldSeconds = 0.0; $global:FHoldForRoblox = $false
@@ -1401,6 +1401,142 @@ T executed catalogue 'a file name in the detail text does not change how a warni
 T executed catalogue 'a whole drive that Defender must ignore is rated as a risky exclusion' {
     $f = { param($d) [int](Get-FindingInfo ([PSCustomObject]@{ Id = ''; Area = 'Windows Defender'; Title = 'A Defender exclusion exists in the registry that Get-MpPreference did not list'; Detail = $d })).Pri }
     (& $f 'Paths: C:\') -eq 1 -and (& $f 'Paths: D:') -eq 1 -and (& $f 'Paths: C:\Program Files\Steam') -eq 2 }
+
+# ===================== V12.3.5: drivers, hardware, flag files, history and name checks =====================
+foreach ($n in '$global:LegitDriverOwners', '$global:OriginMap', '$global:SharingRx', '$global:SharingMinorRx', '$global:RunRelevantRx', '$global:OptionalLogs', '$global:DetectedMinSources', '$global:SeedSignals', '$global:RecognisedSignerRx', '$global:RecognisedNameRx', '$global:RecognisedVisualRx',
+    '$global:FpgaVendors', '$global:LegitFpgaRx', '$global:CommonUsbVendors', '$global:CommonPciVendors', '$global:Hist', '$global:CategoryRegistry', '$global:AllowlistState', '$global:LiveOkClasses') { Import-Assignment $n }
+function New-Drv([hashtable]$More = @{}) {
+    $o = @{ Name = 'RTCore64'; ImageLeaf = 'rtcore64.sys'; Path = 'C:\Program Files (x86)\MSI Afterburner\RTCore64.sys'; FileExists = $true; Signed = 'Valid'; Publisher = 'MICRO-STAR INTERNATIONAL CO., LTD.'; Sha256 = ''; Loaded = $true; SoftwareText = 'MSI Afterburner 4.6.5 MSI Co., LTD C:\x ; '
+        GoneEvent = ''; GoneWhen = ''; CodeIntegrityEvent = ''; DefenderEvent = ''; Start = 3 }
+    foreach ($k in $More.Keys) { $o[$k] = $More[$k] }; return [PSCustomObject]$o
+}
+function New-Fact([string]$source, $time = $null, [bool]$conflict = $false) { return [PSCustomObject]@{ Source = $source; Text = 't'; Time = $time; Ref = 'r'; Conflict = $conflict } }
+function New-EvRec([int]$id, [hashtable]$fields, [datetime]$at, [long]$rid = 1, [string]$log = 'System') { return [PSCustomObject]@{ EventId = $id; Id = $id; Fields = $fields; Time = $at; RecordId = $rid; LogName = $log; Detail = ''; Xml = ''; Positional = @() } }
+$script:m0 = (Get-Date).AddMinutes(-60); $script:m1 = (Get-Date).AddMinutes(-20); $script:mIn = (Get-Date).AddMinutes(-40)      # a made-up match and a time inside it
+
+T executed drivers 'an ordinary hardware tool''s signed driver is no flag; the same name unsigned or in a user folder is a lead' {
+    $ok = Get-DriverAssessment (New-Drv) @() $null $null; $un = Get-DriverAssessment (New-Drv @{ Signed = 'NotSigned' }) @() $null $null; $usr = Get-DriverAssessment (New-Drv @{ Path = 'C:\Users\a\Downloads\RTCore64.sys' }) @() $null $null
+    $noOwner = Get-DriverAssessment (New-Drv @{ Name = 'capcom'; ImageLeaf = 'capcom.sys'; Path = 'C:\Windows\System32\drivers\capcom.sys'; SoftwareText = '' }) @() $null $null
+    $null -eq $ok.Class -and $un.Class -eq 'Investigative Lead' -and $usr.Class -eq 'Investigative Lead' -and $noOwner.Class -eq 'Investigative Lead' }
+T executed drivers 'a listed driver is found by the name of its file too, whatever the service is called' { (Get-DriverAssessment (New-Drv @{ Name = 'updater'; ImageLeaf = 'capcom.sys'; Path = 'C:\Windows\System32\drivers\capcom.sys'; SoftwareText = '' }) @() $null $null).Class -eq 'Investigative Lead' }
+T executed drivers 'a driver service that came and went during the match counts more than one from before the script started' {
+    $h = @{ Name = 'mapper'; ImageLeaf = 'mapper.sys'; Path = 'C:\x\mapper.sys'; FileExists = $false; Signed = ''; Publisher = ''; Loaded = $false; SoftwareText = ''; GoneEvent = 'log System event 7045 record 5' }
+    $h.GoneWhen = 'match'; $a = Get-DriverAssessment (New-Drv $h) @(New-Fact 'EventLog:SCM' $script:mIn) $script:m0 $script:m1; $h.GoneWhen = 'session'; $b = Get-DriverAssessment (New-Drv $h) @(New-Fact 'EventLog:SCM' (Get-Date)) $script:m0 $script:m1
+    $h.GoneWhen = 'earlier'; $c = Get-DriverAssessment (New-Drv $h) @(New-Fact 'EventLog:SCM' $script:m0.AddDays(-3)) $script:m0 $script:m1; $a.Class -eq 'Possible Kernel Cheat' -and $b.Class -eq 'Investigative Lead' -and $null -eq $c.Class }
+T executed drivers 'Defender naming a listed driver is the same reason again, not a second one' {
+    $h = @{ Name = 'capcom'; ImageLeaf = 'capcom.sys'; Path = 'C:\Windows\System32\drivers\capcom.sys'; SoftwareText = ''; DefenderEvent = 'log D event 1116 record 1' }; $f = @((New-Fact 'ServiceRegistration'), (New-Fact 'LoadedState' (Get-Date)), (New-Fact 'FileOnDisk'), (New-Fact 'EventLog:Defender' $script:mIn))
+    $one = Get-DriverAssessment (New-Drv $h) $f $script:m0 $script:m1; $h.GoneEvent = 'log System event 7045 record 5'; $h.GoneWhen = 'match'; $two = Get-DriverAssessment (New-Drv $h) @($f + (New-Fact 'EventLog:SCM' $script:mIn)) $script:m0 $script:m1
+    $one.Class -eq 'Possible Kernel Cheat' -and $two.Class -eq 'Detected Kernel Cheat' }
+T executed drivers 'a Windows record belongs to a driver only when it names exactly that file or service' {
+    $r1 = New-EvRec 3077 @{ 'File Name' = '\Device\HarddiskVolume3\Windows\System32\drivers\myrtcore64.sys' } (Get-Date) 1; $r2 = New-EvRec 3077 @{ 'File Name' = '\Device\HarddiskVolume3\Tools\RTCore64.sys' } (Get-Date) 2; $r3 = New-EvRec 4697 @{ ServiceName = 'RTCore64' } (Get-Date) 3 'Security'
+    $ix = Get-DriverIndex @($r1, $r2, $r3); $got = @(Get-DriverRecords $ix 'RTCore64' '' 'rtcore64.sys' | ForEach-Object { $_.RecordId } | Sort-Object); ($got -join ',') -eq '2,3' }
+T executed drivers 'two different installed programs cannot add up to the owner of a driver' {
+    $two = Get-AbusedOwner 'iqvw64e' 'Intel Graphics Driver Intel C:\a ; Realtek Ethernet Controller Realtek C:\b ; '; $one = Get-AbusedOwner 'iqvw64e' 'Intel Network Connections Intel C:\a ; '; $two.Known -and -not $two.Found -and $one.Found -and (Get-ExplainedDrivers 'Genshin Impact COGNOSPHERE C:\g ; ') -contains 'mhyprot2' -and (Get-ExplainedDrivers '') -notcontains 'mhyprot2' }
+T executed drivers 'drivers for hardware this PC does not have are one line, not one line each' {
+    $reg = @(1..5 | ForEach-Object { [PSCustomObject]@{ Name = "disk$_"; Path = "C:\Windows\System32\drivers\disk$_.sys"; FileExists = $true; Start = 0 } }); $d = @(Get-DriverDiff @() $reg @()); $d.Count -eq 1 -and $d[0].Kind -eq 'BootNotLoaded' -and $d[0].Name -eq '5 driver(s)' }
+T executed drivers 'install records are matched to the service that is there now, also when Windows wrote its shown name' {
+    $global:MatchStart = $script:m0; $global:MatchEnd = $script:m1; $global:SessionStart = (Get-Date).AddHours(-2); function Set-LogSource {}; function Get-SigInfo { [PSCustomObject]@{ Status = 'Missing'; Cn = '' } }
+    function Get-EventLogRecordsByKey($k) { if ($k -ne 'SCM') { return }; New-EvRec 7045 @{ ServiceName = 'NVIDIA Display Driver'; ImagePath = '\SystemRoot\System32\DriverStore\FileRepository\nv\nvlddmkm.sys'; ServiceType = 'kernel mode driver' } $script:mIn 1; New-EvRec 7045 @{ ServiceName = 'qwx'; ImagePath = 'C:\Users\a\AppData\Local\Temp\qwx.sys'; ServiceType = 'text in another language' } $script:mIn 2 }
+    $global:ReportData = @{ Sources = @{}; Hardware = @(); Skipped = @{} }
+    $inv = [PSCustomObject]@{ Registered = @([PSCustomObject]@{ Name = 'nvlddmkm'; Display = '@oem5.inf,%x%;NVIDIA Display Driver'; ImagePath = 'x'; Path = 'C:\Windows\System32\DriverStore\FileRepository\nv\nvlddmkm.sys'; Start = 3; FileExists = $true; Signed = 'Valid'; Publisher = 'NVIDIA Corporation'; Sha256 = ''; Version = ''; Modified = $null; Loaded = $true }); Loaded = @([PSCustomObject]@{ Name = 'nvlddmkm'; Path = '' }); Installed = @(); Store = @() }
+    Invoke-Drivers $inv '' 14; $f = @($global:Flags); $f.Count -eq 1 -and $f[0].Subject -eq 'qwx' -and $f[0].Class -eq 'Possible Kernel Cheat' }
+
+T executed logsource 'a log that Windows ships switched off is only noted; an ordinary log that cannot be read is a gap' {
+    function Get-LogAccess { [PSCustomObject]@{ State = 'Disabled'; Detail = 'log is switched off on this PC'; Count = 0; Days = 0; Truncated = $false; Log = 'x' } }
+    Set-LogSource 'Microsoft-Windows-DriverFrameworks-UserMode/Operational' 0 14; $a = Outcome; Set-LogSource 'System' 0 14; $a -eq 'CLEAN' -and (Outcome) -eq 'INCOMPLETE' }
+T executed logsource 'reaching the record limit is a gap only when records from this session may be missing' {
+    function New-Rec($pe) { [PSCustomObject]@{ Time = $pe.Time } }; function Add-RecordOnce {}; function Get-FileRef {}; $global:EventRecords = @(); $global:ReadStat = @{ 'System|7045' = @{ Truncated = $true } }
+    function Get-Parsed { New-EvRec 7045 @{} $global:SessionStart.AddDays(-2) }; [void]@(Get-EventLogRecordsByKey 'SCM' 'System' @(7045) 14 1); $a = Outcome
+    function Get-Parsed { New-EvRec 7045 @{} $global:SessionStart.AddMinutes(5) }; [void]@(Get-EventLogRecordsByKey 'SCM' 'System' @(7045) 14 1); $a -eq 'CLEAN' -and (Outcome) -eq 'INCOMPLETE' }
+
+T executed hardware 'a PCI part without a driver is common; it is a lead only when it appeared during the match' {
+    $d = [PSCustomObject]@{ InstanceId = 'PCI\VEN_1022&DEV_1649&SUBSYS_16491022&REV_00\4&1&0&0'; Name = 'PCI Encryption/Decryption Controller'; Class = ''; Status = 'Error'; Problem = 28; Manufacturer = '' }
+    $a = Get-DmaAssessment $d @(New-Fact 'DeviceProperties' $script:m0.AddDays(-30)) $script:m0 $script:m1; $b = Get-DmaAssessment $d @(New-Fact 'DeviceProperties' $script:mIn) $script:m0 $script:m1; $null -eq $a.Class -and $b.Class -eq 'Investigative Lead' }
+T executed hardware 'the name of the chip maker does not explain a DMA card; the signed driver of a capture card does' {
+    $x = [PSCustomObject]@{ Name = 'Memory Controller'; Manufacturer = 'Xilinx Corporation' }; $s = [PSCustomObject]@{ Provider = 'Xilinx'; InfName = ''; Description = ''; Signed = 'Valid' }; $m = [PSCustomObject]@{ Provider = 'Magewell Electronics'; InfName = ''; Description = ''; Signed = 'Valid' }
+    -not (Get-DeviceExplanation $x $s).Explained -and (Get-DeviceExplanation $x $m).Explained }
+T executed hardware 'the Windows setup log: installs and removals are told apart and the driver package is read' {
+    $r = @(ConvertFrom-SetupApiLog @('>>>  [Device Install (Hardware initiated) - USB\VID_0403&PID_601F\1]', '>>>  Section start 2026/12/20 10:00:00.123', '     dvi:      Driver INF    - oem42.inf (C:\WINDOWS\x\oem42.inf)', '<<<  [Exit status: SUCCESS]', '>>>  [Delete Device - USB\VID_0403&PID_601F\1]', '>>>  Section start 2026/12/20 11:00:00.123', '<<<  [Exit status: SUCCESS]'))
+    $r.Count -eq 2 -and $r[0].Kind -eq 'Device Install (Hardware initiated)' -and $r[0].Inf -eq 'oem42.inf' -and $r[1].Kind -eq 'Delete Device' -and $r[1].Time.Hour -eq 11 }
+
+T executed fflags 'flags that Roblox itself allows are no finding, and parts of other words do not count as an advantage flag' {
+    $c = { param($n) Get-FFlagCategory $n }
+    (& $c 'DFIntCSGLevelOfDetailSwitchingDistance') -eq 'Performance' -and (& $c 'FFlagDebugSkyGray') -eq 'Performance' -and (& $c 'FFlagLuaMappingCache') -eq 'Unknown' -and (& $c 'FFlagDnsResolverFix') -eq 'Unknown' -and (& $c 'DFIntS2PhysicsSenderRate') -eq 'NetworkPhysics' -and (& $c 'DFIntUserPingLimit') -eq 'NetworkPhysics' }
+T executed fflags 'a flag name in a Roblox log counts only when it is written out in full' {
+    (Test-WholeName 'set DFIntS2PhysicsSenderRate = 1' 'DFIntS2PhysicsSenderRate') -and -not (Test-WholeName 'DFIntS2PhysicsSenderRateMax=1 XDFIntS2PhysicsSenderRate' 'DFIntS2PhysicsSenderRate') -and -not (Test-WholeName '' 'x') }
+T executed fflags 'the game''s own experiment file: normal entries are nothing, added plain flags are found, a new form is not blamed on the player' {
+    $good = '{"FFlagA_IXPValue":"false;1;2;3;4;flagbank","DFIntB_IXPValue":"7;1;2;3;4;dev_controlled"}'; $a = ConvertFrom-ExperimentFile $good; $b = ConvertFrom-ExperimentFile ($good.TrimEnd('}') + ',"DFIntS2PhysicsSenderRate":"1"}')
+    $c = ConvertFrom-ExperimentFile ('{' + ((1..150 | ForEach-Object { '"FFlagNew{0}":"true"' -f $_ }) -join ',') + '}')
+    $a.Normal -eq 2 -and $a.Parsed.Empty -and $b.Parsed.Flags.Count -eq 1 -and $b.Parsed.Flags[0].Category -eq 'NetworkPhysics' -and $c.NewForm -and $c.Parsed.Flags.Count -eq 0 }
+function New-FlagFolder([string]$name, [hashtable]$files) {
+    $r = Join-Path $sandbox $name; foreach ($k in $files.Keys) { $p = Join-Path $r $k; New-Item -ItemType Directory (Split-Path $p) -Force | Out-Null; [IO.File]::WriteAllText($p, $files[$k]) }; return $r
+}
+$script:ixp = '{"FFlagA_IXPValue":"false;1;2;3;4;flagbank"}'
+T executed fflags 'the settings files that every PC with Roblox has raise no flag' {
+    $script:rbx = New-FlagFolder 'ff1' @{ 'ClientSettings\IxpSettings.json' = $script:ixp; 'ClientSettings\StudioIxpSettings.json' = $script:ixp; 'ClientSettings\StudioAppSettings.json' = '{"DFIntS2PhysicsSenderRate":"15"}'; 'Versions\v1\RobloxPlayerBeta.exe' = 'x'; 'Versions\v2\RobloxStudioBeta.exe' = 'x'; 'Versions\v2\ClientSettings\ClientAppSettings.json' = '{"DFIntS2PhysicsSenderRate":"15"}' }
+    function Get-RobloxInstallFolders { $script:rbx }; function Get-LauncherLayout { @() }; $keep = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $sandbox 'emptyla'; $global:ReportData = @{ Sources = @{}; FFlags = @() }; $global:EvidenceData = @{ LogEvidence = @() }
+    try { Invoke-FFlags } finally { $env:LOCALAPPDATA = $keep }; @($global:Flags).Count -eq 0 -and @($global:ReportData.FFlags).Count -eq 4 -and (Outcome) -eq 'CLEAN' }
+T executed fflags 'an advantage flag in the game''s override file, and an experiment file that was locked, are found' {
+    $script:rbx = New-FlagFolder 'ff2' @{ 'ClientSettings\IxpSettings.json' = $script:ixp; 'Versions\v1\RobloxPlayerBeta.exe' = 'x'; 'Versions\v1\ClientSettings\ClientAppSettings.json' = '{"DFIntS2PhysicsSenderRate":"1","FFlagDebugSkyGray":"true"}' }
+    $lock = Join-Path $script:rbx 'ClientSettings\IxpSettings.json'; [IO.File]::SetAttributes($lock, 'ReadOnly'); function Get-RobloxInstallFolders { $script:rbx }; function Get-LauncherLayout { @() }; $keep = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $sandbox 'emptyla'; $global:ReportData = @{ Sources = @{}; FFlags = @() }; $global:EvidenceData = @{ LogEvidence = @() }
+    try { Invoke-FFlags } finally { $env:LOCALAPPDATA = $keep; [IO.File]::SetAttributes($lock, 'Normal') }
+    $c = @($global:Flags | ForEach-Object { $_.Class } | Sort-Object); $c.Count -eq 2 -and $c[0] -eq 'Investigative Lead' -and $c[1] -eq 'Possible FFlag Exploit' -and (@($global:Flags | ForEach-Object { $_.Why }) -join ' ') -match 'read-only' }
+
+T executed sharing 'Windows'' own driver is not USB sharing; real USB sharing is; a remote-control program''s USB driver is only listed' {
+    $null -eq (Get-SharingRelevance 'mausbip C:\Windows\System32\drivers\mausbip.sys') -and (Get-SharingRelevance 'usbip_vhci x ; ') -and (Get-SharingRelevance 'VirtualHere Client ; ') -and $null -eq (Get-SharingRelevance 'Parsec Virtual USB Adapter Driver ; ') -and (Get-SharingRelevance 'Parsec Virtual USB Adapter Driver ; ' -Minor) }
+T executed sharing 'the list of typed commands keeps only entries that matter' {
+    $null -eq (Get-RunRelevance 'powershell') -and $null -eq (Get-RunRelevance 'cmd') -and (Get-RunRelevance 'powershell -nop -c x') -and (Get-RunRelevance 'pnputil /add-driver a.inf') -and $null -eq (Get-RunRelevance 'C:\Program Files\Admaster\admaster.exe') -and (Get-RunRelevance 'C:\Users\a\Downloads\thing.exe') }
+
+function Reset-Hist { $h = $global:Hist; $h.Items.Clear(); $h.Sources.Clear(); $h.Seq = 0; $h.Dropped = 0; $h.TimedOut = $false; $h.Partial = ''; $h.Start = (Get-Date).AddDays(-30); $global:HistDeadline = (Get-Date).AddMinutes(4) }
+T executed history 'the two records that Windows writes about one crash count as one shutdown' {
+    Reset-Hist; $n = (Get-Date).AddDays(-2); function Get-HistEvents($log, $ids) { [PSCustomObject]@{ Records = $(if ($ids -contains 6008) { @((New-EvRec 41 @{} $n 1), (New-EvRec 6008 @{} $n.AddSeconds(20) 2), (New-EvRec 6005 @{} $n.AddSeconds(20) 3), (New-EvRec 41 @{} $n.AddHours(5) 4)) } else { @() }); Status = 'readable'; Truncated = $false; Max = 400 } }
+    Get-HistSystem; $s = @($global:Hist.Sources | Where-Object { $_.Name -like 'Restarts*' })[0].Detail; @($global:Hist.Items | Where-Object { $_.What -match 'shut down unexpectedly' }).Count -eq 2 -and $s -match 'started 1 time' -and $s -match 'unexpectedly 2 time' }
+T executed history 'the same refused file is one line with a count, and the newest records are kept' {
+    $s = Select-Newest @(1..9 | ForEach-Object { [PSCustomObject]@{ Time = (Get-Date).AddMinutes($_); N = $_ } }) 3; Reset-Hist; $n = (Get-Date).AddDays(-1); function ConvertTo-DosPath($p) { 'C:' + ($p -replace '^\\Device\\HarddiskVolume\d+', '') }
+    function Get-HistEvents { $r = @(1..5 | ForEach-Object { $e = New-EvRec 3033 @{} $n.AddMinutes($_) $_; $e.Xml = '<Data>\Device\HarddiskVolume3\t\a.dll</Data>'; $e }); [PSCustomObject]@{ Records = $r; Status = 'readable'; Truncated = $false; Max = 600 } }
+    Get-HistCodeIntegrity; ($s.Items.N -join ',') -eq '7,8,9' -and $s.Text -match 'newest 3' -and $global:Hist.Items.Count -eq 1 -and $global:Hist.Items[0].What -match '5 such records' -and $global:Hist.Items[0].Path -eq 'C:\t\a.dll' }
+T executed history 'the look back over 30 days does not change what is said about the logs of this session' {
+    $global:EventCache = @{}; $global:LogStatus = @{}; $global:ReadStat = @{}; $global:HistLogStatus = $null; function Set-LogAccess {}; function Get-LogAccess {}; function Get-WinEvent { param($ListLog, $FilterHashtable, $MaxEvents) if ($ListLog) { return [PSCustomObject]@{ IsEnabled = $true } }; @(1..$MaxEvents | ForEach-Object { [PSCustomObject]@{ Id = 1 } }) }
+    [void]@(Get-EventLogRecords 'System' @(1) 14 50); [void]@(Get-EventLogRecords 'System' @(1) 30 5 $null 'history|'); $global:ReadStat['System|1'].Read -eq 50 -and $global:HistReadStat['System|1'].Read -eq 5 }
+T executed history 'a look back that ran out of time is a gap' {
+    Reset-Hist; $global:StepName = 'Historical investigation'; foreach ($f in 'Get-HistCleared', 'Get-HistDefender', 'Get-HistCodeIntegrity', 'Get-HistSystem', 'Get-HistProcessStarts', 'Get-HistPrefetch', 'Get-HistRobloxLogs', 'Get-HistOtherRecords') { Set-Item "function:local:$f" { } }
+    $global:EventCache = @{}; $global:EventParsedCache = @{}; function Get-HistLogs { $global:Hist.TimedOut = $true }; Invoke-HistoryInvestigation -Force; $p = $global:Hist.Partial; if ($p) { Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue }; $global:Hist.Partial = ''
+    -not $global:Hist.Complete -and (Outcome) -eq 'INCOMPLETE' }
+
+function Use-Signals { $global:Signals = @($global:SeedSignals | ForEach-Object { ConvertTo-Signal $_ 'built-in' } | Where-Object { $_ }); $global:AccessData = @{ Signals = @(); Hooks = @(); Regions = @(); Digests = @(); Dossiers = @(); NotRun = @(); Modules = @() }; $global:EvidenceData = @{ Modifications = @() } }
+T executed signals 'names of cheats, ordinary tools and ordinary words are told apart' {
+    Use-Signals; $k = { param($t, $w = 'process') (@(Find-Signals $t $w) | ForEach-Object { $_.Strength }) -join ',' }
+    $global:Signals.Count -eq @($global:SeedSignals).Count -and (& $k 'solara.exe') -eq 'strong' -and (& $k 'AutoHotkey64.exe') -eq 'tool' -and (& $k 'Delta X.zip' 'file') -eq 'word' -and (& $k 'wavebrowser.exe') -eq '' -and (& $k 'notes.lua' 'file') -eq 'word' -and (& $k 'silent aim v2.exe') -eq 'strong' }
+T executed signals 'files that only lie in a folder share one lead; a running program gets its own; ordinary words and tools are only listed' {
+    Use-Signals; function Get-SubjectSources { @('name') }; function Get-StableFileIdentity { [PSCustomObject]@{ Stable = $false; Note = 'n' } }; function Get-SigInfo($p) { [PSCustomObject]@{ Status = $(if ($p -match 'signed') { 'Valid' } else { 'NotSigned' }); Cn = 'Some Maker' } }
+    $c = { param($kind, $st, $path) [PSCustomObject]@{ Category = 'Executor'; Signal = 's'; Note = 'n'; Strength = $st; Kind = $kind; Name = ($path -split '\\')[-1]; Path = $path; Proc = $null; Pid = 0; Modified = $(if ($kind -eq 'file') { Get-Date } else { $null }) } }
+    Add-SignalFlags @((& $c 'file' 'strong' 'C:\d\solara.zip'), (& $c 'file' 'strong' 'C:\d\krnl.zip'), (& $c 'file' 'tool' 'C:\d\ahk.exe'), (& $c 'file' 'word' 'C:\d\a.lua'), (& $c 'process' 'word' 'C:\signed\delta x.exe'), (& $c 'process' 'strong' 'C:\e\solara.exe'))
+    @($global:Flags).Count -eq 2 -and @($global:Flags | Where-Object { $_.Class -ne 'Investigative Lead' }).Count -eq 0 -and @($global:Flags | Where-Object { $_.Subject -like 'files and installed programs*' -and $_.Needles.Count -eq 2 }).Count -eq 1 -and @($global:AccessData.Signals).Count -eq 6 }
+T executed signals 'a signature counts only together with the right maker for that kind of program' {
+    $s = { param($cn) [PSCustomObject]@{ Status = 'Valid'; Cn = $cn } }; $p = 'C:\Program Files\obs-studio\bin\64bit\obs64.exe'
+    (Get-LegitContext 'obs64.exe' $p (& $s 'Open Source Developer, Hugh Bailey')).Legit -and -not (Get-LegitContext 'obs64.exe' $p (& $s 'Some Other Ltd')).Legit -and -not (Get-LegitContext 'obs64.exe' $p ([PSCustomObject]@{ Status = 'NotSigned'; Cn = '' })).Legit -and -not (Get-LegitContext 'x.exe' 'C:\x.exe' (& $s 'Fake Microsoft Tools')).Legit }
+T executed signals 'an outside pattern that is too slow is switched off and the report says so; a built-in one never is' {
+    Use-Signals; $global:Signals = @((ConvertTo-Signal ([PSCustomObject]@{ Id = 'slow'; Category = 'Executor'; Rx = '^(a+)+$' }) 'signal file')); $t = ('a' * 40) + '!'; foreach ($i in 1..4) { [void]@(Find-Signals $t 'process') }
+    $global:Signals[0].Off -and [string]$global:Collectors['Signal scan'].State -eq 'Partially Completed' }
+T executed signals 'when the check of the evidence itself fails, no flag keeps the strongest class and the run is incomplete' {
+    Use-Signals; $global:AccessRan = $false; $global:Warnings = @(); $global:Snaps = @{}; foreach ($f in 'Initialize-Signals', 'Invoke-MemoryInvestigation', 'Add-MemoryFlags', 'Add-AccessFlags', 'Invoke-SignalScan', 'Add-SignalFlags', 'Add-GapFlags', 'Invoke-FlagReliability') { Set-Item "function:local:$f" { } }; function Invoke-Reliability { throw 'boom' }
+    [void](Add-Flag @{ Domain = 'Driver'; Subject = 'x'; Class = 'Detected Kernel Cheat'; Headline = 'h'; Explanation = 'e'; Why = 'w'; Related = 'r'; Refs = @(); Confidence = 'High'; Verification = 'v'; Sources = @('a', 'b', 'c'); Needles = @(); When = (Get-Date) })
+    Invoke-AccessInvestigation; $global:Flags[0].Class -eq 'Possible Kernel Cheat' -and $global:Findings[0].Title -like 'Possible Kernel Cheat*' -and $global:Findings[0].Area -eq 'V12 Possible' -and (Outcome) -eq 'INCOMPLETE' }
+T executed signals 'changed code in the game: a shorter reading is not compared, a known program is only noted, an unexpected target counts' {
+    function Get-SnapIdentity { [PSCustomObject]@{ State = 'IdentityConfirmed'; Why = 'same' } }; function Get-ModuleAssessment {}; function Get-RegionAssessment {}; function Get-SnapDuring { $true }; function Get-SubjectSources {}; function Get-HookAssessment($row) { [PSCustomObject]@{ Flag = $row.Bad; Direct = $row.Bad; Marker = $false; Verdict = 'v'; Owner = $row.Own; OwnerPath = ''; Why = 'w' } }
+    function Get-AllHookRows($s) { @($s.Rows) }; $dg = { param($r, $b) [PSCustomObject]@{ Module = 'ntdll.dll'; Remote = ($r * 20); Local = 'l'; SameBase = $true; Bytes = $b } }; $row = { param($bad, $own) [PSCustomObject]@{ Module = 'ntdll.dll'; Function = 'NtX'; RemoteHex = 'E9'; LocalHex = '4C'; Bad = $bad; Own = $own } }
+    $mk = { param($base, $d, $rows) [PSCustomObject]@{ Pid = 7; Label = $(if ($base) { 'start' } else { 'end' }); Taken = $(if ($base) { $script:m0 } else { $script:mIn }); ProcStart = $script:m0; IsBaseline = $base; Regions = $null; Mods = @(); Hooks = [PSCustomObject]@{ Ok = $true; Err = '' }; HooksEx = $null; Digests = @($d); Rows = @($rows) } }
+    $run = { param($d, $rows) Reset-State; Use-Signals; $b = & $mk $true (& $dg 'a' 100) @(); $global:MemBase = @{ k = $b }; $global:Snaps = @{ b = $b; e = (& $mk $false $d $rows) }; Add-MemoryFlags | Out-Null; (@($global:Flags | Where-Object { $_.Domain -eq 'V121-Memory' } | ForEach-Object { $_.Class }) -join ',') }
+    $short = & $run (& $dg 'b' 60) @(); $known = & $run (& $dg 'b' 100) @(& $row $false 'overlay.dll'); $odd = & $run (& $dg 'b' 100) @(& $row $true 'zz.dll'); $none = & $run (& $dg 'b' 100) @(); $same = & $run (& $dg 'a' 100) @()
+    $short -eq '' -and $known -eq '' -and $odd -eq 'Possible Memory Manipulation' -and $none -eq 'Investigative Lead' -and $same -eq '' }
+
+T executed reports 'START HERE puts a detected cheat first, then possible ones, and never under background' {
+    $global:Meta = @{ 'F-0001' = [PSCustomObject]@{ Class = 'Possible DMA' }; 'F-0002' = [PSCustomObject]@{ Class = 'Detected DMA' }; 'F-0003' = [PSCustomObject]@{ Class = 'Investigative Lead' } }
+    $rows = @('F-0001', 'F-0002', 'F-0003' | ForEach-Object { [PSCustomObject]@{ F = [PSCustomObject]@{ Id = $_; Kind = 'CHECK'; Title = "title $_"; Area = 'a' }; I = [PSCustomObject]@{ Pri = 2 }; Class = 'Investigative lead' } })
+    $t = @(Get-FlagsStartHere $rows) -join "`n"; $t -match 'Look at first: 2 flag' -and $t.IndexOf('flag 2: Detected DMA') -gt 0 -and $t.IndexOf('flag 2: Detected DMA') -lt $t.IndexOf('flag 1: Possible DMA') -and $t -match 'Staff review: 1 lead' -and $t -match 'Background only: 0' }
+T executed reports 'repeated observations are counted once, however often the report asks' {
+    function Get-DupKey { 'same' }; $rows = @(1..3 | ForEach-Object { [PSCustomObject]@{ F = [PSCustomObject]@{ Id = "F-000$_"; Time = (Get-Date).AddSeconds($_) } } }); [void](Get-DuplicateMap $rows); [void](Get-DuplicateMap $rows); @($global:DupCount['F-0001']).Count -eq 2 }
+T static reports 'the machine-readable flag list is a list also when there is only one flag' { $source -match 'ConvertTo-Json -InputObject @\(\$js\)' }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
