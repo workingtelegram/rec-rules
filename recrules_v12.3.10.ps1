@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.9'
+$global:HelperBuild = 'V12.3.10'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -246,7 +246,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -452,7 +452,7 @@ $global:AuditOnText       = ''
 # A PowerShell window keeps these values after the script has ended. A second run in the same window used to write its reports into the zip of the first
 # run and to show the first run's fingerprint, so everything that belongs to one run is emptied here.
 $global:FindingsZip = $null; $global:StartSealHash = $null; $global:SealHash = $null; $global:ZipHash = $null; $global:FlagsCopy = $null; $global:UnpackedFolder = $null; $global:AcFolder = $null
-$global:SessionUsn = $null; $global:SessionUsnId = $null; $global:MatchRobloxPids = @(); $global:RunMustRestart = $false; $global:StrapRemoved = $false; $global:SysMainWasRunning = $null
+$global:SessionUsn = $null; $global:SessionUsnId = $null; $global:MatchRobloxPids = @(); $global:RunMustRestart = $false; $global:StrapRemoved = $false; $global:SysMainWasRunning = $null; $global:EvidenceSvcState = $null
 $global:CloseLog = @(); $global:DuplicateReport = @(); $global:ExcludedReport = @(); $global:AppStateBefore = $null; $global:AppStateAfter = $null; $global:RecorderFamily = $null
 $global:UacAtStart = $null; $global:ExclAtStart = $null; $global:OldRobloxFpsCap = $null; $global:RobloxWaitWhy = ''; $global:VDeskWhy = ''
 $global:ProcCache = $null; $global:ProcCacheAt = $null; $global:ProcAuditRows = @(); $global:HistoryLines = $null; $global:HistLogStatus = $null; $global:HistReadStat = $null
@@ -996,6 +996,9 @@ $global:ToolStrongRx = '(?i)^(synapse ?[xz]?|opiumware|dx9ware( ?v2)?|matrix ?hu
 $global:ToolWeakRx   = '(?i)^(wave|delta|codex|comet|celery|electron|hydrogen|evon|oxygen ?u|arceus ?x?|xeno|zorara|velocity|seliware|volcano|cryptic|nezur|potassium|swift|awp|colou?rbot|matcha|volt|lucid|lynx|real|madium|isaeva|athena|serotonin|severe|lumen|madius|axis|photon|executor|injector|loader|spoofer|aimbot|triggerbot)$'
 # The part of the strong list that is a debugger or network viewer: developers use these too, so an old record of one is not held against a player.
 $global:DevToolRx    = '(?i)^(processhacker|systeminformer|x64dbg|x32dbg|x96dbg|ida|ida64|ollydbg|dnspy.*|httpdebugger.*|fiddler.*|wireshark)$'
+# Cleaning tools that erase the Windows records this check reads (program history, recent files, USB history, logs). Many people run them
+# to free disk space, so a run shortly before the check is a lead, never proof.
+$global:CleanerRx    = '(?i)^(ccleaner(64)?|ccleanerportable|bleachbit(_console)?|privazer|wisediskcleaner|wiseregcleaner|wisecare365|eraser(l)?|sdelete(64|64a)?|usboblivion(32|64)?|tracks ?eraser.*|evidence ?nuker)$'
 $global:ToolCmdRx    = '(?i)(aimbot|triggerbot|wallhack|kdmapper|\bxenos\b|extreme ?injector|cheat ?engine|\bkrnl\b|\bsolara\b|\bfluxus\b|synapse ?[xz]|opiumware|dx9ware|matrix ?hub|\bvega ?x\b|colou?r ?bot|jjsploit|scriptware|sirhurt|macsploit)'
 $global:MacroRx      = '(?i)^(autohotkey.*|ahk.*|tinytask|jitbit.*|macro ?recorder|pulover.*|((op|gs|max|speed|fast|free|super|forge|murgee) ?)?auto[ \-]?clicker.*|mini ?mouse ?macro.*|macro ?gamer|lghub.*|ghub.*|rzsynapse|razer ?synapse.*|icue|steelseries.*|x-?mouse.*|xmbc|bloody.*|a4tech.*|ucore|rewasd.*|joytokey|interception.*|kmbox.*|makcu.*)$'
 $global:RemoteRx     = '(?i)^(anydesk.*|teamviewer.*|tv_w32|tv_x64|rustdesk.*|parsec.*|remoting_host|ultraviewer.*|ammyy.*|supremo.*|splashtop.*|logmein.*|screenconnect.*|radmin.*|winvnc|tvnserver|tightvnc|ultravnc|vncserver|nomachine|nxserver|moonlight|sunshine|tailscaled?|tailscale-ipn|zerotier.*|ngrok|cloudflared|playit.*|frpc|wireguard|openvpn.*|hamachi.*|synergy.*|barrier.*|inputdirector.*|sharemouse|mousewithoutborders|deskflow.*)$'
@@ -1022,6 +1025,15 @@ function Get-NameCore([string]$name) {
 }
 function Test-ToolName([string]$name) { $b = ($name -replace '(?i)\.exe$', ''); return [bool]($b -match $global:ToolStrongRx -or (Get-NameCore $b) -match $global:ToolStrongRx) }
 function Test-MacroName([string]$name) { $b = ($name -replace '(?i)\.exe$', ''); return [bool]($b -match $global:MacroRx -or (Get-NameCore $b) -match $global:MacroRx) }
+# The finding title for a run of a cleaning tool: during the session, in the day before it, in the week before it, or '' (older).
+function Get-CleanerTitle($when, $sessionStart) {
+    if (-not $when) { return '' }
+    $w = [datetime]$when
+    if ($sessionStart -and $w -ge [datetime]$sessionStart) { return 'A cleaning tool that erases Windows records ran while the check was running' }
+    if ($w -ge (Get-Date).AddHours(-24)) { return 'A cleaning tool that erases Windows records ran in the 24 hours before the check' }
+    if ($w -ge (Get-Date).AddDays(-7)) { return 'A cleaning tool that erases Windows records ran in the 7 days before the check' }
+    return ''
+}
 function Get-ToolNameMatch([string]$name, $verdict) {
     if (Test-ToolName $name) { return 'strong' }
     if ($verdict -and -not $verdict.Verified) {
@@ -1443,6 +1455,75 @@ function Get-LogClearFacts([datetime]$since) {
     }
 }
 
+# The services that write the records this check reads. "Debloat" guides switch some of them off, so "off" is a missing source.
+# Switched off WHILE this check runs is not. Without the Event Log service Windows keeps no event logs at all.
+function Test-EvidenceServices {
+    if ($null -eq $global:EvidenceSvcState) { $global:EvidenceSvcState = @{} }
+    foreach ($sv in @(@('EventLog', 'the Windows event logs (Event Log service)'), @('PcaSvc', 'the Windows list of started programs (Program Compatibility Assistant)'), @('bam', 'the Windows list of programs that ran (BAM)'))) {
+        $name = $sv[0]; $start = $null; $status = ''
+        try { $start = [int](Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -ErrorAction Stop).Start } catch {}
+        try { $status = [string](Get-Service -Name $name -ErrorAction Stop).Status } catch {}
+        if (-not $status -and $null -eq $start) { continue }   # not on this Windows version
+        if ($status -eq 'Running') { if ($null -eq $global:EvidenceSvcState[$name]) { $global:EvidenceSvcState[$name] = $true }; continue }
+        $st = 'service {0}: status {1}, start value {2} (4 = disabled)' -f $name, $(if ($status) { $status } else { 'unknown' }), $(if ($null -ne $start) { $start } else { 'unknown' })
+        if ($global:EvidenceSvcState[$name]) { Add-Finding 'CHECK' 'Tampering evidence' ('A service that writes Windows records was stopped while the check was running: ' + $sv[1]) $st }
+        elseif ($name -eq 'EventLog') { Add-Finding 'CHECK' 'Tampering evidence' 'The Windows Event Log service is not running' $st }
+        else { Add-Finding 'CHECK' 'Evidence sources' ('A service that writes Windows records is switched off: ' + $sv[1]) $st }
+        if ($null -eq $global:EvidenceSvcState[$name]) { $global:EvidenceSvcState[$name] = $false }
+    }
+}
+
+# The Event Log service writes event 6005 each time it starts. It normally starts only with Windows, so a 6005 without a Windows start-up
+# just before it means that the service was stopped and started by hand (or that it crashed and Windows restarted it).
+function Get-LogRestartFacts([datetime]$since) {
+    $starts = @(Read-Events @{ LogName = 'System'; ProviderName = 'EventLog'; Id = 6005; StartTime = $since } 200 'event-log start records' -Optional)
+    if ($starts.Count -eq 0) { return }
+    $boots = @(Read-Events @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-General'; Id = 12; StartTime = $since.AddMinutes(-15) } 500 'start-up records' -Optional)
+    $oldest = $null; try { $oldest = (Get-WinEvent -LogName System -MaxEvents 1 -Oldest -ErrorAction Stop).TimeCreated } catch { return }
+    foreach ($e in $starts) {
+        $t = $e.TimeCreated
+        if ($oldest -and $t -lt $oldest.AddMinutes(15)) { continue }   # the start-up record may have been cut off with the oldest part of the log
+        if (@($boots | Where-Object { $_.TimeCreated -le $t.AddSeconds(60) -and $_.TimeCreated -ge $t.AddMinutes(-15) }).Count -gt 0) { continue }
+        Add-Finding 'CHECK' 'Tampering evidence' 'The Windows Event Log service was started again without a Windows start-up' ('at {0:yyyy-MM-dd HH:mm:ss} (event 6005 in the System log, with no Windows start-up in the 15 minutes before it)' -f $t) $t
+    }
+}
+
+# The ID of the file-change journal (USN) is the time it was created. Windows creates it once; a journal that is much younger than the
+# Windows installation was deleted and created again. Deleted DURING the session is reported separately (the ID changes).
+function Test-UsnJournalAge([string]$id) {
+    $made = $null; try { $made = [DateTime]::FromFileTime([Convert]::ToInt64(($id -replace '^0x', ''), 16)) } catch { return }
+    if ($made -lt (Get-Date).AddDays(-30) -or $made -gt (Get-Date).AddMinutes(5)) { return }
+    if ($global:SessionStart -and $made -ge [datetime]$global:SessionStart) { return }
+    $inst = $null; try { $inst = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).InstallDate } catch {}
+    if ($inst -and $made -le $inst.AddDays(1)) { return }   # a new or upgraded Windows creates a new journal
+    Add-Finding 'CHECK' 'Tampering evidence' 'The Windows file-change journal (USN) was deleted and created again in the 30 days before the check' ('journal created {0:yyyy-MM-dd HH:mm:ss}; Windows installed {1}' -f $made, $(if ($inst) { $inst.ToString('yyyy-MM-dd HH:mm') } else { 'unknown' })) $made
+}
+
+# Event logging can be frozen without stopping the service (its threads are paused), so nothing new is written. To test it, a tiny
+# PowerShell is started; Windows always writes event 400 for it, with its command line, to the "Windows PowerShell" log.
+function Test-EventLogAlive([int]$wait = 8) {
+    $log = $null; try { $log = Get-WinEvent -ListLog 'Windows PowerShell' -ErrorAction Stop } catch { Add-Note ('The live event-log test was skipped: ' + $_.Exception.Message); return }
+    $d = 'Windows PowerShell log: enabled {0}, mode {1}, {2} records, {3:N0} of {4:N0} bytes' -f $log.IsEnabled, $log.LogMode, $log.RecordCount, $log.FileSize, $log.MaximumSizeInBytes
+    if (-not $log.IsEnabled) { Add-Finding 'CHECK' 'Evidence sources' 'The Windows PowerShell event log is switched off, so the live event-log test could not run' $d; return }
+    $tag = 'REC Rules log test ' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    for ($try = 1; $try -le 2; $try++) {
+        $t0 = (Get-Date).AddSeconds(-5)
+        try {
+            $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -Command "exit 0 # ' + $tag + '"') -WindowStyle Hidden -PassThru -ErrorAction Stop
+            [void]$p.WaitForExit(20000)
+        } catch { Add-Note ('The live event-log test could not start PowerShell: ' + $_.Exception.Message); return }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $hit = @(Get-WinEvent -FilterHashtable @{ LogName = 'Windows PowerShell'; Id = 400; StartTime = $t0 } -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { $_.ToXml() -like "*$tag*" })
+            if ($hit.Count -gt 0) { Add-TL 'LOGTEST' ('Windows wrote the test entry to its event log (attempt {0}, {1:N1} s)' -f $try, $sw.Elapsed.TotalSeconds); return }
+            if ($sw.Elapsed.TotalSeconds -ge $wait) { break }
+            Start-Sleep -Milliseconds 400
+        }
+    }
+    if ([string]$log.LogMode -ne 'Circular' -and $log.MaximumSizeInBytes -gt 0 -and $log.FileSize -ge 0.95 * $log.MaximumSizeInBytes) { Add-Finding 'CHECK' 'Evidence sources' 'The Windows PowerShell event log is full and set to keep its old records, so new entries are dropped' $d }
+    else { Add-Finding 'CHECK' 'Tampering evidence' 'Windows did not write a test entry to its event log (event logging may be frozen)' ($d + ('; two attempts, {0} seconds each' -f $wait)) }
+}
+
 function Scan-Tamper([string]$label = 'SCAN') {
     $pfDir = Join-Path ([Environment]::GetFolderPath('Windows')) 'Prefetch'
     # Prefetch = Windows' record of programs that ran. Many tweak guides switch it off, so "off" is a missing source and not a sign of cheating,
@@ -1460,6 +1541,7 @@ function Scan-Tamper([string]$label = 'SCAN') {
             else { Add-Finding 'CHECK' 'Evidence sources' 'The SysMain service is not running, so Windows may not record which programs ran' $st }
         } elseif ($null -eq $global:SysMainWasRunning) { $global:SysMainWasRunning = $true }
     } catch {}
+    Test-EvidenceServices
     try {
         $pf = @(Get-ChildItem -LiteralPath $pfDir -Filter *.pf -Force -ErrorAction Stop)
         Add-TL 'PREFETCH' ("Prefetch folder holds {0} files at this moment" -f $pf.Count)
@@ -1467,20 +1549,27 @@ function Scan-Tamper([string]$label = 'SCAN') {
         foreach ($f in ($pf | Where-Object { Test-ToolName ($_.Name -replace '(?i)\.exe-.*$', '') })) {
             Add-Finding 'CHECK' 'Software' 'Prefetch records a run of a program on the tool-name list' ("{0} last run {1:yyyy-MM-dd HH:mm:ss}" -f $f.Name, $f.LastWriteTime) $f.LastWriteTime
         }
+        foreach ($f in ($pf | Where-Object { ($_.Name -replace '(?i)\.exe-[0-9a-f]{8}\.pf$', '') -match $global:CleanerRx })) {
+            $ct = Get-CleanerTitle $f.LastWriteTime $global:SessionStart
+            if ($ct) { Add-Finding 'CHECK' $(if ($ct -like '*while the check was running') { 'Tampering evidence' } else { 'Software' }) $ct ("Prefetch: {0} last run {1:yyyy-MM-dd HH:mm:ss}" -f $f.Name, $f.LastWriteTime) $f.LastWriteTime }
+        }
     } catch {
         Add-StepLimit 'access' ('the Prefetch folder could not be read: ' + $_.Exception.Message)
         Add-Finding 'CHECK' 'Evidence sources' 'The Prefetch folder could not be read' ('{0}: {1}' -f $pfDir, $_.Exception.Message)
     }
     Get-LogClearFacts (Get-Date).AddDays(-14)
+    Get-LogRestartFacts (Get-Date).AddDays(-14)
     Get-TimeChangeFacts 3
     # The file-change journal (USN). Some "tweak" guides switch it off, so "off" is a missing source. Off or started again WHILE this check runs is not.
     $uj = Get-UsnState
     if ($uj.Ok) {
         if ($global:SessionUsnId -and $uj.Id -ne $global:SessionUsnId) { Add-Finding 'CHECK' 'Tampering evidence' 'The Windows file-change journal (USN) was deleted and started again while the check was running' ('journal ID at the start: {0}; now: {1}' -f $global:SessionUsnId, $uj.Id) }
+        Test-UsnJournalAge $uj.Id
     } elseif ($uj.Off) {
         if ($global:SessionUsnId) { Add-Finding 'CHECK' 'Tampering evidence' 'The Windows file-change journal (USN) was switched off while the check was running' $uj.Why }
         else { Add-Finding 'CHECK' 'Evidence sources' 'The Windows file-change journal (USN) is switched off' $uj.Why }
     } else { Add-StepLimit 'access' ('the file-change journal (USN) could not be checked: ' + $uj.Why) }
+    Test-EventLogAlive
     try {
         # what Windows really started with this time (the same words in every language) ...
         $opt = [string](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control' -ErrorAction Stop).SystemStartOptions
@@ -1605,7 +1694,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2014,7 +2103,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2163,7 +2252,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2254,7 +2343,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2478,7 +2567,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2738,7 +2827,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.9";
+    public const string Build = "V12.3.10";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -2934,6 +3023,7 @@ function FInit {
     if ($global:FCtx.ToolStrongRx) { $global:ToolStrongRx = [string]$global:FCtx.ToolStrongRx }
     if ($global:FCtx.DevToolRx) { $global:DevToolRx = [string]$global:FCtx.DevToolRx }
     if ($global:FCtx.MacroRx) { $global:MacroRx = [string]$global:FCtx.MacroRx }
+    if ($global:FCtx.CleanerRx) { $global:CleanerRx = [string]$global:FCtx.CleanerRx }
     if ($global:FCtx.FlagPrefixRx) { $global:FFlagPrefixRx = [string]$global:FCtx.FlagPrefixRx; $global:RobloxAllowedFlags = @($global:FCtx.AllowedFlags) }
     $global:FVulnDrivers = @(@($global:FCtx.AbusedDrivers) + @($global:FCtx.ExtraVuln) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
     $global:FToolDrivers = @($global:FCtx.ToolDrivers | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
@@ -3210,7 +3300,7 @@ function FAnalyzeExec($recs, $lookbackDays) {
         if ($r.Source -in @('BAM', 'UserAssist', 'PCA')) { $g.Ran = $true; if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time } }
         if ($r.Detail -and $g.Details.Count -lt 3) { $g.Details += $r.Detail }
     }
-    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $sigChecks = 0; $hashes = 0
+    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $cleaners = @(); $sigChecks = 0; $hashes = 0
     foreach ($g in $groups.Values) {
         $p = $g.Path; $base = FBase $p
         $away = ($p -match '^\\Device\\HarddiskVolume\d+\\')      # a drive that has no letter now, for example a USB stick that was pulled out
@@ -3229,12 +3319,17 @@ function FAnalyzeExec($recs, $lookbackDays) {
         if ($tm -eq 'cheat') { FCheck 'Software' $(if ($g.Ran) { 'Execution history names a program on the cheat/injector/debugger tool-name list' } else { 'A list kept by Windows names a file on the cheat/injector/debugger tool-name list (the list does not prove that it ran)' }) $facts $when }
         elseif ($tm -eq 'dev') { if (-not $g.Ran -or $recent -or -not $when) { FCheck 'Software' 'Execution history names a debugger or network viewer (developers use these too)' $facts $when } }
         elseif ($tm -eq 'weak') { FCheck 'Software' 'Execution history names a program with an ordinary word as its name that some cheat programs also use (weak match; its file is missing or in a user folder)' $facts $when }
+        if ($g.Ran -and $global:CleanerRx -and $base -match $global:CleanerRx) { $ct = Get-CleanerTitle $when $global:FCtx.SessionStart; if ($ct) { $cleaners += [PSCustomObject]@{ Time = $when; Title = $ct; Text = $facts } } }
         if ($g.Ran -and $away -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $lost += [PSCustomObject]@{ Time = $when; Text = $facts } }
         if ($g.Ran -and -not $exists -and -not $away -and $isUser -and -not (FIsInstallerNoise $p) -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $gone += [PSCustomObject]@{ Time = $when; Text = $facts } }
         if ($g.Ran -and $exists -and $isUser -and $recent -and $p -match '(?i)\.(exe|scr)$' -and -not (FIsInstallerNoise $p)) {
             $userRecent += [PSCustomObject]@{ Time = $when; Text = $facts + ' | signature: ' + $sigTxt }
             if ((FBad $sig) -or ($sig -and $sig.Self)) { $unsigned += [PSCustomObject]@{ Time = $when; Path = $p; Sig = $sig; Facts = $facts } }
         }
+    }
+    foreach ($grp in @($cleaners | Group-Object Title)) {
+        $top = @($grp.Group | Sort-Object Time -Descending | Select-Object -First 10)
+        FCheck $(if ($grp.Name -like '*while the check was running') { 'Tampering evidence' } else { 'Software' }) $grp.Name ("{0} record(s) in the execution history. Newest: {1}" -f $grp.Count, (($top | ForEach-Object { $_.Text }) -join ' ;; ')) $top[0].Time
     }
     foreach ($u in @($unsigned | Sort-Object Time -Descending | Select-Object -First 15)) {
         $sha = if ($hashes -lt 15) { $hashes++; FSha $u.Path } else { 'not hashed' }
@@ -4779,6 +4874,56 @@ function FShellItemNames([byte[]]$b) {
     }
     return @($o.Values)
 }
+# Text typed into the File Explorer search box, files picked in Open and Save windows (and the program that showed the window), and the
+# recently opened files list. Windows keeps all of them after the files are deleted.
+function FTermSays([string]$t) {
+    if ((FNameSays $t) -eq 'cheat') { return $true }
+    foreach ($w in @($t -split '[^A-Za-z0-9_\-]+' | Where-Object { $_.Length -ge 3 })) { if ((FToolName $w) -eq 'cheat') { return $true } }
+    return $false
+}
+function FUtf16First([byte[]]$b) {
+    $t = [Text.Encoding]::Unicode.GetString($b, 0, $b.Length - ($b.Length % 2)); $z = $t.IndexOf([char]0)
+    if ($z -ge 0) { $t = $t.Substring(0, $z) }
+    return $t.Trim()
+}
+function FMruOpen([string]$p) { return [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($p) }
+function FScanUserMru {
+    $ex = 'Software\Microsoft\Windows\CurrentVersion\Explorer'
+    $hits = @{ Search = @{}; Dialog = @{}; Program = @{}; Recent = @{} }; $n = 0; $budget = 5000
+    $read = {
+        param($sub, $kind, [bool]$deep)
+        $k = $null; try { $k = FMruOpen "$ex\$sub" } catch {}
+        if (-not $k) { return }
+        $keys = @($k)
+        try {
+            if ($deep) { foreach ($sn in $k.GetSubKeyNames()) { $c = $k.OpenSubKey($sn); if ($c) { $keys += $c } } }
+            foreach ($kk in $keys) {
+                foreach ($vn in $kk.GetValueNames()) {
+                    if ($vn -notmatch '^\d+$' -or $script:FMruLeft -le 0) { continue }
+                    $b = $kk.GetValue($vn) -as [byte[]]; if (-not $b -or $b.Length -lt 4) { continue }
+                    $script:FMruLeft--; $script:FMruCount++
+                    $first = FUtf16First $b
+                    if ($kind -eq 'Search') { if ($first -and (FTermSays $first)) { $hits.Search[$first.ToLower()] = $first }; continue }
+                    if ($kind -eq 'Dialog' -and $sub -like '*LastVisited*' -and $first -and (FNameSays $first) -eq 'cheat') { $hits.Program[$first.ToLower()] = $first }
+                    foreach ($nm in (FShellItemNames $b)) { if (($sub -notlike "*LastVisited*" -or $nm -ne $first) -and (FNameSays $nm) -eq 'cheat') { $hits[$kind][$nm.ToLower()] = $nm } }
+                }
+            }
+        } finally { foreach ($kk in $keys) { try { $kk.Close() } catch {} } }
+    }
+    $script:FMruLeft = $budget; $script:FMruCount = 0
+    & $read 'WordWheelQuery' 'Search' $false
+    & $read 'ComDlg32\OpenSavePidlMRU' 'Dialog' $true
+    & $read 'ComDlg32\LastVisitedPidlMRU' 'Dialog' $false
+    & $read 'RecentDocs' 'Recent' $true
+    $n = $script:FMruCount
+    if ($script:FMruLeft -le 0) { FPartial ('Search box, Open/Save windows and recent files: only the first {0} entries were read.' -f $budget) }
+    $say = { param($h) "{0} name(s): {1}" -f $h.Count, ((@($h.Values | Sort-Object | Select-Object -First 15)) -join ', ') }
+    if ($hits.Search.Count -gt 0) { FCheck 'Software' 'Text typed into the File Explorer search box names a cheat, executor or injector' (& $say $hits.Search) }
+    if ($hits.Program.Count -gt 0) { FCheck 'Software' 'A program with a name on the cheat/injector tool-name list showed an Open or Save window' (& $say $hits.Program) }
+    if ($hits.Dialog.Count -gt 0) { FCheck 'Software' 'A file or folder picked in an Open or Save window has a name on the cheat/injector tool-name list' (& $say $hits.Dialog) }
+    if ($hits.Recent.Count -gt 0) { FCheck 'Software' 'The recently opened files list (RecentDocs) has a name on the cheat/injector tool-name list (the file may be deleted now)' (& $say $hits.Recent) }
+    FNote ("Search box, Open/Save windows and recently opened files: {0} entries read." -f $n)
+}
 # Folders opened in File Explorer. Windows remembers their names (ShellBags) even after the folder was deleted.
 function FScanShellBags {
     $root = $null; try { $root = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU') } catch {}
@@ -4972,7 +5117,7 @@ function FRun([string]$which) {
     $steps = @()
     if ($which -eq 'artifacts') { $steps = @('FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') }
     elseif ($which -eq 'roblox') { $steps = @('FScanRobloxInstall') }
-    elseif ($which -eq 'origins') { $steps = @('FScanOriginFiles', 'FScanRecentLinks', 'FScanRecycleBin', 'FScanBrowserHistory', 'FScanShellBags', 'FScanRenamedFiles', 'FScanHwid', 'FScanInputHardware') }
+    elseif ($which -eq 'origins') { $steps = @('FScanOriginFiles', 'FScanRecentLinks', 'FScanRecycleBin', 'FScanBrowserHistory', 'FScanShellBags', 'FScanUserMru', 'FScanRenamedFiles', 'FScanHwid', 'FScanInputHardware') }
     elseif ($which -eq 'sampler') { $steps = @('FRunSampler') }
     $global:FHoldForRoblox = ($which -ne 'sampler'); $global:FHeldSeconds = 0.0; $global:FYieldChecked = $null; $global:FHeldInMatch = $false
     foreach ($s in $steps) {
@@ -5198,7 +5343,7 @@ function Test-RemovableRuns {
 }
 
 # Small functions of this script that the background scans use too. A background scan starts empty, so their text is sent along.
-$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory')
+$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory', 'Get-CleanerTitle')
 function Get-SharedFunctionText { return ((@($global:SharedFunctions | ForEach-Object { 'function ' + $_ + ' {' + (Get-Item ('Function:\' + $_) -ErrorAction Stop).Definition + '}' }) -join "`r`n") + "`r`n") }
 function Start-BgForensic([string]$name, [string]$entry) {
     if (-not $global:EnableForensics -or -not $global:FullChecks) { return }
@@ -5207,7 +5352,7 @@ function Start-BgForensic([string]$name, [string]$entry) {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         if ($null -eq $global:BgSigCache) { $global:BgSigCache = [hashtable]::Synchronized(@{}) }   # one list of signature answers for all background scans
         $ctx = @{
-            ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; DevToolRx = $global:DevToolRx; MacroRx = $global:MacroRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes
+            ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; DevToolRx = $global:DevToolRx; MacroRx = $global:MacroRx; CleanerRx = $global:CleanerRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes
             AbusedDrivers = @($global:AbusedDrivers); ToolDrivers = @(Get-ExplainedDrivers (Get-SoftwareText)); ExtraVuln = @($global:ExtraVuln)
             UserFolders = @(Get-UserFolders); RobloxFolders = @(Get-RobloxInstallFolders); SigCache = $global:BgSigCache; Sync = $global:SamplerCtx; ScanMode = (Get-EffectiveScanMode)
             FlagPrefixRx = $global:FFlagPrefixRx; AllowedFlags = @($global:RobloxAllowedFlags)
@@ -6751,6 +6896,12 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
+    @{ Rx = 'Software \|[^|]*cleaning tool that erases Windows records ran in the 24 hours'; Cat = 'Cleaning tools'; Pri = 2; Meaning = 'CCleaner, BleachBit, PrivaZer, USBOblivion or a similar tool ran in the day before the check. These tools delete the Windows records this check reads (program history, recent files, USB history, logs). Many people run them to free disk space, so this is not proof.'; Look = 'Ask the player why it ran, and look at whether other records (Prefetch, recent files, event logs) are missing.' }
+    @{ Rx = 'Software \|[^|]*cleaning tool that erases Windows records ran in the 7 days'; Cat = 'Cleaning tools'; Pri = 3; Meaning = 'A cleaning tool such as CCleaner or BleachBit ran in the week before the check. It deletes some of the records this check reads. Many people run it regularly.'; Look = 'Only matters together with other findings, for example missing records.' }
+    @{ Rx = 'Tampering evidence \|[^|]*Event Log service was started again without'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The Windows Event Log service started at a time when Windows itself did not start. It was stopped and started by hand, or it crashed and Windows restarted it. While it is stopped, nothing is written to any event log.'; Look = 'Compare the time in the detail line with the session and with the other findings.' }
+    @{ Rx = 'Tampering evidence \|[^|]*journal \(USN\) was deleted and created again in the 30 days'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The file-change journal is much younger than the Windows installation, so it was deleted and created again. Deleting it erases the record of files that were created, renamed and deleted. Some "tweak" scripts and disk tools do this too.'; Look = 'Check the date in the detail line; a date just before the session matters most.' }
+    @{ Rx = 'Tampering evidence \|[^|]*did not write a test entry to its event log'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The check started a tiny PowerShell, which Windows always writes to its event log, and the entry never appeared. Event logging may be frozen (a known trick that pauses the logging service). A badly damaged Windows can also do this.'; Look = 'Treat the event-log findings of this run as unreliable and rely on the video and the other sources.' }
+    @{ Rx = 'Software \|[^|]*(File Explorer search box|Open or Save window|recently opened files list \(RecentDocs\))'; Cat = 'Recent files'; Pri = 2; Meaning = 'Windows remembers what was typed into the File Explorer search box, which files were picked in Open and Save windows (and by which program), and which files were opened recently. It keeps these after the files are deleted. One of them has the name of a cheat, executor or injector.'; Look = 'Ask the player about the name in the detail line; a search alone is weaker than a file that was opened.' }
     @{ Rx = 'Overlay \|[^|]*hidden from screen recording[^|]*no verified identity'; Cat = 'Hidden from recording'; Pri = 1; Meaning = 'A window asked Windows to keep it out of screenshots and recordings, and nobody signed its program. Cheat menus do this so that the recording does not show them.'; Look = 'Compare the time with the recording: something on screen that the recording does not show. Check the program in the detail line.' }
     @{ Rx = 'Overlay \|[^|]*hidden from screen recording'; Cat = 'Hidden from recording'; Pri = 2; Meaning = 'A window of a signed program asked Windows to keep it out of screenshots and recordings. OBS (its own window), Zoom and password managers do this; cheat menus do it too.'; Look = 'Is the program in the detail line one the player was allowed to run?' }
     @{ Rx = 'Software \|[^|]*kept listing the running programs'; Cat = 'Process-list watching'; Pri = 2; Meaning = 'A program kept asking Windows which programs are running, every few seconds. Cheat helpers do this so that they can hide the moment a checker opens; some launchers and monitoring tools do it too.'; Look = 'Check the program named in the detail line and what it was for.' }
@@ -8375,7 +8526,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.9'
+$global:ToolVersion = 'V12.3.10'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -18999,7 +19150,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.9 build 2026-12-24e'
+$global:BuildStamp = '12.3.10 build 2026-12-24f'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

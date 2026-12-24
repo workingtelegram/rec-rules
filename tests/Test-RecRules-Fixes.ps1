@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.9).
+﻿# Regression tests for the REC Rules script (V12.3.10).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -1252,7 +1252,7 @@ T static session 'every command the script calls is on the protected list' {
 T static session 'the player''s window is put back in every way a run can end' { @([regex]::Matches($source, '(?m)^\s+Restore-PlayerWindow\s*$')).Count -ge 3 -and $source -match '(?s)\} finally \{.{0,6000}Restore-PlayerWindow' }
 
 # ===================== the background scans (their library is loaded the way a background window loads it) =====================
-foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions', '$global:FFlagPrefixRx', '$global:RobloxAllowedFlags') { Import-Assignment $n }
+foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:CleanerRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions', '$global:FFlagPrefixRx', '$global:RobloxAllowedFlags') { Import-Assignment $n }
 $lib = [scriptblock]::Create($libText)      # inside a test: . $lib, then New-LibContext, then stand-ins for single functions
 function New-LibContext([hashtable]$More = @{}) {
     $global:FBag = New-Object System.Collections.ArrayList; $global:FSeen = @{}; $global:FSigCache = @{}; $global:FPkgRoots = $null; $global:FUserFileList = $null; $global:FWinOwned = @{}; $global:FHeldSeconds = 0.0; $global:FHoldForRoblox = $false
@@ -2346,6 +2346,76 @@ T executed screen 'codes on camera are 16 characters in groups of 4, and the scr
     $c = Format-ShortCode ('ab' * 32); $e = $source.Substring($source.IndexOf('SHOW THESE CODES ON CAMERA')); $e = $e.Substring(0, $e.IndexOf('Read-Host'))
     $c -eq 'ABAB-ABAB-ABAB-ABAB' -and (Format-ShortCode 'short') -eq 'short' -and $e -match 'RUN CODE' -and $e -match 'START CODE' -and $e -match 'END CODE' -and $e -notmatch 'CUSTODY LAST HASH' -and $e -notmatch 'Seal file fingerprint' }
 T static screen 'a section title is one line' { $s0 = $source.Substring($source.IndexOf('function Section($title) {')); $s0 = $s0.Substring(0, $s0.IndexOf("`n}")); @([regex]::Matches($s0, 'Write-Host')).Count -eq 2 }
+
+# ---- V12.3.10: search and file-dialog history, logging that was switched off, cleaning tools ----
+T executed usermru 'search box text, Open/Save picks, the program behind the window and recent files with cheat names are found; ordinary ones are not' {
+    . $lib; New-LibContext
+    $root = 'Software\REC-Rules-Test-' + [guid]::NewGuid().ToString('N'); $hk = [Microsoft.Win32.Registry]::CurrentUser
+    $u = { param($t) [Text.Encoding]::Unicode.GetBytes($t + "`0") }
+    try {
+        $k = $hk.CreateSubKey("$root\WordWheelQuery"); $k.SetValue('0', [byte[]]@((& $u 'solara executor')), 'Binary'); $k.SetValue('1', [byte[]]@((& $u 'holiday photos')), 'Binary'); $k.SetValue('MRUListEx', [byte[]]@([byte[]](0, 0, 0, 0)), 'Binary'); $k.Close()
+        $k = $hk.CreateSubKey("$root\ComDlg32\OpenSavePidlMRU\lua"); $k.SetValue('0', [byte[]]@(([byte[]](20, 0, 31, 0) + (& $u 'krnl.lua'))), 'Binary'); $k.SetValue('1', [byte[]]@(([byte[]](20, 0) + (& $u 'shopping.lua'))), 'Binary'); $k.Close()
+        $k = $hk.CreateSubKey("$root\ComDlg32\LastVisitedPidlMRU"); $k.SetValue('0', [byte[]]@(((& $u 'Solara.exe') + [byte[]](20, 0, 31, 0, 9, 9))), 'Binary'); $k.SetValue('1', [byte[]]@(((& $u 'notepad.exe') + [byte[]](20, 0))), 'Binary'); $k.Close()
+        $k = $hk.CreateSubKey("$root\RecentDocs\.txt"); $k.SetValue('0', [byte[]]@(((& $u 'fluxus.txt') + [byte[]](1, 2, 3, 4))), 'Binary'); $k.SetValue('1', [byte[]]@(((& $u 'notes.txt') + [byte[]](1, 2))), 'Binary'); $k.Close()
+        Set-Item function:FMruOpen ([scriptblock]::Create("param([string]`$p) [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('$root\' + (`$p -replace '^.*\\Explorer\\', ''))"))
+        FScanUserMru
+    } finally { $hk.DeleteSubKeyTree($root, $false) }
+    $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $all = ($c | ForEach-Object { $_.Title + ' :: ' + $_.Detail }) -join "`n"
+    $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = $c[0].Area; Title = $c[0].Title; Detail = $c[0].Detail }
+    $c.Count -eq 4 -and $all -match 'search box[^\n]*solara executor' -and $all -match 'showed an Open or Save window[^\n]*Solara\.exe' -and $all -match 'picked in an Open or Save window[^\n]*krnl\.lua' -and $all -match 'RecentDocs[^\n]*fluxus' -and $all -notmatch 'holiday|shopping|notepad|notes\.txt' -and (Get-Classification $f (Get-FindingInfo $f)) -eq 'Investigative lead' }
+T executed usermru 'the search and file-dialog history is read in the background job with the other history records' { $libText.Contains("'FScanShellBags', 'FScanUserMru', 'FScanRenamedFiles'") }
+T executed cleaners 'a cleaning tool run during the session, the day before and the week before is reported at three levels; an older run is not' {
+    . $lib; New-LibContext @{ SessionStart = (Get-Date).AddMinutes(-30); CleanerRx = $global:CleanerRx }
+    $r = @([PSCustomObject]@{ Source = 'BAM'; Path = 'C:\Program Files\CCleaner\CCleaner64.exe'; Time = (Get-Date).AddMinutes(-5); Detail = '' },
+           [PSCustomObject]@{ Source = 'UserAssist'; Path = 'C:\Program Files\BleachBit\bleachbit.exe'; Time = (Get-Date).AddHours(-3); Detail = '' },
+           [PSCustomObject]@{ Source = 'PCA'; Path = 'C:\Tools\PrivaZer.exe'; Time = (Get-Date).AddDays(-3); Detail = '' },
+           [PSCustomObject]@{ Source = 'BAM'; Path = 'C:\Tools\sdelete64.exe'; Time = (Get-Date).AddDays(-20); Detail = '' },
+           [PSCustomObject]@{ Source = 'BAM'; Path = 'C:\Program Files\CCleaner\CCleanerMonitor.exe'; Time = (Get-Date).AddHours(-1); Detail = '' })
+    [void](FAnalyzeExec $r 30)
+    $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' -and $_.Title -like '*cleaning tool*' }); $lv = @{}
+    foreach ($x in $c) { $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = $x.Area; Title = $x.Title; Detail = $x.Detail }; $lv[$x.Title -replace '^.* ran ', ''] = (Get-Classification $f (Get-FindingInfo $f)) }
+    $c.Count -eq 3 -and $lv['while the check was running'] -eq 'Strong concern' -and $lv['in the 24 hours before the check'] -eq 'Investigative lead' -and $lv['in the 7 days before the check'] -eq 'Informational' -and (($c | ForEach-Object { $_.Detail }) -join ' ') -notmatch 'sdelete|Monitor' }
+T executed cleaners 'Prefetch is also searched for cleaning tools, and the cleaner list reaches the background jobs' {
+    $t = $source.Substring($source.IndexOf('function Scan-Tamper')); $t = $t.Substring(0, $t.IndexOf("`n}"))
+    $t.Contains('-match $global:CleanerRx') -and $t.Contains('Get-CleanerTitle $f.LastWriteTime $global:SessionStart') -and $source.Contains('CleanerRx = $global:CleanerRx; SessionStart') -and $libText.Contains('$global:CleanerRx = [string]$global:FCtx.CleanerRx') -and $source -match "'Get-FFlagCategory', 'Get-CleanerTitle'\)" -and ('ccleaner64' -match $global:CleanerRx) -and -not ('cleanmgr' -match $global:CleanerRx) }
+T executed logging 'a record-writing service stopped during the check is tampering; one that was already off is a missing source; no Event Log service at all is tampering' {
+    $global:SvcFake = @{ EventLog = @('Running', 2); PcaSvc = @('Running', 2); bam = @('Running', 1) }
+    function Get-ItemProperty { param($LiteralPath, $ErrorAction) $n = Split-Path -Leaf $LiteralPath; if (-not $global:SvcFake.ContainsKey($n)) { throw 'no' }; [PSCustomObject]@{ Start = $global:SvcFake[$n][1] } }
+    function Get-Service { param($Name, $ErrorAction) if (-not $global:SvcFake.ContainsKey($Name)) { throw 'no' }; [PSCustomObject]@{ Status = $global:SvcFake[$Name][0] } }
+    $global:EvidenceSvcState = $null; Test-EvidenceServices; $a = @($global:Findings).Count
+    $global:SvcFake.PcaSvc = @('Stopped', 4); Test-EvidenceServices; $b = @($global:Findings | Where-Object { $_.Title -like '*stopped while the check was running*Program Compatibility*' }).Count
+    $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:EvidenceSvcState = $null; $global:SvcFake = @{ EventLog = @('Stopped', 4); PcaSvc = @('Running', 2); bam = @('Stopped', 4) }
+    Test-EvidenceServices; $f = @($global:Findings); $cl = @($f | ForEach-Object { Get-Classification $_ (Get-FindingInfo $_) })
+    $a -eq 0 -and $b -eq 1 -and $f.Count -eq 2 -and $f[0].Area -eq 'Tampering evidence' -and $f[0].Title -like '*Event Log service is not running*' -and $f[1].Area -eq 'Evidence sources' -and $f[1].Detail -match 'start value 4' -and $cl[1] -eq 'Investigative lead' }
+T executed logging 'the Event Log service starting without a Windows start-up is a lead; one right after a start-up is not' {
+    $now = Get-Date; $ev = { param($t) [PSCustomObject]@{ TimeCreated = $t } }
+    $global:FakeStarts = @((& $ev $now.AddDays(-2)), (& $ev $now.AddDays(-1)), (& $ev $now.AddDays(-13.99))); $global:FakeBoots = @((& $ev $now.AddDays(-2).AddSeconds(-40)))
+    function Read-Events { param($Filter, $Max, $What, [switch]$Optional) if ($Filter.Id -eq 6005) { $global:FakeStarts } else { $global:FakeBoots } }
+    function Get-WinEvent { [PSCustomObject]@{ TimeCreated = $now.AddDays(-14) } }
+    Get-LogRestartFacts $now.AddDays(-14); $f = @($global:Findings)
+    $f.Count -eq 1 -and $f[0].Detail -match ('^at ' + [regex]::Escape($now.AddDays(-1).ToString('yyyy-MM-dd HH:mm:ss'))) -and (Get-Classification $f[0] (Get-FindingInfo $f[0])) -eq 'Investigative lead' }
+T executed logging 'a file-change journal much younger than Windows is a lead; an old one, one made with Windows, or an unreadable ID is not' {
+    $global:FakeInstall = (Get-Date).AddYears(-1); function Get-CimInstance { [PSCustomObject]@{ InstallDate = $global:FakeInstall } }
+    $global:SessionStart = (Get-Date).AddMinutes(-10); $id = { param($d) '0x{0:x16}' -f $d.ToFileTime() }
+    Test-UsnJournalAge (& $id (Get-Date).AddDays(-2)); $a = @($global:Findings).Count
+    Test-UsnJournalAge (& $id (Get-Date).AddDays(-60)); Test-UsnJournalAge 'garbage'; Test-UsnJournalAge (& $id (Get-Date).AddMinutes(-2)); $b = @($global:Findings).Count
+    $global:FakeInstall = (Get-Date).AddDays(-2.5); Test-UsnJournalAge (& $id (Get-Date).AddDays(-2.2)); $c = @($global:Findings).Count
+    $a -eq 1 -and $b -eq 1 -and $c -eq 1 -and (Get-Classification $global:Findings[0] (Get-FindingInfo $global:Findings[0])) -eq 'Investigative lead' }
+T executed logging 'the live event-log test passes when the entry appears, flags a frozen log, and calls a full or switched-off log a missing source' {
+    function Start-Process { param($FilePath, $ArgumentList, $WindowStyle, [switch]$PassThru, $ErrorAction) $global:LastArgs = [string]$ArgumentList; [PSCustomObject]@{} | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $true } -PassThru }
+    function Start-Sleep {}
+    function Get-WinEvent { param($ListLog, $FilterHashtable, $MaxEvents, $ErrorAction) if ($ListLog) { return $global:FakeLog }; if ($global:LogWorks) { [PSCustomObject]@{} | Add-Member -MemberType ScriptMethod -Name ToXml -Value { '<x>' + $global:LastArgs + '</x>' } -PassThru } }
+    $global:FakeLog = [PSCustomObject]@{ IsEnabled = $true; LogMode = 'Circular'; RecordCount = 10; FileSize = 1000; MaximumSizeInBytes = 15MB }
+    $global:LogWorks = $true; Test-EventLogAlive 0; $a = @($global:Findings).Count; $ok1 = $global:LastArgs -match 'REC Rules log test [0-9a-f]{12}'
+    $global:LogWorks = $false; Test-EventLogAlive 0; $f = @($global:Findings); $b = ($f.Count -eq 1 -and $f[0].Area -eq 'Tampering evidence' -and (Get-Classification $f[0] (Get-FindingInfo $f[0])) -eq 'Investigative lead')
+    $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:FakeLog = [PSCustomObject]@{ IsEnabled = $true; LogMode = 'Retain'; RecordCount = 10; FileSize = 15MB; MaximumSizeInBytes = 15MB }
+    Test-EventLogAlive 0; $c = (@($global:Findings).Count -eq 1 -and $global:Findings[0].Area -eq 'Evidence sources')
+    $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:FakeLog = [PSCustomObject]@{ IsEnabled = $false; LogMode = 'Circular'; RecordCount = 0; FileSize = 0; MaximumSizeInBytes = 15MB }
+    Test-EventLogAlive 0; $d = (@($global:Findings).Count -eq 1 -and $global:Findings[0].Title -like '*switched off*')
+    $a -eq 0 -and $ok1 -and $b -and $c -and $d }
+T executed logging 'the tamper scan runs the service, restart, journal and live log checks' {
+    $t = $source.Substring($source.IndexOf('function Scan-Tamper')); $t = $t.Substring(0, $t.IndexOf("`n}"))
+    $t.Contains('Test-EvidenceServices') -and $t.Contains('Get-LogRestartFacts (Get-Date).AddDays(-14)') -and $t.Contains('Test-UsnJournalAge $uj.Id') -and $t.Contains('Test-EventLogAlive') }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

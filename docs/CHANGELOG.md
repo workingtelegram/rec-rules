@@ -1,3 +1,15 @@
+# REC Rules V12.3.10: three more checks found by comparing with other screenshare tools (build 2026-12-24f)
+
+Tests: 555 of 555 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (9 new). Practice runs of all three tiers went through to the ZIP. The new checks were also run on the test PC's real records: no false alarms. Nothing changes on the player's screen, and no step is added. **Not run yet: this version as Administrator.**
+
+- Search and file-dialog history. Windows remembers what was typed into the File Explorer search box, which files were picked in Open and Save windows (and by which program), and the recently opened files list, even after the files are deleted. A cheat, executor or injector name in any of them is a lead. Read in the background in about a second.
+- Records that were switched off or wiped:
+  - The services that write the records (Event Log, the Windows 11 launch list, BAM). Already off is a missing source, as before for Prefetch. Stopped while the check runs is tampering. No Event Log service at all is tampering.
+  - The Event Log service starting again without Windows starting (stopped by hand, or crashed). A lead.
+  - A file-change journal (USN) much younger than the Windows installation, so it was deleted and created again in the last 30 days. A lead. Deleted during the check was already reported.
+  - A live test of the event log: the check starts a tiny PowerShell, which Windows always writes to its log. If the entry never appears, event logging may be frozen (a known trick that pauses it without stopping the service). A lead. A full log that keeps its old records is a missing source instead. About a third of a second.
+- Cleaning tools (CCleaner, BleachBit, PrivaZer, USBOblivion, SDelete and similar) found in Prefetch or the program history. Run during the check: tampering. In the day before: a lead. In the week before: a note. Many people run them to free space, so a run alone is never proof.
+
 # REC Rules V12.3.9: four new checks and a calmer screen (build 2026-12-24e)
 
 Tests: 546 of 546 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (16 new). Practice runs of all three tiers went through to the ZIP. **Not run yet: this version as Administrator.**
