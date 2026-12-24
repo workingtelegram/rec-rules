@@ -14,4 +14,9 @@ REC RULES - HOW TO RUN IT
 6. After your match, keep Roblox open and type DONE.
 7. Send the AC-FINDINGS zip from your Desktop to staff.
 
+L2 and L3 also close your browser. That is normal.
+  L2: you can open it again when the window says so.
+  L3: keep it closed until your match is over.
+  Press Ctrl + Shift + T in your browser to get your tabs back.
+
 Save your work before L2 or L3. To quit early, type STOP.

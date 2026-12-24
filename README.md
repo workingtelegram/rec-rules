@@ -1,9 +1,9 @@
-# REC Rules V12.3.7
+# REC Rules V12.3.8
 
 Checks a player's PC before and after a competitive Roblox match, and makes one ZIP with the results for staff.
 
 > **Private.** Do not share this repo. Players only get the player ZIP.
-> **Still being tested.** L2 and L3 have not had a full real run yet, so do not judge real matches with them. See [docs/TESTING.md](docs/TESTING.md).
+> **Still being tested.** L2 has had one short real run and L3 none, so do not judge real matches with them. See [docs/TESTING.md](docs/TESTING.md).
 
 ## The three levels
 
@@ -29,6 +29,8 @@ Checks a player's PC before and after a competitive Roblox match, and makes one 
 4. Do what the window says. After the match, type `DONE`.
 5. Send the **AC-FINDINGS** zip to staff.
 
+**"It closed my browser!"** L2 and L3 do that on purpose, so nothing can hide in it. In L2 you can open it again when the window says so. In L3 it stays closed until the match is over. **Ctrl + Shift + T** brings the tabs back.
+
 ## For staff: read the result
 
 Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`. The result is on the first line.
@@ -42,14 +44,14 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 
 **Was the script changed?** `00_MANIFEST.json` in the ZIP shows the SHA-256 of the script that ran. It must be:
 
-`7486597B7CD0F1C216B76337253A33DED4371B36B322712BBE435CF9620965E8`
+`9D15D4C0ECFB706716FA5AC122C38A11EBB6E794E628DC959E2884F863118E48`
 
 ## What is in here
 
 | File | What it is |
 |---|---|
 | `L1.cmd`, `L2.cmd`, `L3.cmd` | Double-click to start |
-| `recrules_v12.3.7.ps1` | The script |
+| `recrules_v12.3.8.ps1` | The script |
 | `START-HERE.txt` | Short guide inside the player ZIP |
 | `discord/` | Ready-made messages for players |
 | `docs/` | Testing guide, list of changes, test results |

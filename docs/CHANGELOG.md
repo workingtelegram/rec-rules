@@ -1,3 +1,16 @@
+# REC Rules V12.3.8: clear words about the browser, fewer false alarms (build 2026-12-24d)
+
+Tests: 530 of 530 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (12 new). **Not run yet: this version as Administrator, and Tier 3 as Administrator.**
+
+- L2 and L3 say before the start that the browser closes too, and how to get the tabs back. L2 says when it can be opened again; L3 says to keep it closed until the match is over. The Discord messages and guides say the same.
+- The player is no longer asked to close or explain background services, or to close a browser that L2 allows. Services are listed on a line of their own. Staff still get every one in the report.
+- A program that ended by itself while it was being closed is no longer shown as "could not be closed".
+
+False alarms from the first real Tier 2 run as Administrator (V12.3.6). The real case next to each one is still flagged, and has a test:
+- Roblox's own copies of Windows files in memory, and Roblox running from a mapped copy of its own signed file, were shown as two strong concerns. They are now background information, but only when the address, build stamp, size and signature all fit. In that run 4 of the 7 addresses were in the report, and all 4 were Windows files; the other 3 were not recorded. A copy that does not fit stays a strong concern, and the report now names up to 6 of them.
+- The OneDrive helper that Windows starts by itself, Microsoft download jobs without a command, signed programs in AppData\Roaming (Zoom), and one file with two names inside the same installed program folder are no longer flagged.
+- A program that started after the clean-up but before the match is now described that way, not as "during the match".
+
 # REC Rules V12.3.7: one double-click per level (build 2026-12-24c)
 
 - `L1.cmd`, `L2.cmd` and `L3.cmd` start the script as Administrator with the level already chosen. Started without them, the script asks for the tier as before.

@@ -1,5 +1,6 @@
 ## REC Rules L2: the full check
 **Deletes Roblox and installs it again. Roblox Studio is deleted too.** Closes almost every other app, so save your work first.
+**Your browser closes too. You can open it again when the window says so** (Ctrl + Shift + T brings your tabs back).
 
 **Download:** PASTE-DOWNLOAD-LINK-HERE
 

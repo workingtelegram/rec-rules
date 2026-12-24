@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.7).
+﻿# Regression tests for the REC Rules script (V12.3.8).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -1189,10 +1189,14 @@ try {
     'hooks=' + ([RecIntegrity]::Hooks($p.Id, [string[]]('ntdll.dll!NtOpenProcess', 'user32.dll!GetAsyncKeyState'), $names, $bases) -join ';')
     foreach ($l in [RecIntegrity]::CodeDigests($p.Id, [string[]]('ntdll.dll', 'user32.dll'), $names, $bases, $sizes)) { $f = $l.Split('|'); 'digest=' + $f[1] + ',' + ($f[2] -eq $f[3]) }
     'regions=' + [RecIntegrity]::Regions($p.Id)[0]
+    # a program file placed in private memory by hand, the way a hidden program is: it has to be found, with the stamp and size of the file it came from
+    Add-HelperType 'using System; using System.Runtime.InteropServices; public static class TestVa { [DllImport("kernel32.dll")] public static extern IntPtr VirtualAlloc(IntPtr a, IntPtr n, uint t, uint p); }'
+    $u = Join-Path $env:WINDIR 'System32\user32.dll'; $raw = [IO.File]::ReadAllBytes($u); $va = [TestVa]::VirtualAlloc([IntPtr]::Zero, [IntPtr]0x10000, 0x3000, 4); [Runtime.InteropServices.Marshal]::Copy($raw, 0, $va, 4096)
+    $d = [RecForensic]::DeepScan($PID, (Get-Process -Id $PID).Path).Split('|'); 'copy=' + $d.Count + ',' + $d[5] + ',' + $d[6] + ',' + (@($d[9].Split(',')) -contains ($va.ToInt64().ToString('X') + ';' + [RecForensic]::FileHeader($u))) + ',' + ([RecForensic]::FileHeader('C:\no\file.dll') -eq '')
 } finally { try { $p.Kill() } catch {} }
 '@)
         $o = @(& $realPs -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'run.ps1')) -join "`n"
-        $good = $o -match "builds=$([regex]::Escape($global:HelperBuild))(\n|$)" -and $o -notmatch 'TEMP was not put back|DIFFERS=' -and $o -match 'scan=S\|ntdll\.dll\|(\d+)\|(\d{3,})\|0\|' -and $o -match 'scan=S\|nosuchfile\.dll\|0\|0\|0\|0\|0\|1\|' -and $o -match 'hooks=S\|2\|0\|0' -and $o -match 'digest=ntdll\.dll,True' -and $o -match 'digest=user32\.dll,True' -and $o -match 'regions=S\|\d{2,}\|'
+        $good = $o -match "builds=$([regex]::Escape($global:HelperBuild))(\n|$)" -and $o -notmatch 'TEMP was not put back|DIFFERS=' -and $o -match 'scan=S\|ntdll\.dll\|(\d+)\|(\d{3,})\|0\|' -and $o -match 'scan=S\|nosuchfile\.dll\|0\|0\|0\|0\|0\|1\|' -and $o -match 'hooks=S\|2\|0\|0' -and $o -match 'digest=ntdll\.dll,True' -and $o -match 'digest=user32\.dll,True' -and $o -match 'regions=S\|\d{2,}\|' -and $o -match 'copy=10,IMAGE,MATCH,True,True'
         if ($good) { $true } else { $o } }
 }
 T executed native 'a memory or hook check that read nothing is a failed check, never a clean one' {
@@ -2205,6 +2209,72 @@ T executed starters 'a level that was passed on is used, anything else is asked 
     ($o -join ',') -eq '1,2,3,2,2,2' -and $global:Answers.Count -eq 0 }
 T executed starters 'the script can still be run as text (irm | iex) with its parameter line' { $t = $source.Substring(0, $source.IndexOf('Clear-Host')) + "'level=[' + `$StartLevel + ']'"; (Invoke-Expression ($t -replace '#Requires.*', '')) -eq 'level=[]' }
 
+
+# ---- V12.3.8: what the player reads about closed programs ----
+T executed browser 'L2 says the browser can be opened again and does not ask to close it, L3 does; services are never the player''s job' {
+    function Write-Host($Object) { $script:said += [string]$Object + "`n" }; $global:AppStateAfter = [PSCustomObject]@{ Discord = 0; Vpn = @() }; $global:AllowSystemChanges = $true; $o = @{}
+    $row = { param($n, $st, $sus = $false) [PSCustomObject]@{ Name = $n; Status = $st; Suspicious = $sus; Signed = -not $sus } }
+    $global:CloseLog = @((& $row 'chrome.exe' 'Failed to close: x'), (& $row 'XboxService.exe' 'Left running (Windows service)'))
+    try { foreach ($tier in '2', '3') { $script:said = ''; Show-ReopenWarning; $o[$tier] = $script:said }
+        $tier = '2'; $global:CloseLog = @((& $row 'chrome.exe' 'Failed to close: x' $true), (& $row 'game.exe' 'Failed to close: x')); $script:said = ''; Show-ReopenWarning; $fake = $script:said } finally { $global:CloseLog = @() }
+    $o['2'] -match 'BROWSER  \(did it close\? Open it again now' -and $o['2'] -notmatch 'still open' -and $o['3'] -match 'still open: chrome\.exe\)' -and $o['3'] -match 'Not even a browser' -and ($o['2'] + $o['3']) -notmatch 'XboxService' -and $fake -match 'still open: chrome\.exe, game\.exe' }
+T executed browser 'a program that ended by itself while it was being closed counts as closed; a service is named as left running on purpose' {
+    . $closeStubs; $script:said = ''; function Write-Host($Object) { $script:said += [string]$Object + "`n" }; function Get-ProcTable { Row 'powershell.exe' $PID 50; Row 'part.exe' 70; Row 'svc.exe' 71; Row 'stuck.exe' 72 }
+    function Get-CimInstance { [PSCustomObject]@{ ProcessId = 71; Name = 'Svc' } }; $script:asked = @{}; function taskkill { $global:LASTEXITCODE = 128; 'not found' }; function Stop-Process { throw 'cannot' }
+    function Get-Process { param($Id) $script:asked["$Id"]++; if ($Id -ne 70 -or $script:asked["$Id"] -eq 1) { [PSCustomObject]@{ Id = $Id; StartTime = $script:t0 } } }
+    Invoke-CloseNonEssential; $st = @{}; foreach ($x in $global:CloseLog) { $st[$x.Name] = $x.Status }; $global:CloseLog = @()
+    $st['part.exe'] -eq 'Closed (already exited)' -and $st['stuck.exe'] -like 'Failed*' -and $script:said -match 'on purpose \(background services, nothing for you to do\): svc\.exe' -and $script:said -match 'Could NOT be closed[^\n]*\n\s+stuck\.exe' -and $script:said -notmatch 'Could NOT[\s\S]*svc\.exe' }
+T static browser 'L2 and L3 warn about the browser before the player types YES' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $a = $m.IndexOf('Your BROWSER closes too. That is normal'); $b = $m.IndexOf('Your BROWSER closes too. Keep it closed'); $y = $m.IndexOf('Type YES to start'); $a -gt 0 -and $b -gt $a -and $y -gt $b }
+
+# ---- false alarms from the first real L2 run: each one is gone, and the real case next to it is still reported ----
+$gameStubs = {
+    $script:gsig = @{ 'C:\R\RobloxPlayerBeta.exe' = 'Roblox Corporation'; 'C:\Windows\System32\kernelbase.dll' = 'Microsoft Windows'; 'C:\Windows\System32\user32.dll' = 'Microsoft Windows' }
+    function Get-SigInfo($path) { $c = $script:gsig[[string]$path]; [PSCustomObject]@{ Status = $(if ($c) { 'Valid' } else { 'NotSigned' }); Cn = $c; Publisher = "CN=$c" } }
+    function Test-TrustedWindowsPath($p) { $p -like 'C:\Windows\System32\*' }
+    function Get-GameModuleLines { 'M|KERNELBASE.dll|7ffa7c7c0000|100|C:\Windows\System32\kernelbase.dll'; 'M|USER32.dll|7ffa7ce50000|100|C:\Windows\System32\user32.dll'; 'M|evil.dll|7ffa10000000|100|C:\Users\a\evil.dll' }
+    function Get-FileHeader($p) { if ($p -match 'kernelbase') { 'AA;1000' } elseif ($p -match 'user32') { 'BB;2000' } else { 'CC;3000' } }
+    $script:gi = { param($n, $heads, $state = 'IMAGE', $cmp = 'MATCH', $path = 'C:\R\RobloxPlayerBeta.exe') $global:Findings.Clear(); $global:FindingKeys = @{}; Report-GameImage 5 $path @('OK', '0', '0', "$n", '0x1', $state, $cmp, '0', '', $heads); @($global:Findings | ForEach-Object { $_.Title + ' ## ' + $_.Detail + ' ## ' + (Get-Classification $_ (Get-FindingInfo $_)) }) }
+}
+T executed gamecopies 'Roblox''s own copies of Windows files are background information' {
+    . $gameStubs; $a = @(& $script:gi 2 '7FFA7C7C0000;AA;1000,7FFA7CE50000;BB;2000'); $a.Count -eq 1 -and $a[0] -match 'own copies of Windows files.*kernelbase\.dll, user32\.dll ## Informational$' }
+T executed gamecopies 'a hidden program in Roblox is still a strong concern: unknown address, wrong size, not a Windows file, or more than were listed' {
+    . $gameStubs; $ok = $true
+    foreach ($h in '1234560000;AA;1000', '7FFA7C7C0000;AA;9999', '7FFA10000000;CC;3000', '') { $a = @(& $script:gi 1 $h); if ($a.Count -ne 1 -or $a[0] -notmatch 'manual-mapped.*## Strong concern$') { $ok = $false } }
+    $b = @(& $script:gi 2 '7FFA7C7C0000;AA;1000,1234560000;AA;1000'); $ok -and $b.Count -eq 2 -and @($b | Where-Object { $_ -match 'manual-mapped.*1 region\(s\) at 0x1234560000 ## Strong concern$' }).Count -eq 1 }
+T executed gamecopies 'a Windows file whose signature is not valid does not explain a copy' {
+    . $gameStubs; $script:gsig.Remove('C:\Windows\System32\kernelbase.dll'); $a = @(& $script:gi 1 '7FFA7C7C0000;AA;1000'); $a.Count -eq 1 -and $a[0] -match '## Strong concern$' }
+T executed gamecopies 'the game running from a mapped copy of its own signed file is information; private memory, another file or another signer is a strong concern' {
+    . $gameStubs; $m = 'NOT_IMAGE(type 0x40000)'; $a = @(& $script:gi 0 '' $m); $ok = $a.Count -eq 1 -and $a[0] -match 'mapped copy of its own signed file.*## Informational$'
+    foreach ($b in @(@(& $script:gi 0 '' 'NOT_IMAGE(type 0x20000)'), @(& $script:gi 0 '' $m 'NA'), @(& $script:gi 0 '' $m 'MATCH' 'C:\R\fake.exe'))) { if (@($b).Count -ne 1 -or $b -notmatch 'hollowing.*## Strong concern$') { $ok = $false } }
+    $c = @(& $script:gi 0 '' $m 'MISMATCH(x)'); $ok -and $c.Count -eq 2 -and @($c | Where-Object { $_ -match '## Strong concern$' }).Count -eq 2 }
+T executed guardlog 'the OneDrive helper that Windows starts is no flag; the same name elsewhere, or started by another program, is' {
+    function Get-ProcessAuditEvents {}; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    function Get-ProcVerdict($n, $p) { [PSCustomObject]@{ Class = $(if ($p -like 'C:\Windows\*') { 'Windows' } else { 'Signed' }); Verified = $true; Unreadable = $false; Mismatch = $false; Reason = 'r'; Location = $(if ($p -like 'C:\Windows\*') { 'Windows' } else { 'User' }); Path = $p; Signer = 'Microsoft Corporation' } }
+    $od = 'C:\Users\a\AppData\Local\Microsoft\OneDrive\26.1.2\FileCoAuth.exe'
+    Use-Guard { New-GProc 931 200 'FileCoAuth.exe' $od 1; New-GProc 932 200 'FileCoAuth.exe' 'C:\Users\a\Stuff\FileCoAuth.exe' 2; New-GProc 933 300 'FileCoAuth.exe' $od 3 } @((New-SProc 200 1 'svchost.exe' 'C:\Windows\System32\svchost.exe'), (New-SProc 300 1 'other.exe' 'C:\Users\a\other.exe'))
+    Convert-GuardLog; $d = @($global:Findings | Where-Object { $_.Title -match 'outside the Windows/Program Files' } | ForEach-Object { $_.Detail }) -join "`n"; $d -notmatch 'number 931' -and $d -match 'number 932' -and $d -match 'number 933' }
+T executed guardlog 'a program that started before the match is not said to have started during it' {
+    function Get-ProcessAuditEvents {}; function Get-ProcVerdict($n, $p) { & $script:gverdict $n $p }; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    Use-Guard { New-GProc 941 100 'early.exe' 'D:\t\early.exe' 1; New-GProc 942 100 'late.exe' 'D:\t\late.exe' 60 } @((New-SProc 100 1 'explorer.exe' 'C:\Windows\explorer.exe'))
+    $global:MatchStart = $script:gm.AddSeconds(30); Convert-GuardLog; $e = @($global:Findings | Where-Object { $_.Kind -eq 'RULE' -and $_.Detail -match 'early' }); $l = @($global:Findings | Where-Object { $_.Kind -eq 'RULE' -and $_.Detail -match 'late\.exe' })
+    $e.Count -eq 1 -and $e[0].Title -match 'before the match$' -and $l.Count -eq 1 -and $l[0].Title -match 'during the match$' }
+T executed persistence 'a Microsoft download job with an empty command is no flag; a command or an unknown address is' {
+    function Get-Item { throw (New-Object System.Management.Automation.ItemNotFoundException 'none') }; function Get-ChildItem { }
+    $script:jobs = @(@('one', 'https://g.live.com/x', ' '), @('two', 'http://a.dl.delivery.mp.microsoft.com/x', ' '), @('three', 'https://g.live.com/x', 'C:\evil.exe'), @('four', 'https://evil-live.com/x', ''), @('five', 'https://live.com.evil.net/x', ' '))
+    function Get-BitsTransfer { foreach ($j in $script:jobs) { [PSCustomObject]@{ DisplayName = $j[0]; JobState = 'Transferred'; NotifyCmdLine = $j[2]; FileList = @([PSCustomObject]@{ RemoteName = $j[1] }) } } }
+    Scan-PersistenceExtra 'x'; $d = @($global:Findings | Where-Object { $_.Title -match 'BITS' } | ForEach-Object { $_.Detail }) -join "`n"; $d -notmatch "job '(one|two)'" -and $d -match "job 'three'" -and $d -match "job 'four'" -and $d -match "job 'five'" }
+T executed startup 'a signed program in AppData\Roaming is no flag; unsigned, a script runner, Downloads and Temp still are' {
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = $(if ($p -match 'bad') { 'NotSigned' } else { 'Valid' }); Cn = 'x'; Publisher = 'x' } }
+    foreach ($n in '$global:ToolStrongRx', '$global:ToolCmdRx', '$global:MacroRx') { Import-Assignment $n }
+    $u = 'C:\Users\a\'; foreach ($p in 'AppData\Roaming\Zoom\bin\Zoom.exe', 'AppData\Roaming\x\bad.exe', 'AppData\Roaming\x\python.exe', 'Downloads\good.exe', 'AppData\Roaming\Temp\good2.exe') { Test-StartupTarget 'Scheduled task' $p ($u + $p) }
+    $d = @($global:Findings | ForEach-Object { $_.Detail }) -join "`n"; $d -notmatch 'Zoom' -and $d -match 'bad\.exe' -and $d -match 'python\.exe' -and $d -match 'Downloads' -and $d -match 'good2' }
+T executed correlation 'two names for one file in the same installed program folder are no flag; the same file in two places is' {
+    $global:EventRecords = @([PSCustomObject]@{ File = '' }); $global:ProcRows = @(); function Set-Health {}
+    $mk = { param($a, $b) [PSCustomObject]@{ Strength = 'Strong'; DifferentPaths = $true; Basis = 'same SHA-256'; Key = 'K'; Records = @($a, $b | ForEach-Object { [PSCustomObject]@{ Kind = 'Service installed'; Log = 'System'; EventId = 7045; RecordId = 1; TimeLocal = '2026-12-24 01:00:00'; Path = $_ } }) } }
+    $pf = Join-Path $env:ProgramFiles 'WindowsApps\Ms.G_1\'; $script:cc = @((& $mk ($pf + 'a.exe') ($pf + 'b.exe'))); function Get-Correlations { $script:cc }
+    Invoke-Correlation; $n1 = $global:Findings.Count; $script:cc = @((& $mk ($pf + 'a.exe') 'C:\Users\a\b.exe')); Invoke-Correlation; $n2 = $global:Findings.Count
+    $script:cc = @((& $mk 'C:\Users\a\c.exe' 'C:\Users\a\d.exe')); Invoke-Correlation; $n1 -eq 0 -and $n2 -eq 1 -and $global:Findings.Count -eq 2 }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

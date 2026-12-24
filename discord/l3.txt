@@ -1,5 +1,6 @@
 ## REC Rules L3: the strictest check
 **Deletes Roblox and installs it again. Roblox Studio is deleted too.** Closes almost every other app, so save your work first.
+**Your browser closes too. Keep it closed until your match is over** (Ctrl + Shift + T brings your tabs back).
 
 **Download:** PASTE-DOWNLOAD-LINK-HERE
 

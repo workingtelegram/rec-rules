@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.7'
+$global:HelperBuild = 'V12.3.8'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -259,7 +259,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1158,6 +1158,8 @@ function Test-StartupTarget([string]$what, [string]$where, [string]$line) {
     if (Test-MacroName $b) { Add-Finding 'CHECK' 'Startup' "$what is hotkey/macro-capable software" $where; return }
     if (-not $exe -or $exe -notmatch '^[A-Za-z]:\\') { return }
     if (Test-ProtectedLocation (Get-LocationClass $exe)) { return }
+    # a signed program in AppData\Roaming (Zoom, Spotify) is treated like one in AppData\Local; one that runs scripts is not
+    if ($exe -match '(?i)^[a-z]:\\users\\[^\\]+\\appdata\\roaming\\' -and $exe -notmatch '(?i)\\temp\\' -and $b -notmatch '(?i)^(python|pythonw|node|java|javaw|dotnet|ruby|php|deno|bun|cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32)\d*$' -and (Get-SigInfo $exe).Status -eq 'Valid') { return }
     if (Test-UserWritablePath $exe) { Add-Finding 'CHECK' 'Startup' "$what points into a Temp/Downloads/Desktop/Documents/Roaming folder" $where; return }
     if (-not (Test-Path -LiteralPath $exe)) { return }   # left over from a program that was removed: it starts nothing
     $sg = Get-SigInfo $exe
@@ -1588,7 +1590,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -1767,14 +1769,21 @@ public static class RecForensic
         return true;
     }
 
-    static bool LooksLikePe(byte[] b, int n)
+    // "stamp;size" of a program file on disk, or "" when it cannot be read
+    public static string FileHeader(string path)
     {
-        uint s, z;
-        return ParsePe(b, n, out s, out z);
+        try
+        {
+            byte[] b = new byte[0x1000]; int n; uint s, z;
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { n = fs.Read(b, 0, b.Length); }
+            return ParsePe(b, n, out s, out z) ? s.ToString("X") + ";" + z.ToString("X") : "";
+        }
+        catch (Exception) { return ""; }
     }
 
     // ------------------------------------------------------------------
-    // Returns "OK|privRwx|privRwxMB|mzPrivate|mzAddresses|imageState|diskCompare|mzRunnable|mzRunnableAddresses" or "BLOCKED|code".
+    // Returns "OK|privRwx|privRwxMB|mzPrivate|mzAddresses|imageState|diskCompare|mzRunnable|mzRunnableAddresses|mzHeaders" or "BLOCKED|code".
+    //   mzHeaders  : address;stamp;size of up to 64 of the private regions, so that a copy of a Windows file can be told from anything else
     //   mzRunnable : those of them that hold code Windows would run. The others are program files kept as plain data (installers and .NET programs do that).
     //   mzPrivate  : private (not file-backed) regions that START with a full PE header
     //   imageState : IMAGE / NOT_IMAGE(type) / UNKNOWN  (is the main program image file-backed?)
@@ -1837,7 +1846,7 @@ public static class RecForensic
             }
 
             long addr = 0; int rwx = 0; long rwxBytes = 0; int mz = 0; int mzRun = 0; long mzBase = 0; bool mzRunSeen = false;
-            List<string> mzAddr = new List<string>(); List<string> mzRunAddr = new List<string>();
+            List<string> mzAddr = new List<string>(); List<string> mzRunAddr = new List<string>(); List<string> mzHead = new List<string>(); uint hs, hz;
             MBI64 mbi;
             byte[] page = new byte[0x1000];
             while (addr < 0x7FFFFFFEFFFFL)
@@ -1850,10 +1859,11 @@ public static class RecForensic
                     if (mbi.BaseAddress == mbi.AllocationBase && size >= 0x1000 && (mbi.Protect & 0x101) == 0)   // not NOACCESS / GUARD
                     {
                         IntPtr rd2;
-                        if (ReadProcessMemory(h, mbi.BaseAddress, page, (IntPtr)page.Length, out rd2) && LooksLikePe(page, (int)rd2.ToInt64()))
+                        if (ReadProcessMemory(h, mbi.BaseAddress, page, (IntPtr)page.Length, out rd2) && ParsePe(page, (int)rd2.ToInt64(), out hs, out hz))
                         {
                             mz++; mzBase = mbi.AllocationBase.ToInt64(); mzRunSeen = false;
                             if (mzAddr.Count < 4) mzAddr.Add("0x" + mbi.BaseAddress.ToInt64().ToString("X"));
+                            if (mzHead.Count < 64) mzHead.Add(mbi.BaseAddress.ToInt64().ToString("X") + ";" + hs.ToString("X") + ";" + hz.ToString("X"));
                         }
                     }
                     uint pb = mbi.Protect & 0xFF;
@@ -1867,7 +1877,7 @@ public static class RecForensic
                 if (next <= addr) break;
                 addr = next;
             }
-            return "OK|" + rwx + "|" + Math.Round(rwxBytes / 1048576.0, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + mz + "|" + string.Join(",", mzAddr.ToArray()) + "|" + imageState + "|" + diskCmp + "|" + mzRun + "|" + string.Join(",", mzRunAddr.ToArray());
+            return "OK|" + rwx + "|" + Math.Round(rwxBytes / 1048576.0, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + mz + "|" + string.Join(",", mzAddr.ToArray()) + "|" + imageState + "|" + diskCmp + "|" + mzRun + "|" + string.Join(",", mzRunAddr.ToArray()) + "|" + string.Join(",", mzHead.ToArray());
         }
         catch (Exception ex) { return "ERR|" + ex.Message; }
         finally { CloseHandle(h); }
@@ -1924,7 +1934,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2073,7 +2083,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2164,7 +2174,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2388,7 +2398,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2648,7 +2658,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.7";
+    public const string Build = "V12.3.8";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -5178,6 +5188,41 @@ function Scan-RobloxMemDeep([int]$procId, [string]$label) {
     }
 }
 
+# Roblox's own protection swaps some Windows files inside the game for private copies at the same address, and runs the game itself from a
+# mapped copy. Both were seen right after a fresh install. A copy only counts as that when the game's module list names a Windows file
+# at exactly that address, that file is signed by Microsoft and in the Windows folder, and the copy has the same build stamp and size.
+# The integrity check still compares the functions inside the main Windows files, so changes there are looked at separately.
+function Split-GameCopies([int]$procId, [string]$heads) {
+    $r = [PSCustomObject]@{ Known = @(); Other = @() }
+    $rows = @($heads -split ',' | Where-Object { $_ }); if ($rows.Count -eq 0) { return $r }
+    $at = @{}
+    foreach ($ln in @(Get-GameModuleLines $procId)) { $q = ([string]$ln).Split('|', 5); if ($q.Count -eq 5 -and $q[0] -eq 'M') { $at[$q[2].TrimStart('0').ToUpper()] = $q[4] } }
+    foreach ($h in $rows) {
+        $q = $h.Split(';', 2); $file = [string]$at[$q[0].TrimStart('0').ToUpper()]; $ok = $false
+        if ($file -and (Test-TrustedWindowsPath $file) -and (Get-FileHeader $file) -eq $q[1]) { $sg = Get-SigInfo $file; $ok = ($sg.Status -eq 'Valid' -and [string]$sg.Cn -match '^Microsoft (Windows|Corporation)') }
+        if ($ok) { $r.Known += [System.IO.Path]::GetFileName($file) } else { $r.Other += ('0x' + $q[0] + $(if ($file) { ' (listed as ' + $file + ')' })) }
+    }
+    return $r
+}
+function Get-GameModuleLines([int]$procId) { try { return @([RecIntegrity]::Modules($procId)) } catch { return @() } }
+function Get-FileHeader([string]$path) { try { return [string][RecForensic]::FileHeader($path) } catch { return '' } }
+
+function Report-GameImage([int]$procId, [string]$path, $f) {
+    $tag = "RobloxPlayerBeta (PID $procId) $path"
+    if ([int]$f[3] -gt 0) {
+        $c = Split-GameCopies $procId ([string]$f[9]); $left = [int]$f[3] - @($c.Known).Count
+        if (@($c.Known).Count) { Add-Finding 'CHECK' 'Memory' 'Roblox keeps its own copies of Windows files in memory (Roblox''s own protection can do this; compare with other players)' ('{0}; {1} file(s) at their normal address: {2}' -f $tag, @($c.Known).Count, (@($c.Known | Sort-Object -Unique) -join ', ')) }
+        if ($left -gt 0) { Add-Finding 'CHECK' 'Memory' 'Roblox holds a Windows executable (PE) image in private memory that was not loaded from a file (manual-mapped or reflectively loaded module)' ('{0}; {1} region(s) at {2}' -f $tag, $left, $(if (@($c.Other).Count) { @($c.Other | Select-Object -First 6) -join ', ' } else { $f[4] })) }
+    }
+    if ($f[5] -like 'NOT_IMAGE*') {
+        # 0x40000 = mapped, not private: with the header of the signed Roblox file this is how Roblox starts itself. Private memory is how a program is hollowed out.
+        $sg = Get-SigInfo $path
+        if ($f[5] -eq 'NOT_IMAGE(type 0x40000)' -and $f[6] -eq 'MATCH' -and $sg.Status -eq 'Valid' -and [string]$sg.Cn -ieq $global:RobloxSignerCn) { Add-Finding 'CHECK' 'Memory' 'The main program of Roblox runs from a mapped copy of its own signed file (Roblox''s own protection can do this; compare with other players)' "$tag; $($f[5]); file compare $($f[6])" }
+        else { Add-Finding 'CHECK' 'Memory' 'The main program image of Roblox is not file-backed memory (process hollowing indicator)' "$tag; $($f[5]); file compare $($f[6]); signature $($sg.Status)" }
+    }
+    if ($f[6] -like 'MISMATCH*') { Add-Finding 'CHECK' 'Memory' 'The Roblox program image in memory differs from its file on disk (process hollowing indicator)' "$tag; $($f[6])" }
+}
+
 function Scan-RobloxAccess([string]$label = 'SCAN') {
     if (-not $global:EnableForensics) { return }
     if (-not $global:ForensicNativeOk) { Set-Step 'Unavailable' ('the memory helper could not be compiled on this PC: ' + $global:ForensicNativeErr); return }
@@ -5205,10 +5250,7 @@ function Scan-RobloxAccess([string]$label = 'SCAN') {
         }
         $f = $res.Split('|')
         Add-Note ("Roblox deep memory scan ({0}, process number {1}): image {2}; file compare {3}; {4} private PE header region(s)." -f $label, $proc.Id, $f[5], $f[6], $f[3])
-        $tag = "RobloxPlayerBeta (PID $($proc.Id)) $path"
-        if ([int]$f[3] -gt 0) { Add-Finding 'CHECK' 'Memory' 'Roblox holds a Windows executable (PE) image in private memory that was not loaded from a file (manual-mapped or reflectively loaded module)' ("$tag; {0} region(s) at {1}" -f $f[3], $f[4]) }
-        if ($f[5] -like 'NOT_IMAGE*') { Add-Finding 'CHECK' 'Memory' 'The main program image of Roblox is not file-backed memory (process hollowing indicator)' "$tag; $($f[5])" }
-        if ($f[6] -like 'MISMATCH*') { Add-Finding 'CHECK' 'Memory' 'The Roblox program image in memory differs from its file on disk (process hollowing indicator)' "$tag; $($f[6])" }
+        Report-GameImage $proc.Id $path $f
         Scan-RobloxMemDeep $proc.Id $label
     }
 }
@@ -6206,6 +6248,11 @@ function Get-SessionEventFacts {
 # =========================================================================
 # GUARD LOG -> TIMELINE + FINDINGS (done after the match)
 # =========================================================================
+# OneDrive is installed in the player's own folder and Windows starts its helper whenever a file is saved there
+function Test-OneDriveHelper([string]$path, $v, [string]$parent) {
+    return [bool]($v.Verified -and [string]$v.Signer -eq 'Microsoft Corporation' -and $path -match '(?i)^[a-z]:\\users\\[^\\]+\\appdata\\local\\microsoft\\onedrive\\([\d.]+\\)?(FileCoAuth|OneDrive|OneDriveStandaloneUpdater|Microsoft\.SharePoint)\.exe$' -and $parent -match '(?i)^svchost(\.exe)?$')
+}
+
 function Convert-GuardLog {
     $log = @($global:GuardLog | Sort-Object Time)
     $ms = $global:MatchStart; $me = $global:MatchEnd
@@ -6290,6 +6337,7 @@ function Convert-GuardLog {
         if ($r.Own -and (($v.Verified -and (Test-ProtectedLocation $v.Location)) -or ($v.Unreadable -and $r.Name -match '(?i)^(netsh|auditpol|fsutil|bcdedit|conhost|wevtutil)(\.exe)?$'))) { $ownSkipped++; continue }
         $pn = Local-ParentName $r
         $ph = Get-PhaseFor $r.Time
+        $dur = $(if ($global:MatchStart -and $r.Time -lt $global:MatchStart) { 'after the clean-up, before the match' } else { 'during the match' })
         $tag = "{0} (process number {1}) {2} | parent {3} | {4}" -f $r.Name, $r.PID, $(if ($path) { $path } else { '(path not available)' }), $(if ($pn) { $pn } else { 'unknown' }), $(if ($r.Cmd) { "cmd: $($r.Cmd)" } else { 'no command line recorded' })
         Add-TL 'PROC START' ("{0} [{1}; source {2}]" -f $tag, $v.Class, $r.Src) $r.Time
         $global:FindingTimeOverride = $r.Time
@@ -6313,15 +6361,16 @@ function Convert-GuardLog {
         # Windows background components (search host, broker, console host...) are not apps the player opened.
         $sysBackground = ($v.Class -eq 'Windows' -and $nm -notmatch '(?i)^(regedit|mmc|cmd|powershell|pwsh|windowsterminal|openconsole|systemsettings|gamebar|widgets|phoneexperiencehost)$')
         if ($userLaunched -and -not $isAllowed -and -not $sysBackground) {
-            Add-Finding 'RULE' 'AllowedPrograms' 'A program outside the allowed list was started from the desktop session during the match' "$tag :: $(Get-FileFacts $v)"
+            Add-Finding 'RULE' 'AllowedPrograms' "A program outside the allowed list was started from the desktop session $dur" "$tag :: $(Get-FileFacts $v)"
         } elseif (-not $isAllowed -and $allowedPid.ContainsKey([int]$r.PPID) -and -not $v.Verified -and -not $v.Unreadable -and -not (Test-ProtectedLocation $v.Location)) {
             # for example a download that was opened from the browser's own download list
-            Add-Finding 'RULE' 'AllowedPrograms' 'A program with no verified identity was started by an allowed program during the match' "$tag :: $($v.Reason); $(Get-FileFacts $v)"
+            Add-Finding 'RULE' 'AllowedPrograms' "A program with no verified identity was started by an allowed program $dur" "$tag :: $($v.Reason); $(Get-FileFacts $v)"
         } elseif (-not $isAllowed) {
-            if (-not $v.Verified -and -not $v.Unreadable) { Add-Finding 'CHECK' 'Software' 'A program with no verified identity was started during the match' "$tag :: $($v.Reason); $(Get-FileFacts $v)" }
-            elseif ($v.Unreadable -and $r.Src -eq 'trace') { Add-Finding 'CHECK' 'Software' 'A program was started during the match and exited before its file could be identified' $tag }
-            elseif ($v.Verified -and -not (Test-ProtectedLocation $v.Location)) { Add-Finding 'CHECK' 'Software' 'A program outside the Windows/Program Files folders was started during the match' "$tag :: $(Get-FileFacts $v)" }
-            elseif ($nm -match $global:ShellProcRx) { Add-Finding 'CHECK' 'Software' 'A command interpreter was started during the match by a non-desktop parent' $tag }
+            if (-not $v.Verified -and -not $v.Unreadable) { Add-Finding 'CHECK' 'Software' "A program with no verified identity was started $dur" "$tag :: $($v.Reason); $(Get-FileFacts $v)" }
+            elseif ($v.Unreadable -and $r.Src -eq 'trace') { Add-Finding 'CHECK' 'Software' "A program was started $dur and exited before its file could be identified" $tag }
+            elseif (Test-OneDriveHelper $path $v $pn) { }   # Windows starts it by itself; it is in the timeline
+            elseif ($v.Verified -and -not (Test-ProtectedLocation $v.Location)) { Add-Finding 'CHECK' 'Software' "A program outside the Windows/Program Files folders was started $dur" "$tag :: $(Get-FileFacts $v)" }
+            elseif ($nm -match $global:ShellProcRx) { Add-Finding 'CHECK' 'Software' "A command interpreter was started $dur by a non-desktop parent" $tag }
         }
     }
     $global:FindingTimeOverride = $null
@@ -6363,7 +6412,7 @@ function Convert-GuardLog {
                     # Judged by verified identity (name + folder + signature), never by file name alone.
                     $okw = ($v.Class -in $allowedClasses) -or ($v.Class -eq 'Windows') -or $allowedPid.ContainsKey([int]$e.PID) -or ($ws -and $ws.Own -and $v.Verified)
                     if (-not $okw -and $v.Class -eq 'Unreadable') { Add-Finding 'CHECK' 'Software' 'A window was open during the match whose program could not be identified' ("{0} (process number {1}) | window title: {2} | {3}" -f $e.Name, $e.PID, $e.Detail, $v.Reason) $e.Time }
-                    elseif (-not $okw) { Add-Finding 'RULE' 'AllowedPrograms' 'A window of a program outside the allowed list was open during the match' ("{0} (process number {1}) {2} | window title: {3} | {4}" -f $e.Name, $e.PID, $v.Path, $e.Detail, $v.Reason) $e.Time }
+                    elseif (-not $okw) { Add-Finding 'RULE' 'AllowedPrograms' $(if ($global:MatchStart -and $e.Time -lt $global:MatchStart) { 'A window of a program outside the allowed list was open after the clean-up, before the match' } else { 'A window of a program outside the allowed list was open during the match' }) ("{0} (process number {1}) {2} | window title: {3} | {4}" -f $e.Name, $e.PID, $v.Path, $e.Detail, $v.Reason) $e.Time }
                 }
             }
             'CONN' {
@@ -6407,6 +6456,7 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
+    @{ Rx = 'Memory \|[^|]*(keeps its own copies of Windows files|runs from a mapped copy of its own signed file)'; Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox runs from protected copies in memory instead of straight from the files. Roblox''s own protection can do this, so on its own it proves nothing; it matters only if other players on the same Roblox version do not show it. The files on disk are signed and their build stamp and size match the copies.'; Look = 'Compare with other submissions of the same Roblox version; read the API-hook part of INTEGRITY_AND_ACCESS.txt for changes inside the copies.' }
     @{ Rx = 'Software \| A program with the name of a Windows program could not be examined'; Cat = 'Running programs'; Pri = 2
        Meaning = 'A running program has the name of a Windows program, but Windows would not say which file it runs. Real Windows programs can normally be examined by an administrator.'
        Look = 'Look for the same name in the other lists (01_process_parentage, 13_network_connections, 00_GUARD_LOG) and check whether its parent and start time fit a Windows program.' }
@@ -7996,6 +8046,8 @@ function Invoke-CloseNonEssential {
                 $tk = & taskkill /F /PID $p.PID 2>&1
                 if ($LASTEXITCODE -eq 0) { $status = 'Closed (via taskkill)' } else { $status = "Failed to close: $tk" }
             } catch { $status = "Failed to close: $($_.Exception.Message)" }
+            # a part of a browser ends by itself as soon as its main program is closed, sometimes in the same moment
+            if ($status -like 'Failed*' -and -not (Get-Process -Id $p.PID -ErrorAction SilentlyContinue)) { $status = 'Closed (already exited)' }
         }
         }
         $log += [PSCustomObject]@{ Name = $p.Name; PID = $p.PID; Path = $p.Path; SizeMB = Get-SizeMB $p.Path
@@ -8024,7 +8076,9 @@ function Invoke-CloseNonEssential {
     Write-Host ""
     $closed = @($log | Where-Object { $_.Status -like 'Closed*' }).Count
     Write-Host "Closed $closed of $($candidates.Count)." -ForegroundColor Green
-    $failed = @($log | Where-Object { $_.Status -notlike 'Closed*' })
+    $services = @($log | Where-Object { $_.Status -eq 'Left running (Windows service)' })
+    if ($services.Count -gt 0) { Write-Host ("Left running on purpose (background services, nothing for you to do): " + ((@($services | ForEach-Object { $_.Name } | Select-Object -Unique)) -join ', ')) -ForegroundColor Gray }
+    $failed = @($log | Where-Object { $_.Status -notlike 'Closed*' -and $_.Status -ne 'Left running (Windows service)' })
     if ($failed.Count -gt 0) {
         Write-Host "Could NOT be closed (explain them on camera):" -ForegroundColor DarkYellow
         foreach ($f in $failed) { Write-Host ("  {0} (process number {1}) {2}" -f $f.Name, $f.PID, $f.Path) -ForegroundColor DarkYellow }
@@ -8042,7 +8096,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.7'
+$global:ToolVersion = 'V12.3.8'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -9198,8 +9252,8 @@ function Scan-PersistenceExtra([string]$label = 'SCAN') {
         foreach ($j in @(Get-BitsTransfer -AllUsers -ErrorAction Stop | Select-Object -First 300)) {
             $st.Checked++
             $remote = @(); try { $remote = @($j.FileList | ForEach-Object { [string]$_.RemoteName }) } catch {}
-            $notify = ''; try { $notify = [string]$j.NotifyCmdLine } catch {}
-            $other = @($remote | ForEach-Object { if ($_ -match '^[a-z]+://([^/:]+)') { $Matches[1] } } | Where-Object { $_ -notmatch '(?i)(microsoft|windowsupdate|msedge|google|mozilla|adobe|nvidia|amd|intel|roblox|rbxcdn|discord|steam|akamai)' } | Select-Object -Unique)
+            $notify = ''; try { $notify = ([string]$j.NotifyCmdLine).Trim() } catch {}   # Windows gives back a single space when there is none
+            $other = @($remote | ForEach-Object { if ($_ -match '^[a-z]+://([^/:]+)') { $Matches[1] } } | Where-Object { $_ -notmatch '(?i)(microsoft|windowsupdate|msedge|google|mozilla|adobe|nvidia|amd|intel|roblox|rbxcdn|discord|steam|akamai|(^|\.)live\.com$)' } | Select-Object -Unique)
             if ($notify -or $other.Count) {
                 & $flag $(if ($notify) { 'BitsCommand' } else { 'Bits' }) 15 'A BITS transfer job exists that runs a command when finished or fetches from a host outside a common-vendor list' ("job '{0}'; state {1}; remote {2}; notify command '{3}'" -f $j.DisplayName, $j.JobState, (@($remote | Select-Object -First 5) -join ', '), $notify) 'BITS is also used by software updaters'
             }
@@ -10479,6 +10533,9 @@ function Invoke-Correlation {
     foreach ($c in @($strong | Where-Object { $_.DifferentPaths -and $_.Basis -match 'SHA-256' })) {
         if ($n -ge 10) { break }
         if (@($c.Records | Where-Object { $_.Kind -match 'Defender|Code Integrity|Service|crash' }).Count -eq 0) { continue }
+        # two names for one file inside the same protected program folder is how that program was installed, not a file that was moved
+        $dirs = @($c.Records | ForEach-Object { try { [System.IO.Path]::GetDirectoryName([string]$_.Path).ToLower() } catch { '' } } | Select-Object -Unique)
+        if ($dirs.Count -eq 1 -and $dirs[0] -and (Test-ProtectedLocation (Get-LocationClass ($dirs[0] + '\')))) { continue }
         $n++
         $when = $null; try { $when = [datetime]($c.Records | Sort-Object TimeLocal | Select-Object -Last 1).TimeLocal } catch {}
         Add-Finding 'CHECK' 'Event matching' 'The same file content (SHA-256) appears in Windows event records under different file paths (strong match on content, not on path)' ("SHA-256 {0}; {1}; records: {2}" -f $c.Key, $c.Basis, ((@($c.Records | Select-Object -First 6 | ForEach-Object { '[{0} / {1} event {2} / record {3} / {4} / {5} ; SHA-256 {6}]' -f $_.Kind, $_.Log, $_.EventId, $_.RecordId, $_.TimeLocal, $_.Path, $c.Key }) -join ' '))) $when
@@ -16168,13 +16225,14 @@ function Show-ReopenWarning {
     Add-TL 'MATCH' 'Everything was closed; the allowed-programs rule applies from here'
     Write-Host ""
     Write-Host ("!" * 70) -ForegroundColor Red
-    $still = @($global:CloseLog | Where-Object { $_ -and $_.Status -notlike 'Closed*' } | ForEach-Object { $_.Name } | Select-Object -Unique)
+    # only what the player can and must close: not a Windows service, and in tier 2 not a real browser
+    $still = @($global:CloseLog | Where-Object { $_ -and $_.Status -notlike 'Closed*' -and $_.Status -ne 'Left running (Windows service)' -and -not ($tier -eq '2' -and -not $_.Suspicious -and $_.Signed -and $_.Name -match '(?i)^(chrome|msedge|firefox|brave|opera|vivaldi)(\.exe)?$') } | ForEach-Object { $_.Name } | Select-Object -Unique)
     if (-not $global:AllowSystemChanges -or $still.Count -gt 0) { Write-Host (" CLOSE EVERYTHING ELSE NOW{0}. Until you finish playing you may ONLY open:" -f $(if ($still.Count) { ' (still open: ' + (($still | Select-Object -First 5) -join ', ') + ')' } else { '' })) -ForegroundColor Red }
     else { Write-Host " EVERYTHING IS NOW CLOSED. Until you finish playing you may ONLY open:" -ForegroundColor Red }
     Write-Host "   (a VPN from an allowed vendor may stay running$(if ($global:SpareDiscord) { ', and so may a verified Discord' }))" -ForegroundColor Gray
     if ($tier -eq '2') {
         Write-Host "     - DISCORD APP" -ForegroundColor White
-        Write-Host "     - BROWSER" -ForegroundColor White
+        Write-Host "     - BROWSER  (did it close? Open it again now. Ctrl + Shift + T brings your tabs back)" -ForegroundColor White
         Write-Host "     - TASK MANAGER" -ForegroundColor White
     } else {
         Write-Host "     - DISCORD APP" -ForegroundColor White
@@ -18668,7 +18726,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.7 build 2026-12-24c'
+$global:BuildStamp = '12.3.8 build 2026-12-24d'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
@@ -18748,6 +18806,8 @@ if ($tier -in @('2','3') -and -not $global:AllowSystemChanges) {
     Write-Host "This script WILL change your PC. Each change is written down. At the end it tries to put internet and logging settings back, and tells you if it cannot." -ForegroundColor Red
     Write-Host "It will delete Roblox and install it again." -ForegroundColor $theme.Accent
     Write-Host "After you join your match, it will close programs you do not need." -ForegroundColor $theme.Accent
+    if ($tier -eq '2') { Write-Host "Your BROWSER closes too. That is normal: you can open it again when the script says so. Press Ctrl + Shift + T in it to get your tabs back." -ForegroundColor $theme.Accent }
+    else { Write-Host "Your BROWSER closes too. Keep it closed until you finish playing. Press Ctrl + Shift + T in it afterwards to get your tabs back." -ForegroundColor $theme.Accent }
     Write-Host ""
     Write-Host "Save your work now. Unsaved work in other apps WILL be lost." -ForegroundColor Red
     if (-not (Test-OnCamera 'Autoruns')) { Write-Host "The script also runs Microsoft Autoruns for you. By starting you accept Microsoft's licence for it: https://learn.microsoft.com/sysinternals/license-terms" -ForegroundColor Gray }
