@@ -6,7 +6,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.5'
+$global:HelperBuild = 'V12.3.6'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -210,6 +210,8 @@ try {
 
 # Puts the window back the way the player had it (called last, also when the run stops early).
 function Restore-PlayerWindow {
+    try { if ($null -ne $global:ClickMode -and $global:ClickMode -ge 0) { [void][RecNative]::ClickPauseBack($global:ClickMode) } } catch {}
+    $global:ClickMode = -1
     $s = $global:SessionSaved; if (-not $s) { return }
     $global:SessionSaved = $null
     try { $env:Path = $s.Path; $env:PSModulePath = $s.ModulePath } catch {}
@@ -255,7 +257,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -278,6 +280,19 @@ public static class RecNative {
         if (!WindowShown(h)) return false;
         ShowWindow(h, 3); return true;
     }
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+    // A click inside a PowerShell window selects text ("Select" in the title), and Windows then holds the script at its next line of text until Esc is
+    // pressed. This switches selecting by mouse off for this window only. Returns the old setting for ClickPauseBack, or -1 when nothing was changed.
+    public static long NoClickPause() {
+        IntPtr h = GetStdHandle(-10); uint m;
+        if (!GetConsoleMode(h, out m)) return -1;
+        if ((m & 0x80) == 0) m |= 0xE0;   // Windows did not say how the mouse and Insert are set: its own standard is "on" for both
+        if ((m & 0x40) == 0) return -1;
+        return SetConsoleMode(h, m & ~0x40u) ? (long)m : -1;
+    }
+    public static bool ClickPauseBack(long old) { return old >= 0 && SetConsoleMode(GetStdHandle(-10), (uint)old); }
     // 1 = the taskbar hides itself, 0 = it stays on the screen
     public static int TaskbarHides() { BARDATA d = new BARDATA(); d.cbSize = Marshal.SizeOf(typeof(BARDATA)); return (int)(SHAppBarMessage(4, ref d).ToUInt32() & 1); }
 
@@ -637,11 +652,46 @@ function Get-FileShaUncached([string]$p, [switch]$OwnArtifact) {
             return 'UNREADABLE'
         }
     }
+    # read directly: the Get-FileHash command needs about three times as long for the hundreds of small files of a package. It still gets a try when this fails.
+    $st = $null; $sha = $null
+    try {
+        if (-not [System.IO.Path]::IsPathRooted($p)) { throw 'not a full path' }
+        $st = New-Object System.IO.FileStream($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        return ([BitConverter]::ToString($sha.ComputeHash($st))).Replace('-', '')
+    } catch {} finally { if ($st) { $st.Dispose() }; if ($sha) { $sha.Dispose() } }
     try { return (Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash } catch { return 'UNREADABLE' }
 }
 
 # Every ordinary hash goes through the stamp-checked cache, so a file is not read again while it is unchanged.
 # Hashes of the tool's own evidence files (-OwnArtifact) are always taken from the file itself.
+# Reads the signatures of many files, a few at the same time, into the cache that Get-SigInfo uses. It only saves time: a file that is not read here, or
+# that changes afterwards, is read by Get-SigInfo in the normal way. Not used while the game is open, because it uses several processor cores.
+function Read-SigAhead([string[]]$Paths) {
+    $todo = @($Paths | Where-Object { $_ -and -not $global:SigCache.ContainsKey($_.ToLower()) } | Select-Object -Unique)
+    $n = [math]::Min(4, [int][math]::Floor([Environment]::ProcessorCount / 2))
+    if ($todo.Count -lt 4 -or $n -lt 2 -or (Test-RobloxRunning -Fresh)) { return }
+    $pool = $null; $jobs = @()
+    try {
+        $pool = [runspacefactory]::CreateRunspacePool(1, $n); $pool.Open()
+        foreach ($f in $todo) {
+            $ps = [powershell]::Create(); $ps.RunspacePool = $pool
+            [void]$ps.AddScript('param($f) $s = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $f -ErrorAction Stop; [string]$s.Status; $(if ($s.SignerCertificate) { [string]$s.SignerCertificate.Subject })').AddArgument($f)
+            $jobs += [PSCustomObject]@{ Ps = $ps; Run = $ps.BeginInvoke(); File = $f; Stamp = (Get-FileStamp $f) }
+        }
+        foreach ($j in $jobs) {
+            try {
+                $r = @($j.Ps.EndInvoke($j.Run)); $status = [string]$r[0]; $k = $j.File.ToLower()
+                if (-not $status -or $j.Ps.HadErrors -or -not $j.Stamp -or (Get-FileStamp $j.File) -ne $j.Stamp) { continue }
+                $pub = $null; $cn = $null; if ($r.Count -gt 1 -and $r[1]) { $pub = [string]$r[1]; $cn = Get-CertName $pub }
+                $global:SigCache[$k] = [PSCustomObject]@{ Status = $status; Publisher = $pub; Cn = $cn }; $global:SigStamp[$k] = $j.Stamp; $global:CacheTime['sig|' + $k] = (Get-Date).ToUniversalTime()
+            } catch {}
+        }
+    } catch {} finally {
+        foreach ($j in $jobs) { try { $j.Ps.Dispose() } catch {} }
+        if ($pool) { try { $pool.Dispose() } catch {} }
+    }
+}
 function Get-FileSha([string]$p, [switch]$OwnArtifact) {
     if ($OwnArtifact) { return (Get-FileShaUncached $p -OwnArtifact) }
     return (Get-FileShaCached $p)
@@ -1536,7 +1586,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -1872,7 +1922,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2021,7 +2071,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2112,7 +2162,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2336,7 +2386,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2596,7 +2646,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.5";
+    public const string Build = "V12.3.6";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -7178,6 +7228,7 @@ function Save-FinalPackage {
     try { $stale = @(Get-StaleWork $env:TEMP 12); if ($stale.Count -gt 0) { Add-Note ('{0} staging folder(s) from an earlier interrupted run were found in the temp folder (not touched): {1}' -f $stale.Count, (($stale | Select-Object -First 3) -join ', ')) } } catch {}
     $work = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP "recrep_${stamp}_$PID") -Force -ErrorAction Stop).FullName
     $global:PhaseClock = Get-Date; $global:SealStartedAt = Get-Date
+    Write-Host '  Step 1 of 4: looking at drivers, devices and the Roblox files...' -ForegroundColor Gray
     $PSDefaultParameterValues = $global:WriteWatch
     # a background scan that is still running is stopped here: what it found so far goes into the reports, and it is named as not finished
     try { Merge-ForensicResults -Wait -TimeoutSec 0 } catch { Add-Note "The background scans could not be closed: $($_.Exception.Message)"; Set-Collector 'Package step: background scans' 'Failed' $_.Exception.Message }
@@ -7205,6 +7256,7 @@ function Save-FinalPackage {
     # read-only hardware / DMA, kernel-driver and FFlag investigation. Runs here (after the player finished, no game running) so its flags exist before any report is written.
     try { Invoke-Investigation } catch { Add-Note "Investigation failed: $($_.Exception.Message)"; Set-Collector 'Investigation' 'Failed' $_.Exception.Message }; Mark-Phase 'investigation'
     try { Invoke-AccessInvestigation } catch { Add-Note "Investigation failed: $($_.Exception.Message)"; Set-Collector 'Package step: access investigation' 'Failed' $_.Exception.Message }; Mark-Phase 'access investigation'
+    Write-Host '  Step 2 of 4: writing the reports...' -ForegroundColor Gray
     try { Write-Reports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: flag reports' 'Failed' $_.Exception.Message }; Mark-Phase 'flag reports'
     try { Write-AccessReports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: access reports' 'Failed' $_.Exception.Message }; Mark-Phase 'access reports'
     try { Write-MemoryReports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: memory reports' 'Failed' $_.Exception.Message }; Mark-Phase 'memory reports'
@@ -7256,6 +7308,7 @@ function Save-FinalPackage {
     try { Write-Health $work } catch { Add-Note "SCAN_HEALTH.txt could not be built: $($_.Exception.Message)"; Set-Collector 'Package step: scan health' 'Failed' $_.Exception.Message }; Mark-Phase 'scan health'
     # a step may have failed after the outcome was first written, so every place that shows it is written again before the manifest and seal
     try { Update-FinalOutcomeFiles $work } catch { Add-Note "The final outcome could not be refreshed: $($_.Exception.Message)"; Set-Collector 'Package step: final outcome' 'Failed' $_.Exception.Message; try { Update-FinalOutcomeFiles $work } catch {} }
+    Write-Host '  Step 3 of 4: making the zip file...' -ForegroundColor Gray
     try { Add-Custody 'Package built' "files in package: $(@(Get-ChildItem -LiteralPath $work -File -Recurse -Force).Count)"; Write-Manifest $work } catch { Add-Note "Manifest failed: $($_.Exception.Message)"; Set-Collector 'Package step: manifest' 'Failed' $_.Exception.Message; try { Update-FinalOutcomeFiles $work } catch {} }; Mark-Phase 'manifest'
     $zipPath = Save-PackageZip $work $acFolder $stamp; Mark-Phase 'zip'
     try { [void](Close-Leftovers) } catch {}
@@ -7271,6 +7324,7 @@ function Save-FinalPackage {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     $global:FlagsCopy = $summaryCopy
     Add-Custody 'Package sealed' ("zip sha256 {0}; seal sha256 {1}" -f $global:ZipHash, $global:SealHash)
+    Write-Host '  Step 4 of 4: checking the finished zip file...' -ForegroundColor Gray
     try { Invoke-PostSealCheck $zipPath $acFolder $stamp } catch { Add-Note "Post-seal package check failed: $($_.Exception.Message)" }; Mark-Phase 'post-seal check'
 }
 # reports that are only written at the very end, after the checks that look whether a named file is in the package
@@ -7986,7 +8040,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.5'
+$global:ToolVersion = 'V12.3.6'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -16048,7 +16102,8 @@ function Invoke-PostSealCheck([string]$zipPath, [string]$outDir, [string]$stamp)
         }
         if ($sealText) {
             $cmp = @(Compare-SealToEntries $sealText $eh)
-            $notSealed = @($eh.Keys | Where-Object { $k = $_; $k -ne 'SEAL.txt' -and @($cmp | Where-Object { $_.File -eq $k }).Count -eq 0 })
+            $inSeal = @{}; foreach ($c in $cmp) { $inSeal[[string]$c.File] = $true }
+            $notSealed = @($eh.Keys | Where-Object { $_ -ne 'SEAL.txt' -and -not $inSeal.ContainsKey([string]$_) })
             $changed = @($cmp | Where-Object { $_.Result -ne 'unchanged' })
             if ($changed.Count -eq 0 -and $notSealed.Count -eq 0) { [void]$lines.Add(('[OK] SEAL.txt covers every zip entry ({0}) and every hash still matches' -f $cmp.Count)) }
             else { $problems++; [void]$lines.Add(('[PROBLEM] SEAL.txt: {0} entr(ies) changed or missing, {1} zip entr(ies) not in the seal' -f $changed.Count, $notSealed.Count)); foreach ($x in @($changed | Select-Object -First 8)) { [void]$lines.Add(('      {0}: {1}' -f $x.Result, $x.File)) } }
@@ -17259,6 +17314,10 @@ function Find-UnlistedLauncherFolders([string[]]$Bases) {
 }
 
 # ---------- facts: what is on this PC (Windows only; read-only) ----------
+function Get-ProgramFilesIn([string]$dir) {
+    $walkErr = @(); $all = @(Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable walkErr)
+    return [PSCustomObject]@{ Files = @(foreach ($f in $all) { if ($f.Extension -match '^\.(exe|dll|sys|bat|cmd|ps1|vbs)$') { $f } }); Errors = @($walkErr | Where-Object { $_ }).Count }
+}
 function Get-RobloxInstallFacts {
     param([switch]$LaunchersOnly, [int]$MaxFiles = 400)
     $roots = @(Get-SupportedRobloxRoots)
@@ -17328,7 +17387,14 @@ function Get-RobloxInstallFacts {
         if ($pprod) { foreach ($L in $facts.Launchers) { if ($pprod -match ('(?i)(^|\W)' + [regex]::Escape($L.Product) + '(\W|$)')) { $L.ParentOfRoblox += [PSCustomObject]@{ RobloxPid = $p.PID; ParentPath = $pp; Product = $pprod } } } }
     }
     if ($LaunchersOnly) { return $facts }
-    # installed files
+    # installed files. A PC can have many versions side by side: each folder is listed once, and the signatures are read a few at a time before the loop
+    $walk = @{}; $ahead = @()
+    foreach ($root in $roots) {
+        foreach ($vd in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+            if (-not (Test-RobloxStudioFolder $vd.FullName)) { $w = Get-ProgramFilesIn $vd.FullName; $walk[$vd.FullName] = $w; $ahead += @($w.Files | ForEach-Object { $_.FullName }) }
+        }
+    }
+    try { Read-SigAhead @($ahead | Select-Object -First $MaxFiles) } catch {}
     $n = 0
     foreach ($root in $roots) {
         if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
@@ -17336,13 +17402,14 @@ function Get-RobloxInstallFacts {
             if (Test-RobloxStudioFolder $vd.FullName) { $facts.StudioDirs += $vd.FullName; continue }   # not part of the game
             $pl = Join-Path $vd.FullName 'RobloxPlayerBeta.exe'
             $facts.VersionDirs += [PSCustomObject]@{ Path = $vd.FullName; Name = $vd.Name; Created = $vd.CreationTime; HasPlayer = (Test-Path -LiteralPath $pl -PathType Leaf); PlayerPath = $pl }
-            foreach ($f in @(Get-ChildItem -LiteralPath $vd.FullName -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable walkErr | Where-Object { $_.Extension -match '^\.(exe|dll|sys|bat|cmd|ps1|vbs)$' })) {
+            $w = $walk[$vd.FullName]; if (-not $w) { $w = Get-ProgramFilesIn $vd.FullName }
+            foreach ($f in @($w.Files)) {
                 if ($n -ge $MaxFiles) { $facts.FilesCapped = $true; break }
                 $n++
                 $sg = Get-SigInfo $f.FullName
                 $facts.Files += [PSCustomObject]@{ Path = $f.FullName; Ext = $f.Extension.ToLower(); SigStatus = [string]$sg.Status; SigCn = [string]$sg.Cn; Size = $f.Length; Modified = $f.LastWriteTime }
             }
-            if (@($walkErr).Count -gt 0) { $facts.Errors += ('parts of {0} could not be listed' -f $vd.FullName) }
+            if ($w.Errors -gt 0) { $facts.Errors += ('parts of {0} could not be listed' -f $vd.FullName) }
             foreach ($cs in @(Get-ChildItem -LiteralPath $vd.FullName -Recurse -Directory -Filter ClientSettings -ErrorAction SilentlyContinue)) {
                 foreach ($j in @(Get-ChildItem -LiteralPath $cs.FullName -File -ErrorAction SilentlyContinue)) { $facts.ClientSettings += [PSCustomObject]@{ Path = $j.FullName; Modified = $j.LastWriteTime } }
             }
@@ -17948,11 +18015,30 @@ function Remove-InstallerDownload {
     $global:InstallerTempFolder = ''
 }
 # Closes everything of Roblox that keeps files in its folder open. Studio runs from the same folder.
-function Stop-RobloxPrograms {
-    $procs = @(Get-Process -Name 'RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler', 'RobloxPlayerInstaller*', 'RobloxStudioBeta', 'RobloxStudioLauncherBeta', 'RobloxStudioInstaller*' -ErrorAction SilentlyContinue)
-    if ($procs.Count -gt 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
-    try { foreach ($w in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction Stop | Where-Object { [string]$_.CommandLine -match '(?i)\\Roblox\\' })) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } } catch {}
+# Closes programs by name and waits until they are really gone. Roblox can need more than 10 seconds to go away after it was told to stop; the player was
+# then asked to close a game that was already closing. Returns how many were open.
+function Stop-AndWait([string[]]$Names, [int]$WaitSec = 40) {
+    $procs = @(Get-Process -Name $Names -ErrorAction SilentlyContinue)
+    if ($procs.Count -eq 0) { return 0 }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew(); $left = $procs; $why = ''; $again = 0; $said = $false
+    while ($left.Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt $WaitSec) {
+        if ($clock.Elapsed.TotalSeconds -ge $again) {
+            $again += 10
+            foreach ($p in $left) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { $why = $_.Exception.Message } }
+        }
+        if (-not $said -and $clock.Elapsed.TotalSeconds -gt 4) { $said = $true; Write-Host '  It is still closing. This can take up to 40 seconds. If you still see the game, close it yourself.' -ForegroundColor Gray }
+        Start-Sleep -Milliseconds 250
+        $left = @(Get-Process -Name $Names -ErrorAction SilentlyContinue)
+    }
+    $sec = [math]::Round($clock.Elapsed.TotalSeconds, 1)
+    if ($left.Count -gt 0) { try { Add-Custody 'A program did not close' ('{0}; waited {1} s; {2}' -f ((@($left | ForEach-Object { $_.ProcessName } | Select-Object -Unique)) -join ', '), $sec, $why) } catch {} }
+    elseif ($sec -gt 4) { try { Add-Custody 'A program took long to close' ('{0}; {1} s' -f ((@($procs | ForEach-Object { $_.ProcessName } | Select-Object -Unique)) -join ', '), $sec) } catch {} }
     return $procs.Count
+}
+function Stop-RobloxPrograms {
+    $n = Stop-AndWait @('RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler', 'RobloxPlayerInstaller*', 'RobloxStudioBeta', 'RobloxStudioLauncherBeta', 'RobloxStudioInstaller*')
+    try { foreach ($w in @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction Stop | Where-Object { [string]$_.CommandLine -match '(?i)\\Roblox\\' })) { Stop-Process -Id $w.ProcessId -Force -ErrorAction SilentlyContinue } } catch {}
+    return $n
 }
 # Deletes every install folder. If a program holds a file open, the player can close it and try again; only STOP ends the run.
 function Remove-RobloxFolders([string[]]$Folders) {
@@ -18087,9 +18173,7 @@ function Write-Banner($lines, $color = 'Yellow') {
 }
 # Does not continue while Roblox is running. There is no skip.
 function Stop-RobloxGame {
-    $procs = @(Get-Process -Name 'RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler' -ErrorAction SilentlyContinue)
-    if ($procs.Count -gt 0) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue; $procs | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
-    return $procs.Count
+    return (Stop-AndWait @('RobloxPlayerBeta', 'RobloxPlayerLauncher', 'RobloxCrashHandler'))
 }
 # Does not continue while Roblox is running. The script closes the game itself; the player only has to when that does not work. There is no skip.
 function Wait-RobloxClosed([string]$why) {
@@ -18582,7 +18666,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.5 build 2026-12-24a'
+$global:BuildStamp = '12.3.6 build 2026-12-24b'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
@@ -18646,6 +18730,8 @@ if (Test-WrongAccount $deskOwner $mySid) {
     return
 }
 if (-not $deskOwner) { Add-Note 'The account that owns the Windows desktop could not be read, so it was not compared with the account of this window.' }
+# a click in this window must not hold up the checks (put back by Restore-PlayerWindow)
+$global:ClickMode = -1; if ($global:NativeOk) { try { $global:ClickMode = [RecNative]::NoClickPause() } catch {} }
 $big = $false; if ($global:NativeOk) { try { $big = [bool][RecNative]::MaximizeConsole() } catch {} }
 if ($big) { Write-Host "Keep this window full screen." -ForegroundColor $theme.Header } else { Write-Host "Make this window full screen now. Keep it full screen." -ForegroundColor $theme.Header }
 Write-Host ""
@@ -18825,6 +18911,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     }
 
     Section "Sealing Findings"
+    Write-Host "Packing your files. This usually takes under a minute, longer on a slow PC. Do not close this window." -ForegroundColor $theme.Header
     Stop-SessionGuard
     Test-RemovableRuns
     Convert-GuardLog

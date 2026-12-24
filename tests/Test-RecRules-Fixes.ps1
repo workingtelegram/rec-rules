@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.5).
+﻿# Regression tests for the REC Rules script (V12.3.6).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2127,6 +2127,62 @@ if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
     $same = $true; foreach ($f in $real) { $a = Get-FindingInfoUncached $f; $b = Get-FindingInfo $f; if ($a.Cat -ne $b.Cat -or $a.Pri -ne $b.Pri) { $same = $false } }
     Write-Output ('BENCH Get-FindingInfo on {0} real findings x {1} passes: uncached {2:N2} s, cached {3:N2} s; identical answers: {4}  [{5} {6}, NOT Windows PowerShell 5.1]' -f $real.Count, $passes, $old, $new, $same, $PSVersionTable.PSEdition, $PSVersionTable.PSVersion)
 }
+
+
+# ===================== V12.3.6: found in the first real run as Administrator =====================
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    T executed window 'a click in the window cannot pause the run, also after a question; the old setting comes back at the end' {
+        $dir = Join-Path $sandbox 'click'; New-Item -ItemType Directory -Path $dir -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $dir 'h.cs'), @($helperBlocks | Where-Object { $_ -match 'class RecNative' })[0])
+        [IO.File]::WriteAllText((Join-Path $dir 'run.ps1'), @'
+$o = ''; try {
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'h.cs')))
+    Add-Type -Namespace T -Name C -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int w); [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m); [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'
+    function M { $m = [uint32]0; [void][T.C]::GetConsoleMode([T.C]::GetStdHandle(-10), [ref]$m); '0x{0:X}' -f $m }
+    [void][T.C]::SetConsoleMode([T.C]::GetStdHandle(-10), 0x1F7); $a = M; $old = [RecNative]::NoClickPause(); $b = M; $again = [RecNative]::NoClickPause(); $back = [RecNative]::ClickPauseBack($old); $o = "$a|$b|$again|$back|$(M)"
+} catch { $o = 'ERROR ' + $_.Exception.Message }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out.txt'), $o)
+'@)
+        # a window of its own: the tests may run without a console
+        $si = New-Object System.Diagnostics.ProcessStartInfo($realPs, ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $dir 'run.ps1'))); $si.UseShellExecute = $true; $si.WindowStyle = 'Hidden'
+        $pr = [System.Diagnostics.Process]::Start($si); if (-not $pr.WaitForExit(30000)) { $pr.Kill(); throw 'the window did not finish in 30 s' }
+        $r = [IO.File]::ReadAllText((Join-Path $dir 'out.txt')); if ($r -ne '0x1F7|0x1B7|-1|True|0x1F7') { throw $r }; $true }
+}
+T static window 'the click setting is switched before the first question of the main run and put back with the rest of the window' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $c = $m.IndexOf('[RecNative]::NoClickPause()')
+    $c -gt 0 -and $c -lt $m.IndexOf('Read-Host') -and @($top | Where-Object { $_.Name -eq 'Restore-PlayerWindow' })[0].Extent.Text -match 'ClickPauseBack' }
+T executed closing 'a game that needs time to close is waited for, and nobody is asked to close it' {
+    $script:looks = 0; $script:kills = 0; function Get-Process { $script:looks++; if ($script:looks -le 6) { [PSCustomObject]@{ Id = 5; ProcessName = 'RobloxPlayerBeta' } } }; function Stop-Process { $script:kills++ }
+    (Stop-RobloxGame) -eq 1 -and $script:looks -eq 7 -and $script:kills -eq 1 }
+T executed closing 'a game that cannot be stopped ends the wait and leaves the reason in the record' {
+    function Get-Process { [PSCustomObject]@{ Id = 5; ProcessName = 'RobloxPlayerBeta' } }; function Stop-Process { throw 'Access is denied' }
+    (Stop-AndWait @('x') 1) -eq 1 -and ($global:TestCustody -join ' ') -match 'did not close :: RobloxPlayerBeta; waited .*Access is denied' }
+T executed closing 'nothing open: nothing is stopped and there is no wait' { function Stop-Process { throw 'must not' }; (Stop-RobloxGame) -eq 0 -and (Stop-AndWait @('x')) -eq 0 }
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    T executed speed 'signatures read a few at a time are the same as one by one, and a changed file is read again' {
+        $global:SigCache = @{}; $global:SigStamp = @{}; $global:CacheTime = @{}; function Test-RobloxRunning { $false }
+        $f = @("$env:SystemRoot\explorer.exe", $realPs, "$env:SystemRoot\System32\kernel32.dll", "$env:SystemRoot\System32\cmd.exe"); $x = Join-Path $sandbox 'plain.exe'; [IO.File]::WriteAllText($x, 'MZ no signature'); $f += $x
+        Read-SigAhead $f; $n = $global:SigCache.Count; $a = @($f | ForEach-Object { $s = Get-SigInfo $_; "$($s.Status)|$($s.Cn)|$($s.Publisher)" }) -join "`n"
+        $global:SigCache = @{}; $global:SigStamp = @{}; $global:CacheTime = @{}; $b = @($f | ForEach-Object { $s = Get-SigInfo $_; "$($s.Status)|$($s.Cn)|$($s.Publisher)" }) -join "`n"
+        $before = $global:SigStamp[$x.ToLower()]; [IO.File]::WriteAllText($x, 'MZ something longer than before'); [void](Get-SigInfo $x)
+        ($n -ge 4 -or [Environment]::ProcessorCount -lt 4) -and $a -eq $b -and $a -match 'Valid\|' -and $global:SigStamp[$x.ToLower()] -ne $before }
+}
+T executed speed 'nothing is read ahead while the game is open' {
+    $global:SigCache = @{}; function Test-RobloxRunning { $true }; Read-SigAhead @(1..6 | ForEach-Object { Join-Path $sandbox "n$_.exe" }); $global:SigCache.Count -eq 0 }
+T executed speed 'the direct fingerprint is the same as that of Get-FileHash, also for an empty file; a missing or locked file is named unreadable' {
+    $a = Join-Path $sandbox 'h1.bin'; [IO.File]::WriteAllBytes($a, [byte[]](1..200)); $b = Join-Path $sandbox 'h2.bin'; [IO.File]::WriteAllBytes($b, [byte[]]@())
+    $same = @($a, $b | Where-Object { (Get-FileShaUncached $_ -OwnArtifact) -ceq (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }).Count
+    $l = [IO.File]::Open($a, 'Open', 'ReadWrite', 'None'); try { $locked = Get-FileShaUncached $a -OwnArtifact } finally { $l.Dispose() }
+    $same -eq 2 -and $locked -eq 'UNREADABLE' -and (Get-FileShaUncached (Join-Path $sandbox 'not there.bin') -OwnArtifact) -eq 'UNREADABLE' }
+T executed speed 'the check of the finished zip handles 2,000 files in seconds and still names a file that is not in the seal' {
+    $global:EvidenceZips = New-Object System.Collections.ArrayList; $inZip = @{}; foreach ($i in 1..2000) { $inZip["d/f$i.pf"] = 'A' * 64 }; $inZip['extra.txt'] = 'B' * 64; $inZip['00_MANIFEST.json'] = 'C' * 64; $inZip['SEAL.txt'] = 'D' * 64
+    $z = Join-Path $sandbox 'big.zip'; $zip = [System.IO.Compression.ZipFile]::Open($z, 'Create')
+    $man = @{ Files = @($inZip.Keys | Where-Object { $_ -notin 'SEAL.txt', '00_MANIFEST.json' } | ForEach-Object { @{ File = $_; Sha256 = $inZip[$_] } }); ZipEntriesAtManifestTime = @() } | ConvertTo-Json -Depth 4 -Compress
+    $seal = @($inZip.Keys | Where-Object { $_ -notin 'SEAL.txt', 'extra.txt' } | ForEach-Object { '{0}  {1}' -f $inZip[$_], $_ }) -join "`r`n"
+    foreach ($e in @(@('00_MANIFEST.json', $man), @('SEAL.txt', $seal))) { $w = New-Object System.IO.StreamWriter($zip.CreateEntry($e[0]).Open()); $w.Write($e[1]); $w.Dispose() }; $zip.Dispose()
+    function Get-ZipEntryHashes { $inZip }; $o = Join-Path $sandbox 'bigout'; [void][IO.Directory]::CreateDirectory($o); $c = [System.Diagnostics.Stopwatch]::StartNew(); Invoke-PostSealCheck $z $o 'B'; $sec = $c.Elapsed.TotalSeconds
+    $t = [IO.File]::ReadAllText((Join-Path $o 'QUALITY-CHECK-B.txt')); if ($sec -gt 10) { throw "took $sec s" }; if ($t -notmatch '1 zip entr') { throw $t }; $t -match '\[OK\] Evidence manifest is complete: all 2001' -and $t -match '0 entr\(ies\) changed or missing, 1 zip entr\(ies\) not in the seal' }
+T static progress 'the player sees what is happening while the files are packed' {
+    $b = @($top | Where-Object { $_.Name -eq 'Save-FinalPackage' })[0].Extent.Text; @(1..4 | Where-Object { $b -match "Step $_ of 4" }).Count -eq 4 -and $source -match 'Packing your files\. This usually takes' }
 
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----

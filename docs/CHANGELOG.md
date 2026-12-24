@@ -1,3 +1,12 @@
+# REC Rules V12.3.6: fixes after the first real run as Administrator (build 2026-12-24b)
+
+Tests: 515 of 515 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (10 new). Practice runs of all three tiers went through to the ZIP. **Not run yet: this version as Administrator, and Tier 2 and 3 as Administrator.**
+
+- A click inside the PowerShell window ("Select" in the title bar) no longer pauses the run. Selecting with the mouse is switched off for that window while the script runs, and put back at the end. In the real run such a click held the script up for almost a minute.
+- The script waits up to 40 seconds for Roblox to close, tries again every 10 seconds, and says that it is still closing. Before, it gave up after 10 seconds and asked the player to close a game that was already closing. How long it took, or why it failed, is in the custody log.
+- While the files are packed, the window shows which of the 4 steps is running.
+- Packing is faster. The check of the finished ZIP took 21.6 seconds in the real run; on the same ZIP it now takes 0.7. The signatures of the Roblox files are read a few at a time and each folder is listed once. File fingerprints are read directly. The checks themselves and their results are the same.
+
 # REC Rules V12.3.5: full review, installer fixed, fewer steps for the player (build 2026-12-24a)
 
 Tests: 505 of 505 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6. The same tests on the old script and the old test file: 282 of 285. Practice runs of all three tiers on a real PC went through to the ZIP. **Not run yet: the whole script as Administrator, the real reinstall, and the checks on an open game.**
