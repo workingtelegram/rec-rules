@@ -114,7 +114,8 @@ foreach ($n in 'Investigation', 'Scans (END-OF-MATCH)', 'Scan-Startup (END-OF-MA
 }
 T executed outcome 'a failed health row cannot end Compliant' { [void]$global:Health.Add([PSCustomObject]@{ Name = 'UDP endpoint listing'; Status = 'FAILED'; Note = 'x' }); (Outcome) -eq 'INCOMPLETE' }
 T executed outcome 'a V12 source that COULD NOT RUN cannot end Compliant' { $global:ReportData.Sources['Correlation'] = 'COULD NOT RUN: boom'; (Outcome) -eq 'INCOMPLETE' }
-T executed outcome 'free text that is merely unrecognised in a non-core V12 source is not treated as a crash' { $global:ReportData.Sources['Nearby Sharing'] = 'setting A is 1'; (Outcome) -eq 'CLEAN' }
+T executed outcome 'free text that is merely unrecognised in a non-core V12 source is not treated as a crash' { $global:ReportData.Sources['Extra information'] = 'setting A is 1'; (Outcome) -eq 'CLEAN' }
+T executed outcome 'a core V12 source with text that is not understood cannot end Compliant' { $global:ReportData.Sources['Nearby Sharing'] = 'setting A is 1'; (Outcome) -eq 'INCOMPLETE' }
 T executed outcome 'a measured league-rule break is a confirmed violation' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; $r = Get-CurrentFinalOutcome; $r.Outcome -eq 'RULE BROKEN' -and $r.RulesOnly }
 T executed outcome 'rule wording does not claim cheating' { Add-Finding 'RULE' 'Display' 'two displays' 'd'; (@(Get-FinalOutcomeLines) -join ' ') -match 'not by itself evidence that the player cheated' }
 T executed outcome 'a known-cheat hash match without a V12 flag is unresolved, not Compliant' { Add-Finding 'CHECK' 'Software' 'A file matches a staff-supplied known-cheat SHA-256 hash' 'x'; (Outcome) -eq 'SUSPICIOUS' }
@@ -171,7 +172,7 @@ T executed deferred 'Invoke-DeferredScans end to end clears the postponed entry'
     Invoke-DeferredScans; (Outcome) -eq 'CLEAN' }
 T executed deferred 'skipping postponed checks stays Incomplete' {
     function Test-RobloxRunning { $true }
-    Set-Collector 'Scan-Startup (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'; [void]$global:DeferredScanSteps.Add('Scan-Startup'); $global:Answers.Enqueue('SKIP')
+    Set-Collector 'Scan-Startup (END-OF-MATCH)' 'Skipped' 'postponed: Roblox was open'; [void]$global:DeferredScanSteps.Add('Scan-Startup'); foreach ($a in '', '', 'SKIP') { $global:Answers.Enqueue($a) }
     Invoke-DeferredScans; (Outcome) -eq 'INCOMPLETE' }
 
 # ===================== launcher policy =====================
@@ -1104,12 +1105,12 @@ T executed silent 'Task Manager is still shown at the end' { $tm = @($top | Wher
 
 # ---- bug fixes ----
 T executed bugs 'virtual desktop count is found when the first key has no value' {
-    function Test-Path { $true }
-    function Get-ItemProperty { param($Path, $Name, $ErrorAction) if ($Path -like '*SessionInfo*') { return [PSCustomObject]@{ Other = 1 } }; return [PSCustomObject]@{ VirtualDesktopIDs = [byte[]](1..32) } }
+    $global:NativeOk = $false; function Test-Path { $true }
+    function Get-ItemProperty { param($LiteralPath, $ErrorAction) if ($LiteralPath -like '*SessionInfo*') { return [PSCustomObject]@{ Other = 1 } }; return [PSCustomObject]@{ VirtualDesktopIDs = [byte[]](1..32) } }
     (Get-VirtualDesktopCount) -eq 2 }
-T executed bugs 'virtual desktop count is $null (not a guess) when no key holds the value' {
-    function Test-Path { $true }; function Get-ItemProperty { param($Path, $Name, $ErrorAction) [PSCustomObject]@{ Other = 1 } }
-    $null -eq (Get-VirtualDesktopCount) }
+T executed bugs 'Windows keeps no list with one virtual desktop, so a place without the list means one; no place at all means not known' {
+    $global:NativeOk = $false; function Test-Path { $true }; function Get-ItemProperty { param($LiteralPath, $ErrorAction) [PSCustomObject]@{ Other = 1 } }; $one = Get-VirtualDesktopCount
+    function Test-Path { $false }; $one -eq 1 -and $null -eq (Get-VirtualDesktopCount) }
 T executed bugs 'firewall: "no matching rules" means zero rules, not a failed read' {
     function Get-NetFirewallRule { throw 'No matching MSFT_NetFirewallRule objects found by CIM query for instances of the root/standardcimv2/MSFT_NetFirewallRule class' }
     Scan-FirewallRules 'T'; $n = $global:TestNotes -join ' '
@@ -1537,6 +1538,157 @@ T executed reports 'START HERE puts a detected cheat first, then possible ones, 
 T executed reports 'repeated observations are counted once, however often the report asks' {
     function Get-DupKey { 'same' }; $rows = @(1..3 | ForEach-Object { [PSCustomObject]@{ F = [PSCustomObject]@{ Id = "F-000$_"; Time = (Get-Date).AddSeconds($_) } } }); [void](Get-DuplicateMap $rows); [void](Get-DuplicateMap $rows); @($global:DupCount['F-0001']).Count -eq 2 }
 T static reports 'the machine-readable flag list is a list also when there is only one flag' { $source -match 'ConvertTo-Json -InputObject @\(\$js\)' }
+
+# ---- V12.3.5: evidence, reports and the package ----
+foreach ($n in '$global:UsnLineRx', '$global:ExpectedProvider', '$global:EvidenceStatuses') { Import-Assignment $n }
+$script:guardText = @($funcAsts | Where-Object { $_.Name -eq 'Start-SessionGuard' })[0].Extent.Text
+T static desktops 'the live guard counts desktops with the same code as the rest of the script' { $script:guardText -match 'Get-VDeskListCount' -and $script:guardText -notmatch 'VirtualDesktopIDs' }
+T executed desktops 'more windows than the desktop list explains means not known, and one desktop without a list is one' {
+    function Get-VDeskListCount { 1 }; $global:NativeOk = $false; $one = Get-VirtualDesktopCount; function Get-VDeskListCount { 3 }; $three = Get-VirtualDesktopCount; function Get-VDeskListCount { 0 }; $none = Get-VirtualDesktopCount
+    $one -eq 1 -and $three -eq 3 -and $null -eq $none -and $global:VDeskWhy }
+
+T executed rules 'a league rule that was never measured makes the run INCOMPLETE; a measured break of it does not count as a gap' {
+    $global:MatchStart = (Get-Date).AddMinutes(-5); $global:MatchEnd = Get-Date; $global:RuleChecked = @{}; foreach ($k in $global:RuleDefs.Keys) { $global:RuleChecked[$k] = $true }
+    $all = Outcome; $global:RuleChecked.Remove('Desktop'); $gap = Outcome; Add-Finding 'RULE' 'Desktop' 'two desktops' 'd'; $rows = @(Get-UnmeasuredRuleRows).Count; $broken = Outcome
+    $all -eq 'CLEAN' -and $gap -eq 'INCOMPLETE' -and $rows -eq 0 -and $broken -eq 'RULE BROKEN' }
+T executed rules 'Tier 1 is not marked down for the allowed-programs rule, which it does not have' {
+    $global:MatchEnd = Get-Date; $global:FullChecks = $false; $global:RuleChecked = @{}; foreach ($k in $global:RuleDefs.Keys) { if ($k -ne 'AllowedPrograms') { $global:RuleChecked[$k] = $true } }; @(Get-UnmeasuredRuleRows).Count -eq 0 }
+
+T executed zipfile 'a zip that another program holds for a moment is packed and read again, and a missing one is reported at once' {
+    $z = Join-Path $sandbox 'held.zip'; $d = Join-Path $sandbox 'held'; New-Item -ItemType Directory $d -Force | Out-Null; Set-Content (Join-Path $d 'a.txt') 'one'; Add-FilesToZip $z $d (Get-ChildItem $d -File)
+    $script:lock = [IO.File]::Open($z, 'Open', 'Read', 'None'); $script:waits = 0; function Start-Sleep { $script:waits++; if ($script:waits -eq 2 -and $script:lock) { $script:lock.Dispose(); $script:lock = $null } }
+    try { $h = Get-ZipEntryHashes $z } finally { if ($script:lock) { $script:lock.Dispose() } }
+    $n = $script:waits; $gone = Get-ZipEntryHashes (Join-Path $sandbox 'nothere.zip'); $n -eq 2 -and $h.Count -eq 1 -and $h['a.txt'] -eq (Get-FileSha (Join-Path $d 'a.txt')) -and $null -eq $gone -and $script:waits -eq 2 }
+T executed zipfile 'one file that cannot be read is named and does not stop the others' {
+    $d = Join-Path $sandbox 'onebad'; New-Item -ItemType Directory $d -Force | Out-Null; foreach ($i in 1..4) { Set-Content (Join-Path $d "f$i.txt") "text $i" }; $z = Join-Path $sandbox 'onebad.zip'; $l = [IO.File]::Open((Join-Path $d 'f2.txt'), 'Open', 'Read', 'None')
+    try { Add-FilesToZip $z $d (Get-ChildItem $d -File) } finally { $l.Dispose() }
+    $h = Get-ZipEntryHashes $z; $h.Count -eq 3 -and -not $h.ContainsKey('f2.txt') -and (Outcome) -eq 'INCOMPLETE' -and [string]$global:Collectors['Package step: files for the package'].Detail -match 'f2\.txt' }
+T executed zipfile 'a folder given by its short 8.3 name gives the same names inside the zip' {
+    $d = Join-Path $sandbox 'a folder with a long name'; New-Item -ItemType Directory (Join-Path $d 'sub') -Force | Out-Null; Set-Content (Join-Path $d 'sub\a.txt') 'x'
+    $s = $d; try { $s = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($d).ShortPath } catch {}
+    $z = Join-Path $sandbox 'short.zip'; Add-FilesToZip $z $s (Get-ChildItem -LiteralPath $d -File -Recurse); (@((Get-ZipEntryHashes $z).Keys) -join '|') -eq 'sub/a.txt' }
+
+T executed copies 'hidden files and names that are too long are kept in the copy of a folder' {
+    $src = Join-Path $sandbox 'cpsrc'; New-Item -ItemType Directory (Join-Path $src 'in') -Force | Out-Null; Set-Content (Join-Path $src 'a.txt') 'a'; Set-Content (Join-Path $src 'in\h.txt') 'h'; (Get-Item (Join-Path $src 'in\h.txt')).Attributes = 'Hidden'
+    $long = ('n' * 200) + '.lnk'; [IO.File]::WriteAllText($(if ($env:OS) { '\\?\' } else { '' }) + (Join-Path $src $long), 'long'); $dest = Join-Path $sandbox 'cpout'; $r = Copy-ArtifactDir 'Test' $src $dest
+    $got = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force | ForEach-Object { $_.Name })
+    $r -match '^OK' -and $got -contains 'a.txt' -and $got -contains 'h.txt' -and (Get-Content -LiteralPath (Join-Path $dest 'LONG-NAMES.txt') -Raw) -match [regex]::Escape($long) -and @($got | Where-Object { $_ -like 'LONG-NAME-001*' }).Count -eq 1 -and (Outcome) -eq 'CLEAN' }
+T executed copies 'a file that cannot be copied is named and makes the copy partial' {
+    $src = Join-Path $sandbox 'cpbad'; New-Item -ItemType Directory $src -Force | Out-Null; Set-Content (Join-Path $src 'a.txt') 'a'; Set-Content (Join-Path $src 'b.txt') 'b'; $l = [IO.File]::Open((Join-Path $src 'b.txt'), 'Open', 'Read', 'None')
+    try { $r = Copy-ArtifactDir 'Test' $src (Join-Path $sandbox 'cpbad_out') } finally { $l.Dispose() }
+    $c = $global:Collectors['Package step: copy of Test']; $r -match '^PART' -and $c.State -eq 'Partially Completed' -and $c.Detail -match 'b\.txt' -and (Outcome) -eq 'INCOMPLETE' }
+
+function New-SealedZip([string]$name) {
+    $d = Join-Path $sandbox $name; New-Item -ItemType Directory $d -Force | Out-Null; Set-Content (Join-Path $d 'a.txt') 'one'; Set-Content (Join-Path $d 'b.txt') 'two'; $global:FindingsZip = Join-Path $sandbox ($name + '.zip')
+    Add-FilesToZip $global:FindingsZip $d (Get-ChildItem $d -File); $global:StartSealHash = New-ZipSeal $global:FindingsZip 'START_SEAL.txt' 'START SEAL'; $w = Join-Path $sandbox ($name + '_work'); New-Item -ItemType Directory $w -Force | Out-Null; return $w
+}
+function Get-Titles { @($global:Findings | ForEach-Object { $_.Title }) -join '|' }
+T executed seal 'untouched start files pass, and the seal is the one shown on camera' {
+    $w = New-SealedZip 'seal1'; Invoke-StartSealRecheck $w; $sha = (Get-ZipEntryHashes $global:FindingsZip)['START_SEAL.txt']; $global:Findings.Count -eq 0 -and $sha -eq $global:StartSealHash -and $global:Recheck.Changed -eq 0 }
+T executed seal 'a changed start file is found' {
+    $w = New-SealedZip 'seal2'; $z = [System.IO.Compression.ZipFile]::Open($global:FindingsZip, 'Update'); try { $z.GetEntry('a.txt').Delete(); $o = $z.CreateEntry('a.txt').Open(); $o.Write([byte[]](65, 66), 0, 2); $o.Dispose() } finally { $z.Dispose() }
+    Invoke-StartSealRecheck $w; (Get-Titles) -match 'no longer match the start seal' }
+T executed seal 'a start file AND its seal rewritten together are still found, because the seal is no longer the one shown on camera' {
+    $w = New-SealedZip 'seal3'; $z = [System.IO.Compression.ZipFile]::Open($global:FindingsZip, 'Update'); try { $z.GetEntry('a.txt').Delete(); $o = $z.CreateEntry('a.txt').Open(); $o.Write([byte[]](65, 66), 0, 2); $o.Dispose() } finally { $z.Dispose() }
+    [void](New-ZipSeal $global:FindingsZip 'START_SEAL.txt' 'START SEAL'); Invoke-StartSealRecheck $w; (Get-Titles) -match 'no longer match the start seal' -and (Get-Content (Join-Path $w '00_START_SEAL_RECHECK.txt') -Raw) -match 'NOT the one shown on camera' }
+T executed seal 'the zip from the start being gone is a finding and a gap' {
+    $w = New-SealedZip 'seal4'; Remove-Item -LiteralPath $global:FindingsZip; Invoke-StartSealRecheck $w; (Get-Titles) -match 'was gone when the match had ended' -and (Outcome) -eq 'INCOMPLETE' }
+
+$script:usnQ = @('Journalkennung            : 0x01d9aa11bb22cc33', 'Erster USN                : 0x0000000000000400', 'Naechste USN              : 0x0000000000009000')
+T executed journal 'the state of the file-change journal is read in another Windows language, and "not active" is told apart from "not allowed"' {
+    function fsutil { $global:LASTEXITCODE = 0; $script:usnQ }; $ok = Get-UsnState; function fsutil { $global:LASTEXITCODE = 1; 'Fehler 1179: Das Journal ist nicht aktiv.' }; $off = Get-UsnState; function fsutil { $global:LASTEXITCODE = 1; 'Fehler 5: Zugriff verweigert' }; $no = Get-UsnState
+    $ok.Ok -and $ok.Id -eq '0x01d9aa11bb22cc33' -and $ok.Next -eq '0x0000000000009000' -and $off.Off -and -not $off.Ok -and -not $no.Off -and -not $no.Ok }
+$script:usnRows = @(
+    '0x0000000000001000,"cheat.exe",18,0x00000100,"Datei erstellen","24.12.2026 01:00:00",0x20,"Archiv",0x1,0x2,0x0,0x0,3,0,60'
+    '0x0000000000001100,"cheat.exe",18,0x00000200,"Datei loeschen | Schliessen","24.12.2026 01:00:09",0x20,"Archiv",0x1,0x2,0x0,0x0,3,0,60'
+    '0x0000000000001200,"__PSScriptPolicyTest_ab.ps1",50,0x00000100,"Datei erstellen","24.12.2026 01:00:10",0x20,"Archiv",0x1,0x2,0x0,0x0,3,0,60'
+    '0x0000000000001300,"__PSScriptPolicyTest_ab.ps1",50,0x00000200,"Datei loeschen","24.12.2026 01:00:10",0x20,"Archiv",0x1,0x2,0x0,0x0,3,0,60'
+    '0x0000000000001400,"notes.txt",18,0x00000100,"Datei erstellen","24.12.2026 01:00:11",0x20,"Archiv",0x1,0x2,0x0,0x0,3,0,60')
+T executed journal 'journal lines in another language are understood by their numbers' {
+    $r = ConvertFrom-UsnLine $script:usnRows[1]; $t = ConvertFrom-UsnLine $script:usnRows[4]; $r.Name -eq 'cheat.exe' -and $r.Gone -and -not $r.Made -and $r.Usn -eq 0x1100 -and $r.What -eq 'deleted' -and $null -eq $t }
+T executed journal 'a program made and deleted during the match is listed; before the match and PowerShell''s own test file are not' {
+    $rows = @($script:usnRows | ForEach-Object { ConvertFrom-UsnLine $_ }); $global:SnapStart = @{ Usn = '0x0000000000000f00' }; $global:SnapEnd = @{ Usn = '0x0000000000009000' }; $in = @(Get-ShortLivedFiles $rows); $global:SnapStart = @{ Usn = '0x0000000000002000' }; $out = @(Get-ShortLivedFiles $rows)
+    ($in -join '|') -eq 'cheat.exe' -and $out.Count -eq 0 }
+T executed journal 'the journal of this session is read once, and a journal that cannot be read is a gap' {
+    $global:SessionUsn = '0x0000000000000500'; $global:SnapStart = @{ Usn = '0x0000000000000f00' }; $script:jr = 0
+    function fsutil { if ($args[1] -eq 'queryjournal') { $global:LASTEXITCODE = 0; return $script:usnQ }; $global:LASTEXITCODE = $script:jr; if ($script:jr) { 'Fehler 5: Zugriff verweigert' } else { $script:usnRows } }
+    $n = @(Get-SessionFileRecords).Count; $s1 = Outcome; $script:jr = 1; $bad = @(Get-SessionFileRecords).Count; $n -eq 4 -and $s1 -eq 'CLEAN' -and $bad -eq 0 -and (Outcome) -eq 'INCOMPLETE' }
+
+T executed allowlist 'every entry of an allowlist with several programs is read' {
+    $p = Join-Path $sandbox 'rec_allowlist.json'; [IO.File]::WriteAllText($p, (ConvertTo-Json @(@{ Name = 'A'; Path = 'C:\a.exe'; Sha256 = ('a' * 64); Reason = 'r' }, @{ Name = 'B'; Path = 'C:\b.exe'; Signer = 'S'; Reason = 'r' }, @{ Name = 'C'; Path = 'C:\c.exe'; Reason = 'r' })))
+    $r = Read-Allowlist $p; $r.Entries.Count -eq 2 -and $r.Problems.Count -eq 1 -and $r.Entries[1].Signer -eq 'S' }
+
+T executed refresh 'when the result changes at the end, every report that shows it says the same' {
+    $w = Join-Path $sandbox 'refresh'; New-Item -ItemType Directory $w -Force | Out-Null
+    Set-Content (Join-Path $w 'FINAL_OUTCOME.txt') @(Get-FinalOutcomeLines) -Encoding UTF8
+    Set-Content (Join-Path $w 'flags.txt') (@(Get-ResultBlockLines) + @('head') + @(Get-OutcomeSectionLines 0) + @(' EVIDENCE RULES:', 'tail')) -Encoding UTF8
+    Set-Content (Join-Path $w '00_FLAGS_SUMMARY.txt') (@('top') + @(Get-SummaryStatusLines) + @(' Tier            : 2', 'tail')) -Encoding UTF8
+    Set-Content (Join-Path $w '00_REPORT.html') @('<h1>x</h1>', (Get-HtmlResultLine), '<div class="card mu">Everything here was measured', '</html>') -Encoding UTF8
+    Set-Collector 'Package step: something' 'Failed' 'boom'; Update-FinalOutcomeFiles $w
+    $ok = $true; foreach ($f in 'FINAL_OUTCOME.txt', 'flags.txt', '00_FLAGS_SUMMARY.txt', '00_REPORT.html') { $t = Get-Content (Join-Path $w $f) -Raw; if ($t -cnotmatch 'INCOMPLETE' -or $t -cmatch 'RESULT: COMPLIANT|OUTCOME: CLEAN|Outcome   : CLEAN|CHANGED WHILE') { $ok = $false; $script:why = $f } }
+    $ok -and (Get-Content (Join-Path $w 'flags.txt') -Raw) -match 'tail' -and (Get-Content (Join-Path $w '00_REPORT.html') -Raw) -match '</html>' }
+T executed refresh 'when the findings zip cannot be written the reports go into a second zip, and the result says so' {
+    $w = Join-Path $sandbox 'pkg2'; New-Item -ItemType Directory $w -Force | Out-Null; Set-Content (Join-Path $w 'FINAL_OUTCOME.txt') @(Get-FinalOutcomeLines) -Encoding UTF8; Set-Content (Join-Path $w 'x.txt') 'x'
+    $global:FindingsZip = Join-Path $sandbox 'FINDINGS-1.zip'; Set-Content $global:FindingsZip 'not a zip'; function Write-Manifest {}; $script:adds = 0
+    function Add-FilesToZip($zip, $root, $files) { $script:adds++; if ($zip -notlike '*-REPORTS.zip') { throw 'in use' }; $script:packed = @($files | ForEach-Object { $_.Name }) }
+    $z = Save-PackageZip $w $sandbox '1'; $z -like '*-REPORTS.zip' -and $global:FindingsZip -eq $z -and $script:packed -contains 'x.txt' -and (Get-Content (Join-Path $w 'FINAL_OUTCOME.txt') -Raw) -match 'INCOMPLETE' }
+T executed refresh 'when the Desktop cannot be used, another folder is used and the player is told where' {
+    $keep = $env:PUBLIC; $global:AcFolder = $null; $env:PUBLIC = Join-Path $sandbox 'public'; New-Item -ItemType Directory $env:PUBLIC -Force | Out-Null
+    $src = ${function:Get-AcFolder}.ToString() -replace '\[string\]\[Environment\]::GetFolderPath\(''Desktop''\)', '''Z:\no such place'''; Set-Item 'function:local:Get-AcFolder' ([scriptblock]::Create($src))
+    try { $f = Get-AcFolder; $f -eq (Join-Path $env:PUBLIC 'AC-FINDINGS') -and (Test-Path -LiteralPath $f) -and @(Get-ChildItem -LiteralPath $f).Count -eq 0 -and (Get-AcPlace) -match 'public' -and ($global:TestNotes -join ' ') -match 'Desktop could not be used' } finally { $env:PUBLIC = $keep; $global:AcFolder = $null } }
+
+function New-Snap([hashtable]$More = @{}) { $s = @{ Label = 'x'; Time = Get-Date; Drivers = @{}; Services = @{}; Pnp = @{}; Pf = @{}; Run = @{}; Tasks = @{}; Certs = @{}; Hosts = 'h'; Displays = 1; VDesk = 1; Procs = @{}; ProcList = @(); Usn = $null; Vpn = @{}; Failed = @(); WinHttpProxy = 'a'; UserProxy = 'b' }; foreach ($k in $More.Keys) { $s[$k] = $More[$k] }; return $s }
+T executed snapshots 'a list that could not be read is named as not compared instead of looking like changes' {
+    $o = Compare-Snapshots (New-Snap @{ Failed = @('services') }) (New-Snap @{ Services = @{ A = 'a'; B = 'b' } }); $global:Findings.Count -eq 0 -and ($o -join ' ') -match 'NOT COMPARED.*services' -and (Outcome) -eq 'INCOMPLETE' }
+T executed snapshots 'the oldest Prefetch files leaving a full folder is normal, a recent one leaving is not' {
+    $now = Get-Date; $full = @{}; foreach ($i in 1..1000) { $full["P$i.pf"] = $now.AddHours(-$i) }; $old = $full.Clone(); foreach ($i in 990..1000) { $old.Remove("P$i.pf") }; $rec = $full.Clone(); $rec.Remove('P1.pf')
+    [void](Compare-Snapshots (New-Snap @{ Pf = $full }) (New-Snap @{ Pf = $old })); $a = $global:Findings.Count; [void](Compare-Snapshots (New-Snap @{ Pf = $full }) (New-Snap @{ Pf = $rec })); $a -eq 0 -and (Get-Titles) -match 'Prefetch file\(s\) present at the start are missing' }
+T executed snapshots 'a startup entry that points to something else at the end is found' {
+    [void](Compare-Snapshots (New-Snap @{ Run = @{ 'k|a' = 'C:\good.exe' } }) (New-Snap @{ Run = @{ 'k|a' = 'C:\other.exe' } })); (Get-Titles) -match 'points to something else at the end' }
+
+function New-ErRec([int]$id, [long]$rid, [string]$log, [datetime]$at, [hashtable]$more = @{}) { $r = @{ EventId = $id; RecordId = $rid; LogName = $log; Log = ''; Provider = ''; Computer = 'PC1'; Time = $at; TimeUtc = $at.ToUniversalTime(); Conflict = $false }; foreach ($k in $more.Keys) { $r[$k] = $more[$k] }; return [PSCustomObject]$r }
+T executed recheck 'a computer name that Windows cut to 15 characters is the same PC; another name is not' {
+    (Test-SameComputer 'LONGCOMPUTERNAME-01.home' 'LONGCOMPUTERNAM') -and (Test-SameComputer 'pc1' 'PC1') -and -not (Test-SameComputer 'PC2' 'PC1') -and -not (Test-SameComputer 'LONGCOMPUTERXXX-01' 'LONGCOMPUTERNAM') }
+T executed recheck 'a record is only confirmed by its own log, number and event' {
+    $t = Get-Date; $global:LogAccess = @{}; $scm = @{ Provider = 'Service Control Manager' }; $recs = @((New-ErRec 7045 10 'System' $t $scm), (New-ErRec 1102 11 'Security' $t), (New-ErRec 7045 12 'System' $t @{ Provider = 'Someone Else' }), (New-ErRec 7045 13 'System' $t)); $ref = { param($l, $e, $r) [PSCustomObject]@{ Log = $l; EventId = $e; RecordId = $r } }
+    $ok = Get-RecordVerdict (& $ref 'System' 7045 10) 10 $recs $t 'PC1'; $ev = Get-RecordVerdict (& $ref 'System' 7040 10) 10 $recs $t 'PC1'; $oth = Get-RecordVerdict (& $ref 'System' 1102 11) 11 $recs $t 'PC1'; $pc = Get-RecordVerdict (& $ref 'System' 7045 10) 10 $recs $t 'OTHER'; $src = Get-RecordVerdict (& $ref 'System' 7045 12) 12 $recs $t 'PC1'; $nosrc = Get-RecordVerdict (& $ref 'System' 7045 13) 13 $recs $t 'PC1'
+    $ok.Status -eq 'Validated' -and $ev.Status -eq 'Disagree' -and $oth.Status -eq 'Unavailable' -and $pc.Status -eq 'Disagree' -and $src.Status -eq 'Disagree' -and $nosrc.Status -eq 'Incomplete' }
+T executed recheck 'a program is confirmed by number, start time and file together, and a finding about two programs is not called contradicted' {
+    $t = [datetime]'2026-12-24 01:02:03'; $reg = @([PSCustomObject]@{ PID = 50; Start = $t; Path = 'C:\a\x.exe' }); $good = Get-ProcessEvidence 50 '2026-12-24 01:02:03' @('C:\a\x.exe') $reg; $late = Get-ProcessEvidence 50 '2026-12-24 01:09:03' @('C:\a\x.exe') $reg; $num = Get-ProcessEvidence 50 '' @() $reg
+    $global:LogEvCheck = @{}; $global:EvidenceHashesUsed = 0; $global:EvidenceHashBudget = 5; $global:EventRecords = @(); $global:ProcRegistry = @{ a = $reg[0]; b = [PSCustomObject]@{ PID = 60; Start = $t.AddMinutes(1); Path = 'C:\b\y.exe' } }
+    $e = Get-FindingEvidence ([PSCustomObject]@{ Id = 'F1'; Area = 'A'; Title = 'two programs'; Detail = 'PID 50 started 2026-12-24 01:02:03 opened PID 60 started 2026-12-24 01:03:03'; Time = $t })
+    $good.Status -eq 'Validated' -and $late.Status -eq 'Disagree' -and $num.Status -eq 'Indirect' -and @($e.Items | Where-Object { $_.Status -eq 'Disagree' }).Count -eq 0 -and @($e.Items).Count -eq 2 }
+
+function New-GProc([int]$id, [int]$parent, [string]$name, [string]$path, [int]$sec) { [PSCustomObject]@{ Kind = 'PROC'; Time = $script:gm.AddSeconds($sec); PID = $id; PPID = $parent; Name = $name; Path = $path; Detail = ''; Sig = ''; Signer = ''; Sha256 = '' } }
+function New-SProc([int]$id, [int]$parent, [string]$name, [string]$path, [string]$pn = '') { [PSCustomObject]@{ PID = $id; PPID = $parent; Name = $name; Path = $path; ParentName = $pn } }
+$script:gm = Get-Date
+function Use-Guard($log, $procs) {
+    $script:gm = (Get-Date).AddMinutes(-5); $global:MatchStart = $script:gm.AddSeconds(-30); $global:RuleStart = $global:MatchStart; $global:MatchEnd = Get-Date; $global:SnapStart = @{ ProcList = @($procs) }; $global:GuardLog = @(& $log)
+}
+$script:gverdict = { param($n, $p) $w = ($p -like 'C:\Windows\*'); $k = ($p -match 'Discord|Roblox'); [PSCustomObject]@{ Class = $(if ($w) { 'Windows' } elseif ($k) { 'Discord' } else { 'Other' }); Verified = ($w -or $k); Unreadable = $false; Mismatch = $false; Reason = 'r'; Location = $(if ($w) { 'Windows' } else { 'User' }); Path = $p; Spare = $false; Cn = ''; Status = 'Valid' } }
+T executed guardlog 'a program that the player opened from the desktop, also through a command window, breaks the allowed-programs rule' {
+    function Get-ProcessAuditEvents {}; function Get-ProcVerdict($n, $p) { & $script:gverdict $n $p }; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    Use-Guard { New-GProc 901 100 'cmd.exe' 'C:\Windows\System32\cmd.exe' 1; New-GProc 902 901 'tool.exe' 'D:\t\tool.exe' 2 } @((New-SProc 100 1 'explorer.exe' 'C:\Windows\explorer.exe'))
+    Convert-GuardLog; @($global:Findings | Where-Object { $_.Kind -eq 'RULE' -and $_.Area -eq 'AllowedPrograms' -and $_.Detail -match 'tool\.exe' }).Count -eq 1 }
+T executed guardlog 'a command window started by a scheduled task or service is not the player opening a program' {
+    function Get-ProcessAuditEvents {}; function Get-ProcVerdict($n, $p) { & $script:gverdict $n $p }; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    Use-Guard { New-GProc 901 200 'cmd.exe' 'C:\Windows\System32\cmd.exe' 1; New-GProc 902 901 'upd.exe' 'D:\t\upd.exe' 2 } @((New-SProc 200 1 'svchost.exe' 'C:\Windows\System32\svchost.exe'))
+    Convert-GuardLog; @($global:Findings | Where-Object { $_.Kind -eq 'RULE' }).Count -eq 0 }
+T executed guardlog 'a process number that Windows hands out again does not make a player''s program one of this script''s own' {
+    function Get-ProcessAuditEvents {}; function Get-ProcVerdict($n, $p) { & $script:gverdict $n $p }; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    Use-Guard { New-GProc 911 $PID 'netsh.exe' 'C:\Windows\System32\netsh.exe' 1; New-GProc 911 100 'cmd.exe' 'C:\Windows\System32\cmd.exe' 60; New-GProc 912 911 'tool.exe' 'D:\t\tool.exe' 61 } @((New-SProc 100 1 'explorer.exe' 'C:\Windows\explorer.exe'))
+    Convert-GuardLog; @($global:Findings | Where-Object { $_.Kind -eq 'RULE' -and $_.Detail -match 'tool\.exe' }).Count -eq 1 }
+T executed guardlog 'a helper of an allowed program that was already open is no rule break, and an unknown program it starts is' {
+    function Get-ProcessAuditEvents {}; function Get-ProcVerdict($n, $p) { & $script:gverdict $n $p }; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    Use-Guard { New-GProc 921 300 'helper.exe' 'C:\Windows\System32\helper.exe' 1; New-GProc 922 300 'dl.exe' 'D:\t\dl.exe' 2 } @((New-SProc 300 100 'Discord.exe' 'C:\Users\a\Discord\Discord.exe'))
+    Convert-GuardLog; $r = @($global:Findings | Where-Object { $_.Kind -eq 'RULE' }); $r.Count -eq 1 -and $r[0].Detail -match 'dl\.exe' }
+T executed guardlog 'no recorded program start at all means the allowed-programs rule was not measured' {
+    function Get-ProcessAuditEvents {}; $global:SnapStart = $null; $global:GuardLog = @(); $global:MatchStart = (Get-Date).AddMinutes(-5); $global:MatchEnd = Get-Date; $global:RuleChecked = @{}; foreach ($k in $global:RuleDefs.Keys) { $global:RuleChecked[$k] = $true }
+    Convert-GuardLog; -not $global:RuleChecked['AllowedPrograms'] -and (Outcome) -eq 'INCOMPLETE' }
+
+T static restart 'values from an earlier run in the same window are cleared at the start' {
+    $lines = @($source -split "`n"); $at = 0; for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\$global:FindingsZip = \$null') { $at = $i; break } }; $blk = ($lines[$at..($at + 6)] -join "`n")
+    $at -gt 0 -and @('FindingsZip', 'StartSealHash', 'UnpackedFolder', 'AcFolder', 'SessionUsn', 'MatchRobloxPids', 'StrapRemoved' | Where-Object { $blk -notmatch ('\$global:' + $_ + ' = ') }).Count -eq 0 }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {

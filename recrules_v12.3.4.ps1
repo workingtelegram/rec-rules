@@ -146,7 +146,7 @@ function Show-LoadingBar($label, $color, $steps = 24, $delayMs = 20) {
 # functions before the real commands) or change how they behave. Whatever would do that is removed for this run, reported later, and put back at
 # the end. Everything else the player set up in this window is left alone.
 # =========================================================================
-$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt'.Split(' ')
+$global:UsedCommands = 'Add-Content Add-Member Add-Type Clear-Host Confirm-SecureBootUEFI ConvertFrom-Csv ConvertFrom-Json ConvertTo-Json Copy-Item Export-Csv ForEach-Object Format-List Format-Table Get-Acl Get-Alias Get-AppxPackage Get-AuthenticodeSignature Get-BitsTransfer Get-ChildItem Get-CimInstance Get-Command Get-Content Get-Counter Get-Disk Get-MpComputerStatus Get-MpThreat Get-MpThreatDetection Get-Partition Get-PhysicalDisk Get-Date Get-DnsClientCache Get-Event Get-FileHash Get-Item Get-ItemProperty Get-ItemPropertyValue Get-MpPreference Get-NetAdapter Get-NetFirewallApplicationFilter Get-NetFirewallRule Get-NetTCPConnection Get-NetUDPEndpoint Get-PnpDevice Get-PnpDeviceProperty Get-Process Get-ScheduledTask Get-Service Get-WinEvent Group-Object Import-Csv Invoke-CimMethod Join-Path Measure-Object Move-Item New-Item New-ItemProperty New-Object Out-Null Out-String Read-Host Register-ObjectEvent Remove-Event Remove-Item Remove-ItemProperty Select-Object Set-Alias Set-Clipboard Set-Content Set-Item Set-ItemProperty Set-StrictMode Sort-Object Split-Path Start-Process Start-Sleep Stop-Process Test-Path Wait-Process Where-Object Write-Host auditpol bcdedit findstr fsutil logman netsh systeminfo taskkill tasklist tracerpt wevtutil'.Split(' ')
 $global:ShadowRemoved = [System.Collections.ArrayList]::new()
 $global:ShadowNotes = [System.Collections.ArrayList]::new()
 $global:SessionSaved = @{ ModulePath = $env:PSModulePath; Path = $env:Path; Defaults = @{}; Aliases = @(); Functions = @(); ErrorAction = $ErrorActionPreference; WhatIf = $WhatIfPreference; Confirm = $ConfirmPreference; Progress = $ProgressPreference }
@@ -268,6 +268,33 @@ public static class RecNative {
         } finally { Marshal.FreeHGlobal(paths); Marshal.FreeHGlobal(modes); }
     }
 
+    // Which virtual desktop a window is on, asked through the interface Microsoft documents for this (IVirtualDesktopManager).
+    // Returns { windows that Windows placed on a desktop, how many of them are NOT on the desktop that is showing now }.
+    delegate bool WinProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WinProc cb, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [ComImport, Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDesktops {
+        [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr h, out int on);
+        [PreserveSig] int GetWindowDesktopId(IntPtr h, out Guid id);
+        [PreserveSig] int MoveWindowToDesktop(IntPtr h, ref Guid id);
+    }
+    public static int[] DesktopWindows() {
+        IDesktops d = (IDesktops)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")));
+        int known = 0; int away = 0;
+        WinProc cb = delegate(IntPtr h, IntPtr l) {
+            try {
+                Guid id; int on;
+                if (!IsWindowVisible(h) || d.GetWindowDesktopId(h, out id) != 0 || id == Guid.Empty) return true;
+                if (d.IsWindowOnCurrentVirtualDesktop(h, out on) != 0) return true;
+                known++; if (on == 0) away++;
+            } catch (Exception) { }
+            return true;
+        };
+        try { EnumWindows(cb, IntPtr.Zero); } finally { GC.KeepAlive(cb); Marshal.ReleaseComObject(d); }
+        return new int[] { known, away };
+    }
+
     public static string Scan(int pid) {
         IntPtr h = OpenProcess(0x1000, false, pid);          // query rights are enough: this only reads the memory map, never the memory
         if (h == IntPtr.Zero) return "BLOCKED:" + Marshal.GetLastWin32Error();
@@ -348,6 +375,14 @@ $global:RunMethod         = ''
 $global:RuleStart         = $null
 $global:DisplayIdsAtLock  = @{}
 $global:AuditOnText       = ''
+# A PowerShell window keeps these values after the script has ended. A second run in the same window used to write its reports into the zip of the first
+# run and to show the first run's fingerprint, so everything that belongs to one run is emptied here.
+$global:FindingsZip = $null; $global:StartSealHash = $null; $global:SealHash = $null; $global:ZipHash = $null; $global:FlagsCopy = $null; $global:UnpackedFolder = $null; $global:AcFolder = $null
+$global:SessionUsn = $null; $global:SessionUsnId = $null; $global:MatchRobloxPids = @(); $global:RunMustRestart = $false; $global:StrapRemoved = $false; $global:SysMainWasRunning = $null
+$global:CloseLog = @(); $global:DuplicateReport = @(); $global:ExcludedReport = @(); $global:AppStateBefore = $null; $global:AppStateAfter = $null; $global:RecorderFamily = $null
+$global:UacAtStart = $null; $global:ExclAtStart = $null; $global:OldRobloxFpsCap = $null; $global:RobloxWaitWhy = ''; $global:VDeskWhy = ''
+$global:ProcCache = $null; $global:ProcCacheAt = $null; $global:ProcAuditRows = @(); $global:HistoryLines = $null; $global:HistLogStatus = $null; $global:HistReadStat = $null
+$global:SwText = $null; $global:SwTextAt = $null; $global:Tmp_inv = $null; $global:Tmp_pnp = $null; $global:Tmp_sw = $null; $global:MatchedKeys = @(); $global:EtwName = $null
 
 # The "only allowed programs" rule applies from the moment the player is told everything is closed
 # (Tier 2/3) or from the start of the match (Tier 1), until the match ends.
@@ -794,7 +829,7 @@ $global:LookalikeTargets = @('svchost','csrss','lsass','smss','wininit','winlogo
 function Get-LookalikeOf([string]$name) {
     $n = ($name -replace '(?i)\.exe$', '').ToLower()
     if ($n.Length -lt 5) { return $null }
-    if ($global:LookalikeTargets -contains $n) { return $null }
+    if ($global:LookalikeTargets -contains $n -or $n -eq 'service') { return $null }   # "service.exe" is a normal name
     foreach ($t in $global:LookalikeTargets) {
         if ([Math]::Abs($t.Length - $n.Length) -gt 1) { continue }
         if ($t.Length -lt 5) { continue }
@@ -1293,11 +1328,14 @@ function Scan-Tamper([string]$label = 'SCAN') {
     }
     Get-LogClearFacts (Get-Date).AddDays(-14)
     Get-TimeChangeFacts 3
-    try {
-        $out = (& fsutil usn queryjournal $env:SystemDrive 2>&1 | Out-String); $rc = $LASTEXITCODE
-        # the exit code is the same in every Windows language; the text is not
-        if ($rc -ne 0) { Add-Finding 'CHECK' 'Tampering evidence' 'The USN change journal is not active or could not be queried' ('exit code {0}: {1}' -f $rc, (Get-OneLine $out.Trim() 200)) }
-    } catch { Add-StepLimit 'access' ('the USN change journal could not be checked: ' + $_.Exception.Message) }
+    # The file-change journal (USN). Some "tweak" guides switch it off, so "off" is a missing source. Off or started again WHILE this check runs is not.
+    $uj = Get-UsnState
+    if ($uj.Ok) {
+        if ($global:SessionUsnId -and $uj.Id -ne $global:SessionUsnId) { Add-Finding 'CHECK' 'Tampering evidence' 'The Windows file-change journal (USN) was deleted and started again while the check was running' ('journal ID at the start: {0}; now: {1}' -f $global:SessionUsnId, $uj.Id) }
+    } elseif ($uj.Off) {
+        if ($global:SessionUsnId) { Add-Finding 'CHECK' 'Tampering evidence' 'The Windows file-change journal (USN) was switched off while the check was running' $uj.Why }
+        else { Add-Finding 'CHECK' 'Evidence sources' 'The Windows file-change journal (USN) is switched off' $uj.Why }
+    } else { Add-StepLimit 'access' ('the file-change journal (USN) could not be checked: ' + $uj.Why) }
     try {
         # what Windows really started with this time (the same words in every language) ...
         $opt = [string](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control' -ErrorAction Stop).SystemStartOptions
@@ -4684,8 +4722,9 @@ function Merge-ForensicResults([switch]$Wait, [int]$TimeoutSec = 120) {
             $j.Done = $true; $global:BgLedger.StoppedOnTimeout++
             Stop-BackgroundJob $j
             Read-ForensicBag $j
-            Add-Note "Background scan '$($j.Name)' had not finished after $TimeoutSec s. It was stopped, and only the results it had produced by then were used."
-            Set-Collector ('Background scan: ' + $j.Name) 'Partially Completed' ("stopped after $TimeoutSec s before it finished")
+            $wt = $(if ($TimeoutSec -gt 0) { "after $TimeoutSec s" } else { 'when the reports were written' })
+            Add-Note "Background scan '$($j.Name)' had not finished $wt. It was stopped, and only the results it had produced by then were used."
+            Set-Collector ('Background scan: ' + $j.Name) 'Partially Completed' ("stopped $wt, before it finished")
         }
     }
 }
@@ -4965,17 +5004,49 @@ function Get-DisplayDetail {
     return $rows
 }
 
-function Get-VirtualDesktopCount {
+# How many virtual desktops Windows has on its list for this player. Windows only makes that list (VirtualDesktopIDs, 16 bytes for each desktop) when a
+# second desktop is added, so on a PC with one desktop the value is missing. Older versions of Windows keep it per sign-in session, newer ones next to
+# it; a place without the value must not stop the other one from being read. 0 = neither place exists, so nothing is known.
+# (The live guard runs this same text.)
+function Get-VDeskListCount {
     $sid = 0; try { $sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId } catch {}
-    # each key is tried on its own: a key without the value used to stop the whole read, so the count was never found
+    $seen = $false
     foreach ($k in @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\$sid\VirtualDesktops", 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops')) {
         try {
-            if (-not (Test-Path $k)) { continue }
-            $b = (Get-ItemProperty -Path $k -ErrorAction Stop).VirtualDesktopIDs
-            if ($b -is [byte[]] -and $b.Length -ge 16) { return [int]($b.Length / 16) }
+            if (-not (Test-Path -LiteralPath $k)) { continue }
+            $b = $null; $p = Get-ItemProperty -LiteralPath $k -ErrorAction Stop; $seen = $true
+            if ($p) { $b = $p.VirtualDesktopIDs }
+            if ($b -is [byte[]] -and $b.Length -ge 16) { return [int][math]::Floor($b.Length / 16) }
         } catch {}
     }
+    if ($seen) { return 1 }
+    return 0
+}
+# $null = not known. A list with more than one desktop decides. A list that says "one" is compared with the windows themselves: a window that sits on
+# another desktop means the list does not tell the whole story (it can be edited), and then nothing is claimed.
+function Get-VirtualDesktopCount {
+    $n = [int](Get-VDeskListCount); $global:VDeskWhy = ''
+    if ($n -gt 1) { return $n }
+    $w = @(); if ($global:NativeOk) { try { $w = @([RecNative]::DesktopWindows()) } catch { $w = @() } }
+    if ($w.Count -eq 2 -and [int]$w[1] -gt 0) { $global:VDeskWhy = ('Windows lists one desktop, but {0} open window(s) are on another one' -f $w[1]); return $null }
+    if ($n -eq 1 -or ($w.Count -eq 2 -and [int]$w[0] -gt 0)) { return 1 }
+    $global:VDeskWhy = 'Windows has no record of virtual desktops on this PC and could not be asked about its windows'
     return $null
+}
+# The one-desktop rule before the match, like the one-display rule: the player is told and can put it right, instead of failing afterwards.
+function Assert-SingleDesktop([int]$MaxMinutes = 10) {
+    $n = Get-VirtualDesktopCount; $t0 = Get-Date
+    if ($n -gt 1) {
+        Write-Host "      You have $n virtual desktops. Only ONE is allowed." -ForegroundColor Red
+        Write-Host '      Press the Windows key and Tab together. Close the extra desktops with the X on each of them.' -ForegroundColor Yellow
+        Write-Host '      Waiting until only one is left...' -ForegroundColor Yellow
+        Add-TL 'DISPLAY' "Set-up: $n virtual desktops existed; waiting for the player to close the extra ones."
+        while ($n -gt 1 -and ((Get-Date) - $t0).TotalMinutes -lt $MaxMinutes) { Start-Sleep -Seconds 2; $n = Get-VirtualDesktopCount }
+    }
+    if ($n -eq 1) { Write-Host '      Single virtual desktop confirmed.' -ForegroundColor Green; Add-TL 'DISPLAY' 'Desktop check passed: one virtual desktop.'; return }
+    if ($n -gt 1) { Write-Host "      There are still $n virtual desktops. This will be in the report." -ForegroundColor Red; Add-Note "Set-up: $n virtual desktops were still open when the desktop check gave up waiting."; return }
+    Write-Host '      Your virtual desktops could not be counted. Press the Windows key and Tab together and show on camera that there is only one.' -ForegroundColor Yellow
+    Add-Note ('Set-up: the virtual desktops could not be counted: ' + $global:VDeskWhy)
 }
 
 function Scan-Displays {
@@ -5092,6 +5163,7 @@ $global:GuardStats = $null
 function Start-SessionGuard {
     $global:GuardBag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
     $global:GuardCtl = [hashtable]::Synchronized(@{ Stop = $false; Full = [bool]$global:FullChecks; ProxyLock = $false
+        VDeskCode = [string]${function:Get-VDeskListCount}
         DispAlert = ''; Checks = 0; MaxGapSec = 0; Started = (Get-Date); LastBeat = (Get-Date); ProxyFix = 0; NativeOk = [bool]$global:NativeOk; Audit = [bool]$global:AuditEnabledByUs; AuditGuid = [string]$global:AuditGuid; AuditOnText = [string]$global:AuditOnText; Errors = 0; ForensicF = [bool]($global:EnableForensics -and $global:ForensicNativeOk) })
     try {
         $rs = [runspacefactory]::CreateRunspace()
@@ -5109,15 +5181,10 @@ function Start-SessionGuard {
                 if ($ctl.NativeOk) { try { $t = [RecNative]::DisplayPaths(); if ($null -ne $t) { $pc = @($t) } } catch {} }
                 return $pc
             }
+            $vdeskCode = [scriptblock]::Create([string]$ctl.VDeskCode)
             function Count-VDesk {
-                try {
-                    $sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-                    foreach ($k in @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\$sid\VirtualDesktops", 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops')) {
-                        if (-not (Test-Path $k)) { continue }
-                        $b = (Get-ItemProperty -Path $k -Name VirtualDesktopIDs -ErrorAction Stop).VirtualDesktopIDs
-                        if ($b -is [byte[]] -and $b.Length -ge 16) { return [int]($b.Length / 16) }
-                    }
-                } catch {}
+                $n = 0; try { $n = [int](& $vdeskCode) } catch {}
+                if ($n -gt 0) { return $n }
                 return $null
             }
             try { [System.Threading.Thread]::CurrentThread.Priority = [System.Threading.ThreadPriority]::BelowNormal } catch {}
@@ -5473,61 +5540,106 @@ function Assert-SingleDisplay {
 # =========================================================================
 # SNAPSHOTS (taken at the start and end of the match)
 # =========================================================================
+# The Windows file-change journal of the system drive: its ID, and the number its next record gets. The words around the numbers are translated in
+# other Windows languages, the order of the numbers is not.
+function Get-UsnState {
+    $r = [PSCustomObject]@{ Ok = $false; Id = ''; First = ''; Next = ''; Off = $false; Why = '' }
+    try {
+        $global:LASTEXITCODE = 0
+        $out = @(& fsutil usn queryjournal $env:SystemDrive 2>&1 | ForEach-Object { [string]$_ }); $rc = $LASTEXITCODE; $txt = ($out -join ' ')
+        if ($rc -ne 0) { $r.Off = [bool]($txt -match '\b1179\b'); $r.Why = ('exit code {0}: {1}' -f $rc, (Get-OneLine $txt.Trim() 200)); return $r }   # 1179 = "the journal is not active"
+        $n = @([regex]::Matches($txt, '0x[0-9a-fA-F]+') | ForEach-Object { $_.Value })
+        if ($n.Count -ge 3) { $r.Ok = $true; $r.Id = $n[0]; $r.First = $n[1]; $r.Next = $n[2] } else { $r.Why = 'the answer of fsutil was not understood' }
+    } catch { $r.Why = $_.Exception.Message }
+    return $r
+}
 function Get-Snapshot([string]$label) {
-    $s = @{ Label = $label; Time = Get-Date; Drivers = @{}; Services = @{}; Pnp = @{}; Pf = @{}; Run = @{}; Tasks = @{}; Certs = @{}; Hosts = ''; Displays = 1; VDesk = $null; Procs = @{}; ProcList = @(); Usn = $null; Vpn = @{} }
-    try { foreach ($d in (Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.State -eq 'Running' })) { $s.Drivers[$d.Name] = (Normalize-Path $d.PathName) } } catch {}
-    try { foreach ($d in (Get-CimInstance Win32_Service -ErrorAction Stop)) { $s.Services[$d.Name] = $d.PathName } } catch {}
-    try { foreach ($d in (Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $s.Pnp[[string]$d.InstanceId] = [string]$d.FriendlyName } } catch {}
-    try { foreach ($f in (Get-ChildItem "$env:WINDIR\Prefetch" -Filter *.pf -ErrorAction Stop)) { $s.Pf[$f.Name] = $f.LastWriteTime } } catch {}
-    foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce')) {
-        if (Test-Path $k) { $pr = Get-ItemProperty $k -ErrorAction SilentlyContinue; foreach ($p in $pr.PSObject.Properties) { if ($p.Name -notlike 'PS*') { $s.Run["$k|$($p.Name)"] = [string]$p.Value } } }
+    # Failed: lists that could not be read. They are named in the comparison, because an unreadable list would look like "nothing there" or "everything is new".
+    $s = @{ Label = $label; Time = Get-Date; Drivers = @{}; Services = @{}; Pnp = @{}; Pf = @{}; Run = @{}; Tasks = @{}; Certs = @{}; Hosts = ''; Displays = 1; VDesk = $null; Procs = @{}; ProcList = @(); Usn = $null; Vpn = @{}; Failed = @() }
+    try { foreach ($d in (Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.State -eq 'Running' })) { $s.Drivers[$d.Name] = (Normalize-Path $d.PathName) } } catch { $s.Failed += 'drivers' }
+    try { foreach ($d in (Get-CimInstance Win32_Service -ErrorAction Stop)) { $s.Services[$d.Name] = $d.PathName } } catch { $s.Failed += 'services' }
+    try { foreach ($d in (Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $s.Pnp[[string]$d.InstanceId] = [string]$d.FriendlyName } } catch { $s.Failed += 'devices' }
+    if (Test-Path -LiteralPath "$env:WINDIR\Prefetch") { try { foreach ($f in (Get-ChildItem -LiteralPath "$env:WINDIR\Prefetch" -Filter *.pf -Force -ErrorAction Stop)) { $s.Pf[$f.Name] = $f.LastWriteTime } } catch { $s.Failed += 'Prefetch' } }
+    foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')) {
+        try { if (Test-Path -LiteralPath $k) { foreach ($p in @((Get-ItemProperty -LiteralPath $k -ErrorAction Stop).PSObject.Properties)) { if ($p.Name -notin @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')) { $s.Run["$k|$($p.Name)"] = [string]$p.Value } } } } catch { $s.Failed += 'startup entries' }
     }
-    try { foreach ($t in (Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -notmatch '^\\Microsoft\\' })) { $s.Tasks[$t.TaskPath + $t.TaskName] = [string]$t.State } } catch {}
-    try { foreach ($c in (Get-ChildItem Cert:\LocalMachine\Root -ErrorAction Stop)) { $s.Certs[$c.Thumbprint] = $c.Subject } } catch {}
-    try { $s.Hosts = (Get-FileHash "$env:WINDIR\System32\drivers\etc\hosts" -Algorithm SHA256 -ErrorAction Stop).Hash } catch {}
+    # one damaged task must not hide all others
+    try { $tl = @(Get-ScheduledTask -ErrorAction SilentlyContinue); if ($tl.Count -eq 0) { throw 'no task was listed' }; foreach ($t in @($tl | Where-Object { $_.TaskPath -notmatch '^\\Microsoft\\' })) { $s.Tasks[$t.TaskPath + $t.TaskName] = [string]$t.State } } catch { $s.Failed += 'scheduled tasks' }
+    try { foreach ($c in (Get-ChildItem Cert:\LocalMachine\Root -ErrorAction Stop)) { $s.Certs[$c.Thumbprint] = $c.Subject } } catch { $s.Failed += 'root certificates' }
+    $hf = "$env:WINDIR\System32\drivers\etc\hosts"
+    if (-not (Test-Path -LiteralPath $hf)) { $s.Hosts = 'no hosts file' } else { try { $s.Hosts = (Get-FileHash -LiteralPath $hf -Algorithm SHA256 -ErrorAction Stop).Hash } catch { $s.Failed += 'hosts file' } }
     try { $wb = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections' -Name WinHttpSettings -ErrorAction Stop).WinHttpSettings; $s.WinHttpProxy = [BitConverter]::ToString($wb) } catch { $s.WinHttpProxy = 'not set' }
-    try { $ip = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop; $s.UserProxy = ("ProxyEnable={0}; ProxyServer={1}; AutoConfigURL={2}" -f $ip.ProxyEnable, $ip.ProxyServer, $ip.AutoConfigURL) } catch { $s.UserProxy = 'unreadable' }
+    try { $ip = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop; $s.UserProxy = ("ProxyEnable={0}; ProxyServer={1}; AutoConfigURL={2}" -f $ip.ProxyEnable, $ip.ProxyServer, $ip.AutoConfigURL) } catch { $s.UserProxy = 'unreadable'; $s.Failed += 'user proxy' }
     $s.Displays = Get-ActiveDisplayCount
     $s.VDesk = Get-VirtualDesktopCount
     try { foreach ($a in (Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match '(?i)(tap-windows|wireguard|tailscale|zerotier|openvpn|hamachi|wintun|vpn|tunnel)' })) { $s.Vpn[[string]$a.Name] = [string]$a.InterfaceDescription } } catch {}
-    try { $s.ProcList = @(Get-ProcTable); foreach ($p in $s.ProcList) { $s.Procs[[string]$p.Name + '|' + [string]$p.Path] = $true } } catch {}
-    try { $q = (& fsutil usn queryjournal $env:SystemDrive 2>&1 | Out-String); if ($q -match 'Next Usn\s*:\s*(0x[0-9a-fA-F]+|\d+)') { $s.Usn = $matches[1] } } catch {}
+    try { $s.ProcList = @(Get-ProcTable); if ($s.ProcList.Count -eq 0) { throw 'no program was listed' }; foreach ($p in $s.ProcList) { $s.Procs[[string]$p.Name + '|' + [string]$p.Path] = $true } } catch { $s.Failed += 'running programs' }
+    $uj = Get-UsnState; if ($uj.Ok) { $s.Usn = $uj.Next }
     return $s
 }
 
 function Compare-Snapshots($a, $b) {
-    $out = @()
-    if (-not $a -or -not $b) { return @('Snapshot comparison not available.') }
+    $out = @(); $step = 'Start and end comparison'
+    if (-not $a -or -not $b) { Set-Collector $step 'Failed' 'one of the two snapshots is missing'; return @('Snapshot comparison not available.') }
+    # the findings belong to the time between the two snapshots, not to the minute in which they are compared
+    $when = $b.Time; if ($global:MatchEnd) { $when = $global:MatchEnd }
     $out += ("Start snapshot: {0}    End snapshot: {1}" -f $a.Time, $b.Time)
-    foreach ($k in $b.Drivers.Keys) {
-        if (-not $a.Drivers.ContainsKey($k)) {
+    $bad = @(@($a.Failed) + @($b.Failed) | Where-Object { $_ } | Select-Object -Unique)
+    if ($bad.Count -gt 0) { $out += ('NOT COMPARED, because the list could not be read at both ends: ' + ($bad -join ', ')); Set-Collector $step 'Failed' ('these lists could not be read at both ends, so they were not compared: ' + ($bad -join ', ')) }
+    if ($bad -notcontains 'drivers') {
+        foreach ($k in $b.Drivers.Keys) {
+            if ($a.Drivers.ContainsKey($k)) { continue }
             $p = $b.Drivers[$k]; $sig = Get-SigInfo $p
-            $out += "DRIVER RUNNING AT END, NOT AT START: $k  $p"
-            Add-Finding 'CHECK' 'Drivers' 'A driver is running at the end that was not running at the start' ("{0} {1} (signature {2}{3}; sha256 {4})" -f $k, $p, $sig.Status, $(if ($sig.Cn) { ", signer $($sig.Cn)" } else { '' }), (Get-ShaIfSmall $p))
+            $out += "DRIVER RUNNING AT END, NOT AT START: $k  $p  [signature $($sig.Status)$(if ($sig.Cn) { ', ' + $sig.Cn })]"
+            if ($sig.Status -eq 'Valid' -and $sig.Cn -in @('Microsoft Windows', 'Microsoft Windows Publisher', 'Microsoft Corporation')) { continue }   # a part of Windows itself (hardware makers' drivers carry another Microsoft name)
+            $ttl = $(if ($sig.Status -notin @('Valid', 'Missing', 'Unreadable', 'NoPath')) { 'A driver with no valid signature started between the start and the end of the match' } else { 'A driver is running at the end that was not running at the start' })
+            Add-Finding 'CHECK' 'Drivers' $ttl ("{0} {1} (signature {2}{3}; sha256 {4})" -f $k, $p, $sig.Status, $(if ($sig.Cn) { ", signer $($sig.Cn)" } else { '' }), (Get-ShaIfSmall $p)) $when
+        }
+        foreach ($k in $a.Drivers.Keys) { if (-not $b.Drivers.ContainsKey($k)) { $out += "DRIVER RUNNING AT START, NOT AT END: $k  $($a.Drivers[$k])" } }
+    }
+    if ($bad -notcontains 'services') { foreach ($k in $b.Services.Keys) { if (-not $a.Services.ContainsKey($k)) { $out += "NEW SERVICE: $k  $($b.Services[$k])"; Add-Finding 'CHECK' 'Software' 'A Windows service exists at the end that did not exist at the start' "$k $($b.Services[$k])" $when } } }
+    if ($bad -notcontains 'devices') {
+        foreach ($k in $b.Pnp.Keys) { if (-not $a.Pnp.ContainsKey($k)) { $out += "DEVICE PRESENT AT END, NOT AT START: $($b.Pnp[$k]) [$k]"; if ($k -match '^(USB|HID|PCI|DISPLAY|BTH)') { Add-Finding 'CHECK' 'Hardware' 'A device is present at the end that was not present at the start' "$($b.Pnp[$k]) [$k]" $when } } }
+        foreach ($k in $a.Pnp.Keys) { if (-not $b.Pnp.ContainsKey($k)) { $out += "DEVICE PRESENT AT START, NOT AT END: $($a.Pnp[$k]) [$k]"; if ($k -match '^(USB|HID|PCI|DISPLAY|BTH)') { Add-Finding 'CHECK' 'Hardware' 'A device was present at the start but is gone at the end' "$($a.Pnp[$k]) [$k]" $when } } }
+    }
+    if ($bad -notcontains 'Prefetch') {
+        $gone = @($a.Pf.Keys | Where-Object { -not $b.Pf.ContainsKey($_) -and $_ -notlike 'OP-*' } | Sort-Object { $a.Pf[$_] } -Descending)   # OP-* files belong to Windows itself and come and go
+        foreach ($k in $gone) { $out += "PREFETCH FILE MISSING AT END: $k (last written $($a.Pf[$k]))" }
+        if ($gone.Count -gt 0) {
+            # Windows keeps at most 1,024 of these files and removes the oldest ones by itself; a recent one does not go that way
+            $times = @($a.Pf.Values | Sort-Object); $mid = $times[[int][math]::Floor($times.Count / 2)]
+            $recent = @($gone | Where-Object { $a.Pf[$_] -gt $mid })
+            if ([math]::Max($a.Pf.Count, $b.Pf.Count) -ge 900 -and $recent.Count -eq 0) { $out += 'The folder was close to its limit of 1,024 files and only old files are gone. Windows does that by itself, so this is not a finding.' }
+            else { Add-Finding 'CHECK' 'Tampering evidence' 'Prefetch file(s) present at the start are missing at the end' ("{0} file(s); folder held {1} at start and {2} at end; newest first: {3}" -f $gone.Count, $a.Pf.Count, $b.Pf.Count, ((@($gone | Select-Object -First 8) | ForEach-Object { '{0} (last run {1})' -f $_, $a.Pf[$_].ToString('yyyy-MM-dd HH:mm') }) -join ', ')) $when }
+        }
+        foreach ($k in $b.Pf.Keys) { if (-not $a.Pf.ContainsKey($k)) { $out += "PREFETCH NEW: $k ($($b.Pf[$k]))" } elseif ($a.Pf[$k] -ne $b.Pf[$k]) { $out += "PREFETCH UPDATED: $k ($($a.Pf[$k]) -> $($b.Pf[$k]))" } }
+    }
+    if ($bad -notcontains 'startup entries') {
+        foreach ($k in $b.Run.Keys) {
+            if (-not $a.Run.ContainsKey($k)) { $out += "NEW STARTUP ENTRY: $k = $($b.Run[$k])"; Add-Finding 'CHECK' 'Startup' 'A startup entry exists at the end that did not exist at the start' "$k = $($b.Run[$k])" $when }
+            elseif ([string]$a.Run[$k] -ne [string]$b.Run[$k]) { $out += "CHANGED STARTUP ENTRY: $k = $($a.Run[$k]) -> $($b.Run[$k])"; Add-Finding 'CHECK' 'Startup' 'A startup entry points to something else at the end than at the start' "$k : $($a.Run[$k]) -> $($b.Run[$k])" $when }
         }
     }
-    foreach ($k in $a.Drivers.Keys) { if (-not $b.Drivers.ContainsKey($k)) { $out += "DRIVER RUNNING AT START, NOT AT END: $k  $($a.Drivers[$k])" } }
-    foreach ($k in $b.Services.Keys) { if (-not $a.Services.ContainsKey($k)) { $out += "NEW SERVICE: $k  $($b.Services[$k])"; Add-Finding 'CHECK' 'Software' 'A Windows service exists at the end that did not exist at the start' "$k $($b.Services[$k])" } }
-    foreach ($k in $b.Pnp.Keys) { if (-not $a.Pnp.ContainsKey($k)) { $out += "DEVICE PRESENT AT END, NOT AT START: $($b.Pnp[$k]) [$k]"; if ($k -match '^(USB|HID|PCI|DISPLAY|BTH)') { Add-Finding 'CHECK' 'Hardware' 'A device is present at the end that was not present at the start' "$($b.Pnp[$k]) [$k]" } } }
-    foreach ($k in $a.Pnp.Keys) { if (-not $b.Pnp.ContainsKey($k)) { $out += "DEVICE PRESENT AT START, NOT AT END: $($a.Pnp[$k]) [$k]"; if ($k -match '^(USB|HID|PCI|DISPLAY|BTH)') { Add-Finding 'CHECK' 'Hardware' 'A device was present at the start but is gone at the end' "$($a.Pnp[$k]) [$k]" } } }
-    $gone = @(); foreach ($k in $a.Pf.Keys) { if (-not $b.Pf.ContainsKey($k)) { $gone += $k } }
-    foreach ($k in $gone) { $out += "PREFETCH FILE MISSING AT END: $k" }
-    if ($gone.Count -gt 0) { Add-Finding 'CHECK' 'Tampering evidence' 'Prefetch file(s) present at the start are missing at the end' ("{0} file(s); folder held {1} at start and {2} at end; first: {3}" -f $gone.Count, $a.Pf.Count, $b.Pf.Count, (($gone | Select-Object -First 8) -join ', ')) }
-    foreach ($k in $b.Pf.Keys) { if (-not $a.Pf.ContainsKey($k)) { $out += "PREFETCH NEW: $k ($($b.Pf[$k]))" } elseif ($a.Pf[$k] -ne $b.Pf[$k]) { $out += "PREFETCH UPDATED: $k ($($a.Pf[$k]) -> $($b.Pf[$k]))" } }
-    foreach ($k in $b.Run.Keys) { if (-not $a.Run.ContainsKey($k)) { $out += "NEW STARTUP ENTRY: $k = $($b.Run[$k])"; Add-Finding 'CHECK' 'Startup' 'A startup entry exists at the end that did not exist at the start' "$k = $($b.Run[$k])" } }
-    foreach ($k in $b.Tasks.Keys) { if (-not $a.Tasks.ContainsKey($k)) { $out += "NEW SCHEDULED TASK: $k"; Add-Finding 'CHECK' 'Startup' 'A non-Microsoft scheduled task exists at the end that did not exist at the start' $k } }
-    foreach ($k in $b.Certs.Keys) { if (-not $a.Certs.ContainsKey($k)) { $out += "NEW ROOT CERTIFICATE: $($b.Certs[$k])"; Add-Finding 'CHECK' 'Network' 'A trusted root certificate exists at the end that did not exist at the start' $b.Certs[$k] } }
-    if ([string]$a.WinHttpProxy -ne [string]$b.WinHttpProxy) { $out += 'WINHTTP PROXY SETTING CHANGED'; Add-Finding 'CHECK' 'Network' 'The Windows (WinHTTP) proxy setting differs between start and end' ("start {0}; end {1}" -f $a.WinHttpProxy, $b.WinHttpProxy) }
-    if ([string]$a.UserProxy -ne [string]$b.UserProxy) { $out += 'USER PROXY SETTING CHANGED'; Add-Finding 'CHECK' 'Network' 'The current user''s Internet proxy setting differs between start and end' ("start {0}; end {1}" -f $a.UserProxy, $b.UserProxy) }
-    if ($a.Hosts -ne $b.Hosts) { $out += 'HOSTS FILE CHANGED'; Add-Finding 'CHECK' 'Network' 'The hosts file content changed between start and end' '' }
+    if ($bad -notcontains 'scheduled tasks') { foreach ($k in $b.Tasks.Keys) { if (-not $a.Tasks.ContainsKey($k)) { $out += "NEW SCHEDULED TASK: $k"; Add-Finding 'CHECK' 'Startup' 'A non-Microsoft scheduled task exists at the end that did not exist at the start' $k $when } } }
+    if ($bad -notcontains 'root certificates') {
+        foreach ($k in $b.Certs.Keys) {
+            if ($a.Certs.ContainsKey($k)) { continue }
+            # Windows adds well-known certificates by itself the first time a website needs them; those are kept in a store of their own
+            if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\Certificates\$k") { $out += "NEW ROOT CERTIFICATE (added by Windows' own certificate update): $($b.Certs[$k])"; continue }
+            $out += "NEW ROOT CERTIFICATE: $($b.Certs[$k])"; Add-Finding 'CHECK' 'Certificates' 'A trusted root certificate exists at the end that did not exist at the start' ('{0} (thumbprint {1})' -f $b.Certs[$k], $k) $when
+        }
+    }
+    if ([string]$a.WinHttpProxy -ne [string]$b.WinHttpProxy) { $out += 'WINHTTP PROXY SETTING CHANGED'; Add-Finding 'CHECK' 'Network' 'The Windows (WinHTTP) proxy setting differs between start and end' ("start {0}; end {1}" -f $a.WinHttpProxy, $b.WinHttpProxy) $when }
+    if ($bad -notcontains 'user proxy' -and [string]$a.UserProxy -ne [string]$b.UserProxy) { $out += 'USER PROXY SETTING CHANGED'; Add-Finding 'CHECK' 'Network' 'The current user''s Internet proxy setting differs between start and end' ("start {0}; end {1}" -f $a.UserProxy, $b.UserProxy) $when }
+    if ($bad -notcontains 'hosts file' -and $a.Hosts -ne $b.Hosts) { $out += 'HOSTS FILE CHANGED'; Add-Finding 'CHECK' 'Network' 'The hosts file content changed between start and end' ("start {0}; end {1}" -f $a.Hosts, $b.Hosts) $when }
     $out += "DISPLAYS: start $($a.Displays), end $($b.Displays); VIRTUAL DESKTOPS: start $($a.VDesk), end $($b.VDesk)"
     # A VPN connecting or disconnecting is normal, so it is listed here for staff but is not a finding.
     foreach ($k in $b.Vpn.Keys) { if (-not $a.Vpn.ContainsKey($k)) { $out += "VPN/TUNNEL ADAPTER UP AT END, NOT AT START: $k - $($b.Vpn[$k])" } }
     foreach ($k in $a.Vpn.Keys) { if (-not $b.Vpn.ContainsKey($k)) { $out += "VPN/TUNNEL ADAPTER UP AT START, NOT AT END: $k - $($a.Vpn[$k])" } }
-    foreach ($k in $b.Procs.Keys) {
-        if (-not $a.Procs.ContainsKey($k)) {
-            $parts = $k.Split('|', 2)
-            $v = Get-ProcVerdict $parts[0] $parts[1]
+    if ($bad -notcontains 'running programs') {
+        foreach ($k in $b.Procs.Keys) {
+            if ($a.Procs.ContainsKey($k)) { continue }
+            $parts = $k.Split('|', 2); $v = Get-ProcVerdict $parts[0] $parts[1]
             $out += "PROGRAM RUNNING AT END, NOT AT START: $($parts[0])  $($parts[1])  [$($v.Class)]"
         }
     }
@@ -5545,16 +5657,20 @@ function Test-DeviceHistory {
     try {
         $all = @(Get-PnpDevice -ErrorAction Stop | Where-Object { $_.InstanceId -match '^(DISPLAY|USB|HID|PCI|BTH|BTHENUM|BTHLE|USBSTOR|SCSI|NVME|THUNDERBOLT)\\' })
         $present = @{}; foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)) { $present[[string]$d.InstanceId] = $true }
+        # many devices are asked about in one request; one request per device took almost half a second each, which was minutes on some PCs
+        $times = @{}; $ids = @($all | ForEach-Object { [string]$_.InstanceId })
+        for ($i = 0; $i -lt $ids.Count; $i += 200) {
+            foreach ($p in @(Get-PnpDeviceProperty -InstanceId @($ids[$i..([math]::Min($i + 199, $ids.Count - 1))]) -KeyName 'DEVPKEY_Device_LastArrivalDate','DEVPKEY_Device_LastRemovalDate' -ErrorAction SilentlyContinue)) {
+                if (-not $p.Data) { continue }
+                $k = [string]$p.InstanceId; if (-not $times.ContainsKey($k)) { $times[$k] = @{ Arr = $null; Rem = $null } }
+                if ($p.KeyName -match 'LastArrivalDate') { $times[$k].Arr = [datetime]$p.Data } elseif ($p.KeyName -match 'LastRemovalDate') { $times[$k].Rem = [datetime]$p.Data }
+            }
+        }
+        if ($ids.Count -gt 0 -and $times.Count -eq 0) { throw 'Windows returned no arrival or removal times' }
+        $modelAtLock = @{}; foreach ($m in @($global:DisplayIdsAtLock.Keys)) { $modelAtLock[([string]$m -split '\\')[1]] = $true }
         foreach ($d in $all) {
-            $id = [string]$d.InstanceId
-            $arr = $null; $rem = $null
-            try {
-                $pp = @(Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_LastArrivalDate','DEVPKEY_Device_LastRemovalDate' -ErrorAction Stop)
-                foreach ($p in $pp) {
-                    if ($p.KeyName -match 'LastArrivalDate' -and $p.Data) { $arr = [datetime]$p.Data }
-                    if ($p.KeyName -match 'LastRemovalDate' -and $p.Data) { $rem = [datetime]$p.Data }
-                }
-            } catch { continue }
+            $id = [string]$d.InstanceId; if (-not $times.ContainsKey($id)) { continue }
+            $arr = $times[$id].Arr; $rem = $times[$id].Rem
             $inSession = (($arr -and $arr -ge $global:SessionStart) -or ($rem -and $rem -ge $global:SessionStart))
             if (-not $inSession) { continue }
             $fact = "{0} [{1}]: last arrival {2}; last removal {3}; present now: {4}" -f $d.FriendlyName, $id, $(if ($arr) { $arr.ToString('yyyy-MM-dd HH:mm:ss') } else { 'n/a' }), $(if ($rem) { $rem.ToString('yyyy-MM-dd HH:mm:ss') } else { 'n/a' }), $(if ($present.ContainsKey($id)) { 'yes' } else { 'no' })
@@ -5565,36 +5681,37 @@ function Test-DeviceHistory {
                 if ($after -and $global:DisplayIdsAtLock.Count -gt 0 -and $global:DisplayIdsAtLock.ContainsKey($id)) {
                     Add-Finding 'CHECK' 'Display' 'A monitor that was already connected at the display check was detected again afterwards (reconnected, woke from sleep or driver reset)' $fact $arr
                 }
+                # the same model on another plug, or no list to compare with, does not show a second monitor; the live check every second would have seen one
+                elseif ($after -and ($modelAtLock.Count -eq 0 -or $modelAtLock.ContainsKey(($id -split '\\')[1]))) { Add-Finding 'CHECK' 'Display' $(if ($modelAtLock.Count) { 'A monitor of the same model as the one at the display check was detected afterwards (another cable or plug, or a second one)' } else { 'A monitor was detected after the display check, and the monitors present at that check are not known' }) $fact $arr }
                 elseif ($after) { Add-Finding 'RULE' 'Display' 'Windows recorded a monitor arriving after the single-display check passed' $fact $arr }
-                else { Add-TL 'DISPLAY' "Monitor device changed during set-up: $fact" }
+                else { Add-TL 'DISPLAY' ('Monitor device changed ({0}): {1}' -f (Get-PhaseFor $(if ($arr -and $arr -ge $global:SessionStart) { $arr } else { $rem })), $fact) $(if ($arr -and $arr -ge $global:SessionStart) { $arr } else { $rem }) }
             } else {
                 Add-Finding 'CHECK' 'Hardware' 'Windows recorded a device arrival or removal during the session' $fact $(if ($arr -and $arr -ge $global:SessionStart) { $arr } else { $rem })
             }
         }
-    } catch { Add-Note 'Device arrival/removal history could not be read.' }
+    } catch { Add-Note ('Device arrival/removal history could not be read: ' + $_.Exception.Message); Set-Collector 'Device arrival and removal history' 'Failed' $_.Exception.Message }
 }
 
 function Get-SessionEventFacts {
     $since = $global:SessionStart
     Get-LogClearFacts $since
-    try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = $since } -ErrorAction Stop)) {
-            $d = @(); try { $d = @($e.Properties | ForEach-Object { [string]$_.Value }) } catch {}
-            Add-Finding 'CHECK' 'Drivers' 'A service or driver was installed (System event 7045)' ("name {0}; image {1}; type {2}; start {3}" -f $d[0], $d[1], $d[2], $d[3]) $e.TimeCreated
-        }
-    } catch {}
-    try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; StartTime = $since; Level = 1,2,3 } -MaxEvents 40 -ErrorAction Stop)) {
-            $m = ($e.Message -split "`r?`n")[0]; if ($m.Length -gt 220) { $m = $m.Substring(0, 220) }
-            Add-Finding 'CHECK' 'Drivers' "Code Integrity logged a warning/error (event $($e.Id))" $m $e.TimeCreated
-        }
-    } catch {}
-    try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 5001,5007,5004; StartTime = $since } -MaxEvents 20 -ErrorAction Stop)) {
-            $m = ($e.Message -split "`r?`n" | Select-Object -First 3) -join ' '; if ($m.Length -gt 260) { $m = $m.Substring(0, 260) }
-            Add-Finding 'CHECK' 'Windows Defender' "Defender logged event $($e.Id) (configuration or real-time protection change)" $m $e.TimeCreated
-        }
-    } catch {}
+    foreach ($e in @(Read-Events @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = $since } 0 'new services and drivers')) {
+        $d = @(); try { $d = @($e.Properties | ForEach-Object { [string]$_.Value }) } catch {}
+        Add-Finding 'CHECK' 'Drivers' 'A service or driver was installed (System event 7045)' ("name {0}; image {1}; type {2}; start {3}" -f $d[0], $d[1], $d[2], $d[3]) $e.TimeCreated
+    }
+    foreach ($e in @(Read-Events @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; StartTime = $since; Level = 1,2,3 } 40 'signature warnings')) {
+        $m = ([string]$e.Message -split "`r?`n")[0]; if ($m.Length -gt 220) { $m = $m.Substring(0, 220) }
+        Add-Finding 'CHECK' 'Drivers' "Code Integrity logged a warning/error (event $($e.Id))" $m $e.TimeCreated
+    }
+    # not every PC has this log: another antivirus can replace Defender
+    $def = @(Read-Events @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 5001,5007,5004; StartTime = $since } 20 'Defender changes' -Optional)
+    $av = ''; if (@($def | Where-Object { $_.Id -eq 5001 }).Count -gt 0) { try { $av = (@(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | Where-Object { $_.displayName -and $_.displayName -notmatch '(?i)defender' } | ForEach-Object { [string]$_.displayName }) -join ', ') } catch {} }
+    foreach ($e in $def) {
+        $m = ([string]$e.Message -split "`r?`n" | Select-Object -First 3) -join ' '; if ($m.Length -gt 260) { $m = $m.Substring(0, 260) }
+        # 5001 = the live protection went off. That is expected when another antivirus takes over, and a serious change otherwise.
+        $ttl = $(if ($e.Id -ne 5001) { "Defender logged event $($e.Id) (configuration or real-time protection change)" } elseif ($av) { 'Defender''s live protection went off, and another antivirus is installed (event 5001)' } else { 'Defender''s live protection was switched off during the session (event 5001)' })
+        Add-Finding 'CHECK' 'Windows Defender' $ttl $(if ($av -and $e.Id -eq 5001) { "$m :: other antivirus: $av" } else { $m }) $e.TimeCreated
+    }
     Get-TimeChangeFacts 3
 }
 
@@ -5610,33 +5727,64 @@ function Convert-GuardLog {
 
     # ----- own process tree (this script and everything it started) -----
     $own = @{}; $own[[int]$PID] = $true
-    $recs = @()
+    $recs = @(); $global:FindingTimeOverride = $null
     foreach ($a in $audit) { $recs += [PSCustomObject]@{ Time = $a.Time; PID = $a.PID; PPID = $a.PPID; Name = [IO.Path]::GetFileName([string]$a.Path); Path = $a.Path; ParentPath = $a.ParentPath; Cmd = $a.Cmd; Sig = $null; Signer = $null; Sha = $null; Src = '4688' } }
     foreach ($g in ($log | Where-Object { $_.Kind -eq 'PROC' })) {
         $dup = $false
-        foreach ($r in $recs) { if ($r.PID -eq [int]$g.PID -and [math]::Abs(($r.Time - $g.Time).TotalSeconds) -le 6) { $dup = $true; if ($g.Sig) { $r.Sig = $g.Sig; $r.Signer = $g.Signer; $r.Sha = $g.Sha256 }; break } }
+        # the live watcher can be late when the game needs the processor; the same number with the same file within 30 seconds is the same start
+        $gn = [IO.Path]::GetFileName([string]$g.Path); if (-not $gn) { $gn = [string]$g.Name }
+        foreach ($r in $recs) { $gap = [math]::Abs(($r.Time - $g.Time).TotalSeconds); if ($r.PID -eq [int]$g.PID -and ($gap -le 6 -or ($gap -le 30 -and $r.Name -eq $gn))) { $dup = $true; if ($g.Sig) { $r.Sig = $g.Sig; $r.Signer = $g.Signer; $r.Sha = $g.Sha256 }; break } }
         if (-not $dup) { $recs += [PSCustomObject]@{ Time = $g.Time; PID = [int]$g.PID; PPID = [int]$g.PPID; Name = [string]$g.Name; Path = (Normalize-Path $g.Path); ParentPath = $null; Cmd = $g.Detail; Sig = $g.Sig; Signer = $g.Signer; Sha = $g.Sha256; Src = 'trace' } }
     }
     $recs = @($recs | Sort-Object Time)
-    foreach ($r in $recs) { if ($own.ContainsKey([int]$r.PPID)) { $own[[int]$r.PID] = $true } }
-
-    # names of parents (time-aware: latest record for that PID before the child)
+    # Windows hands process numbers out again, so "started by this script" is decided start by start, not once for a number
+    $byPid = @{}
+    foreach ($r in $recs) {
+        $mine = $own.ContainsKey([int]$r.PPID)
+        if ($mine) { $own[[int]$r.PID] = $true } elseif ([int]$r.PID -ne [int]$PID) { [void]$own.Remove([int]$r.PID) }
+        $r | Add-Member -NotePropertyName Own -NotePropertyValue $mine -Force
+        if (-not $byPid.ContainsKey([int]$r.PID)) { $byPid[[int]$r.PID] = New-Object System.Collections.ArrayList }
+        [void]$byPid[[int]$r.PID].Add($r)
+    }
     $startProcs = @{}
-    if ($global:SnapStart) { foreach ($p in $global:SnapStart.ProcList) { $startProcs[[int]$p.PID] = $p.Name } }
-    function Local-ParentName($r, $recsAll) {
+    if ($global:SnapStart) { foreach ($p in $global:SnapStart.ProcList) { $startProcs[[int]$p.PID] = $p } }
+    # the program that had a process number at a given moment, as far as its start was recorded
+    function Local-StartOf([int]$procId, $when) { $best = $null; foreach ($x in @($byPid[$procId])) { if ($x -and $x.Time -le $when) { $best = $x } }; return $best }
+    function Local-ParentName($r) {
         if ($r.ParentPath) { return [IO.Path]::GetFileName([string]$r.ParentPath) }
-        $best = $null
-        foreach ($x in $recsAll) { if ($x.PID -eq $r.PPID -and $x.Time -le $r.Time) { $best = $x } }
+        $best = Local-StartOf ([int]$r.PPID) $r.Time
         if ($best) { return $best.Name }
-        if ($startProcs.ContainsKey([int]$r.PPID)) { return $startProcs[[int]$r.PPID] }
+        if ($startProcs.ContainsKey([int]$r.PPID)) { return $startProcs[[int]$r.PPID].Name }
         return $null
+    }
+    # Was it started from the desktop? A command window only counts when it came from the desktop itself: scheduled tasks and services run cmd and PowerShell too.
+    function Local-FromDesktop($r) {
+        $cur = $r
+        for ($i = 0; $i -lt 6; $i++) {
+            $pn = Local-ParentName $cur
+            if (-not $pn) { return ($i -gt 0) }   # a command window whose own parent is unknown counts, so that nothing is missed
+            if ($pn -match '(?i)^(explorer|taskmgr|windowsterminal|wt|openconsole)(\.exe)?$') { return $true }
+            if ($pn -notmatch '(?i)^(cmd|powershell|pwsh)(\.exe)?$') { return $false }
+            $up = Local-StartOf ([int]$cur.PPID) $cur.Time
+            if (-not $up) {
+                $sp = $startProcs[[int]$cur.PPID]; if (-not $sp) { return $true }
+                $up = [PSCustomObject]@{ PID = [int]$sp.PID; PPID = [int]$sp.PPID; Time = $cur.Time; ParentPath = $sp.ParentName; Name = $sp.Name }
+            }
+            $cur = $up
+        }
+        return $true
     }
 
     $allowedClasses = @('Roblox','OBS','NVIDIA','AMD','Malwarebytes','Discord','VPN')
     if ($tier -eq '2') { $allowedClasses += 'Browser' }
-    $userParents = '(?i)^(explorer|cmd|powershell|pwsh|windowsterminal|wt|openconsole|taskmgr)(\.exe)?$'
     $allowedPid = @{}; $sigChecked = @{}
     $ownSkipped = 0
+    # allowed programs that were already open when the match started
+    foreach ($pp in @($recs | ForEach-Object { [int]$_.PPID } | Select-Object -Unique)) {
+        if (-not $startProcs.ContainsKey($pp) -or $byPid.ContainsKey($pp)) { continue }
+        $sv = Get-ProcVerdict $startProcs[$pp].Name $startProcs[$pp].Path; if ($sv.Class -in $allowedClasses) { $allowedPid[$pp] = $true }
+    }
+    if ($recs.Count -eq 0 -and $global:FullChecks) { $global:RuleChecked.Remove('AllowedPrograms'); Set-Collector 'Program starts during the match' 'Failed' 'neither the live watcher nor the Windows log recorded any program start, so the allowed-programs rule was not measured' }
     foreach ($r in $recs) {
         $path = $r.Path
         # the signature that was read while the program ran is the one that counts for this start; the file may have been replaced since
@@ -5651,8 +5799,8 @@ function Convert-GuardLog {
         $v = Get-ProcVerdict $r.Name $path 0 $ks
         # A start-up counts as this script's own only if the file is also a verified file in a protected folder.
         # A parent-process ID alone can be faked, and process IDs get reused.
-        if ($own.ContainsKey([int]$r.PID) -and (($v.Verified -and (Test-ProtectedLocation $v.Location)) -or ($v.Unreadable -and $r.Name -match '(?i)^(netsh|auditpol|fsutil|bcdedit|conhost|wevtutil)(\.exe)?$'))) { $ownSkipped++; continue }
-        $pn = Local-ParentName $r $recs
+        if ($r.Own -and (($v.Verified -and (Test-ProtectedLocation $v.Location)) -or ($v.Unreadable -and $r.Name -match '(?i)^(netsh|auditpol|fsutil|bcdedit|conhost|wevtutil)(\.exe)?$'))) { $ownSkipped++; continue }
+        $pn = Local-ParentName $r
         $ph = Get-PhaseFor $r.Time
         $tag = "{0} (process number {1}) {2} | parent {3} | {4}" -f $r.Name, $r.PID, $(if ($path) { $path } else { '(path not available)' }), $(if ($pn) { $pn } else { 'unknown' }), $(if ($r.Cmd) { "cmd: $($r.Cmd)" } else { 'no command line recorded' })
         Add-TL 'PROC START' ("{0} [{1}; source {2}]" -f $tag, $v.Class, $r.Src) $r.Time
@@ -5673,11 +5821,14 @@ function Convert-GuardLog {
         $childOfAllowed = ($allowedPid.ContainsKey([int]$r.PPID) -and $pn -notmatch '(?i)^taskmgr' -and $v.Verified -and (Test-ProtectedLocation $v.Location))
         $isAllowed = ($v.Class -in $allowedClasses) -or $isTaskMgr -or $childOfAllowed
         if ($isAllowed -and -not $childOfAllowed) { $allowedPid[[int]$r.PID] = $true }
-        $userLaunched = ($pn -and $pn -match $userParents)
+        $userLaunched = Local-FromDesktop $r
         # Windows background components (search host, broker, console host...) are not apps the player opened.
         $sysBackground = ($v.Class -eq 'Windows' -and $nm -notmatch '(?i)^(regedit|mmc|cmd|powershell|pwsh|windowsterminal|openconsole|systemsettings|gamebar|widgets|phoneexperiencehost)$')
         if ($userLaunched -and -not $isAllowed -and -not $sysBackground) {
             Add-Finding 'RULE' 'AllowedPrograms' 'A program outside the allowed list was started from the desktop session during the match' "$tag :: $(Get-FileFacts $v)"
+        } elseif (-not $isAllowed -and $allowedPid.ContainsKey([int]$r.PPID) -and -not $v.Verified -and -not $v.Unreadable -and -not (Test-ProtectedLocation $v.Location)) {
+            # for example a download that was opened from the browser's own download list
+            Add-Finding 'RULE' 'AllowedPrograms' 'A program with no verified identity was started by an allowed program during the match' "$tag :: $($v.Reason); $(Get-FileFacts $v)"
         } elseif (-not $isAllowed) {
             if (-not $v.Verified -and -not $v.Unreadable) { Add-Finding 'CHECK' 'Software' 'A program with no verified identity was started during the match' "$tag :: $($v.Reason); $(Get-FileFacts $v)" }
             elseif ($v.Unreadable -and $r.Src -eq 'trace') { Add-Finding 'CHECK' 'Software' 'A program was started during the match and exited before its file could be identified' $tag }
@@ -5689,8 +5840,8 @@ function Convert-GuardLog {
     if ($ownSkipped -gt 0) { Add-TL 'PROC START' ("({0} start-ups by this script and its own helper programs were left out)" -f $ownSkipped) }
 
     # ----- other guard events -----
-    $ownWin = $own
     foreach ($e in $log) {
+        try {
         $global:FindingTimeOverride = $e.Time
         $ph = Get-PhaseFor $e.Time
         $locked = $global:DisplayLockedAt
@@ -5718,11 +5869,13 @@ function Convert-GuardLog {
             }
             'WINDOW' {
                 Add-TL 'WINDOW' ("{0} (process number {1}) window: {2}" -f $e.Name, $e.PID, $e.Detail) $e.Time
-                if ((Test-RuleWindow $e.Time) -and -not $ownWin.ContainsKey([int]$e.PID)) {
+                $ws = Local-StartOf ([int]$e.PID) $e.Time
+                if ((Test-RuleWindow $e.Time) -and [int]$e.PID -ne [int]$PID) {
                     $v = Get-ProcVerdict $e.Name $e.Path ([int]$e.PID)
                     # Judged by verified identity (name + folder + signature), never by file name alone.
-                    $okw = ($v.Class -in $allowedClasses) -or ($v.Class -eq 'Windows') -or $allowedPid.ContainsKey([int]$e.PID)
-                    if (-not $okw) { Add-Finding 'RULE' 'AllowedPrograms' 'A window of a program outside the allowed list was open during the match' ("{0} (process number {1}) {2} | window title: {3} | {4}" -f $e.Name, $e.PID, $v.Path, $e.Detail, $v.Reason) $e.Time }
+                    $okw = ($v.Class -in $allowedClasses) -or ($v.Class -eq 'Windows') -or $allowedPid.ContainsKey([int]$e.PID) -or ($ws -and $ws.Own -and $v.Verified)
+                    if (-not $okw -and $v.Class -eq 'Unreadable') { Add-Finding 'CHECK' 'Software' 'A window was open during the match whose program could not be identified' ("{0} (process number {1}) | window title: {2} | {3}" -f $e.Name, $e.PID, $e.Detail, $v.Reason) $e.Time }
+                    elseif (-not $okw) { Add-Finding 'RULE' 'AllowedPrograms' 'A window of a program outside the allowed list was open during the match' ("{0} (process number {1}) {2} | window title: {3} | {4}" -f $e.Name, $e.PID, $v.Path, $e.Detail, $v.Reason) $e.Time }
                 }
             }
             'CONN' {
@@ -5740,8 +5893,9 @@ function Convert-GuardLog {
             'AUDITOFF' { Add-TL 'GUARD' $e.Detail $e.Time; Add-Finding 'CHECK' 'Tampering evidence' 'Process-creation auditing was found switched off during the session (the script switched it back on)' $e.Detail $e.Time }
             'INFO' { Add-Note ("Guard: {0}" -f $e.Detail) }
         }
+        } catch { Add-Limit 'Live guard log' 'error' ('one entry of the kind {0} could not be read: {1}' -f $e.Kind, $_.Exception.Message) }
+        finally { $global:FindingTimeOverride = $null }
     }
-    $global:FindingTimeOverride = $null
 }
 
 # =========================================================================
@@ -5824,13 +5978,13 @@ $global:FindingCatalog = @(
     @{ Rx = 'Software \|[^|]*process trace shows programs starting'; Cat = 'Process trace'; Pri = 3; Meaning = 'A low-level Windows recording saw programs start that the script''s live watcher did not log. The watcher skips some well-known programs, so this is mostly background information.'; Look = 'Read the names in the detail line and process_trace_events.csv.' }
     @{ Rx = 'Network \|[^|]*(local network|Remote-control)'; Cat = 'Second PC / remote control'; Pri = 2; Meaning = 'Remote-control software is running, or a program is talking to another device on the home network. A second PC or a phone could be receiving game data or sending input.'; Look = 'Check the program and ask what it was for.' }
     @{ Rx = 'System state \|[^|]*(virtual machine|restarted within)'; Cat = 'System state'; Pri = 2; Meaning = 'A virtual machine, sandbox or Linux-on-Windows (WSL) was running, or the PC was restarted just before the script started. A restart clears memory and some traces.'; Look = 'Read the detail line.' }
-    @{ Rx = 'Windows Defender \|[^|]*(switched off since|setting changed since|setting changed during)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender or a related protection was switched off or changed while the script was running.'; Look = 'Read the setting and time; compare with the video.' }
+    @{ Rx = 'Windows Defender \|[^|]*(switched off since|switched off during|setting changed since|setting changed during)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender or a related protection was switched off or changed while the script was running.'; Look = 'Read the setting and time; compare with the video.' }
     @{ Rx = 'Monitoring \|[^|]*(went to sleep|sampler was paused)'; Cat = 'Script health'; Pri = 2; Meaning = 'The PC slept or the live monitoring stalled, so there is a gap in what was watched.'; Look = 'Check whether the gap overlaps the match window.' }
     @{ Rx = 'Software \|[^|]*known-cheat SHA-256';             Cat = 'Known cheat file'; Pri = 1; Meaning = 'A file on this PC has exactly the same fingerprint (SHA-256) as a file that staff listed as a known cheat. The same fingerprint means the file contents are identical.'; Look = 'Read the path and staff label in the detail line; confirm the fingerprint (SHA-256) in your own list.' }
     @{ Rx = 'Roblox log \|';                                Cat = 'Roblox log'; Pri = 2; Meaning = 'A line in a recent Roblox log matched a word pattern linked to changed settings, forced-in code or anti-cheat messages. Wording differs between Roblox versions, so this is only a pointer.'; Look = 'Read the quoted line; many normal lines mention settings files.' }
     @{ Rx = 'Memory \|[^|]*holds a handle to Roblox';        Cat = 'Game memory access'; Pri = 1; Meaning = 'Another program has Roblox open in a way that lets it read or change the game''s memory. Cheats that read game memory work this way, but so do some security tools and overlays.'; Look = 'Is the named program one the player was allowed to run? Check its signature and path in the detail line.' }
     @{ Rx = 'Memory \|[^|]*(hollowing|private memory)';       Cat = 'Game memory access'; Pri = 1; Meaning = 'A program contains code that does not come from a file on disk, or its running code differs from its file. Forced-in or hidden cheat code can look like this, and so can some security tools.'; Look = 'Note the process and whether it was running during the match. Some .NET programs also do this legitimately.' }
-    @{ Rx = 'read-write-execute memory';                   Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox has memory that is both writable and executable. Roblox''s own protection often does this, so on its own it proves little.'; Look = 'Only relevant together with other Game memory access items.' }
+    @{ Rx = 'Software \|[^|]*read-write-execute memory';   Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox has memory that is both writable and executable. Roblox''s own protection often does this, so on its own it proves little.'; Look = 'Only relevant together with other Game memory access items.' }
     @{ Rx = 'Overlay \|[^|]*no verified identity';            Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A see-through window from a program the script could not verify is drawn on top of the screen. Not being verified does not mean harmful: recorders, hardware tools and chat apps draw overlays the same way. External ESP overlays are built this way too.'; Look = 'Scrub the video for boxes, lines or text drawn over the game; check the program in the detail line.' }
     @{ Rx = 'Overlay \|';                                  Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A signed third-party program has a see-through window on screen (for example a game-store or hardware overlay).'; Look = 'Usually harmless; confirm it is a known overlay.' }
     @{ Rx = 'Localhost \|[^|]*no verified identity';          Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'An unidentified program (or a script interpreter) is running a server only reachable from this PC. Web radars and cheat helper servers do this.'; Look = 'Check the HTTP answer in the detail line and whether the player opened a browser tab to it.' }
@@ -5854,7 +6008,7 @@ $global:FindingCatalog = @(
     @{ Rx = 'Hardware \|';                                 Cat = 'Hardware'; Pri = 3; Meaning = 'A device was plugged in or removed.'; Look = 'Relevant if it happened during the match.' }
     @{ Rx = 'Display \|';                                  Cat = 'Display'; Pri = 2; Meaning = 'A display change or a virtual/remote display adapter was seen.'; Look = 'Compare with the display rules.' }
     @{ Rx = 'Tampering evidence \|';                       Cat = 'Evidence tampering'; Pri = 1; Meaning = 'Something that records or proves what happened was cleared, switched off or changed (event logs, program history, the clock, auditing or browser history).'; Look = 'Check the time of the event against the session.' }
-    @{ Rx = 'Software \|[^|]*(tool-name list|lookalike|identity does not|has a tool name)'; Cat = 'Cheat or tool software'; Pri = 1; Meaning = 'A program name, file record or command line matches a known cheat or debugging tool, or a program is imitating the name of a normal program.'; Look = 'Check the file path, signature and whether it ran during the match.' }
+    @{ Rx = 'Software \|[^|]*(tool-name list|differs from .* by 1-2 characters|identity does not|has a tool name|contains a tool name)'; Cat = 'Cheat or tool software'; Pri = 1; Meaning = 'A program name, file record or command line matches a known cheat or debugging tool, or a program is imitating the name of a normal program.'; Look = 'Check the file path, signature and whether it ran during the match.' }
     @{ Rx = 'Software \|[^|]*(no longer exist|no valid signature)'; Cat = 'Cheat or tool software'; Pri = 2; Meaning = 'Windows records show programs that ran from user folders and are now deleted, or that have no valid signature. Deleting a program after use hides it.'; Look = 'Look at the names and times; compare with the video.' }
     @{ Rx = 'Software \|[^|]*(no verified identity|could not be closed|exited before)'; Cat = 'Unidentified software'; Pri = 2; Meaning = 'A program could not be matched to a verified publisher/location.'; Look = 'Check path and signature in the detail line.' }
     @{ Rx = 'Software \|[^|]*(Programs recently run|created and deleted)'; Cat = 'Execution history'; Pri = 2; Meaning = 'Windows execution records list programs run from Downloads/Desktop/Temp, or files created and deleted during the session.'; Look = 'Scan the list for anything not normal software.' }
@@ -5863,10 +6017,12 @@ $global:FindingCatalog = @(
     @{ Rx = 'Startup \|[^|]*(IFEO|Image File Execution|AppInit|logon|Userinit|BootExecute|WMI)'; Cat = 'Persistence'; Pri = 1; Meaning = 'A Windows setting that runs or replaces programs automatically is set to a non-default value. Cheats and unwanted software use these settings to start themselves. Some security tools and company software set them too.'; Look = 'Read the value.' }
     @{ Rx = 'Startup \|';                                  Cat = 'Persistence'; Pri = 2; Meaning = 'Something is set to start automatically (startup entry, task, hotkey or service).'; Look = 'Check whether the target is normal software.' }
     @{ Rx = 'Network \|[^|]*(listening on all|intercepting|tunnel|cheat-site|proxy|Remote-control|run-from-string|VPN/tunnel)'; Cat = 'Network'; Pri = 2; Meaning = 'A network setting or connection that can hide, relay or intercept traffic.'; Look = 'See the detail line.' }
+    @{ Rx = 'Network \|[^|]*hosts file content changed';   Cat = 'Network'; Pri = 2; Meaning = 'The Windows hosts file, which can send a web address somewhere else, was changed between the start and the end of the match.'; Look = 'Read the hosts file on the PC; ask the player what changed it.' }
+    @{ Rx = 'Windows settings \|';                         Cat = 'Windows settings'; Pri = 2; Meaning = 'A Windows security setting was different after the match than before it.'; Look = 'Read both values in the detail line; ask the player who changed it.' }
     @{ Rx = 'Network \|';                                  Cat = 'Network'; Pri = 3; Meaning = 'A network-related observation.'; Look = 'Usually harmless on its own.' }
     @{ Rx = 'System state \|';                             Cat = 'System state'; Pri = 2; Meaning = 'A Windows boot option or virtual-machine sign differs from a normal PC.'; Look = 'See the detail line.' }
     @{ Rx = 'Monitoring \|';                               Cat = 'Script health'; Pri = 2; Meaning = 'The script''s own checks were interrupted or ran less often than planned (sleep, paused window).'; Look = 'Gaps are where nothing was measured.' }
-    @{ Rx = 'Set-up \|';                                   Cat = 'Set-up'; Pri = 3; Meaning = 'Something was found and cleaned during set-up.'; Look = 'See the detail line.' }
+    @{ Rx = 'Set-up \|';                                   Cat = 'Set-up'; Pri = 3; Meaning = 'Something about the preparation before the match, for example a launcher that had to go or a reinstall that needed another try. It is not a sign of cheating.'; Look = 'See the detail line.' }
 )
 
 $global:FindingInfoCache = @{}
@@ -5884,7 +6040,8 @@ function Get-FindingInfoUncached($f) {
     if ($f.Kind -eq 'RULE' -and $f.Area -eq 'AllowedPrograms') { return [PSCustomObject]@{ Cat = 'League rule'; Pri = 1; Meaning = $global:RuleDefs[$f.Area]; Look = 'This was compared against an allow list, which cannot know every legitimate program. Staff decide whether it breaks the rule.' } }
     if ($f.Kind -eq 'RULE') { return [PSCustomObject]@{ Cat = 'League rule'; Pri = 1; Meaning = $global:RuleDefs[$f.Area]; Look = 'This is a measured rule break; compare the time with the video.' } }
     $s = "{0} | {1} | {2}" -f $f.Area, $f.Title, $f.Detail
-    foreach ($c in $global:FindingCatalog) { if ($s -match $c.Rx) { return [PSCustomObject]@{ Cat = $c.Cat; Pri = $c.Pri; Meaning = $c.Meaning; Look = $c.Look } } }
+    # tied to the start of the text: a window title or command line chosen by the player must not pick the entry
+    foreach ($c in $global:FindingCatalog) { if ($s -match ('^(?:' + $c.Rx + ')')) { return [PSCustomObject]@{ Cat = $c.Cat; Pri = $c.Pri; Meaning = $c.Meaning; Look = $c.Look } } }
     return [PSCustomObject]@{ Cat = $f.Area; Pri = 2; Meaning = 'An observation with no plain-language entry yet.'; Look = 'See the detail line.' }
 }
 
@@ -5978,8 +6135,7 @@ function Build-FlagsText {
     [void]$sb.AppendLine(' evidence. It is NOT a verdict and NOT a probability. Staff decide.')
     [void]$sb.AppendLine($line)
     [void]$sb.AppendLine((' Computer / user : {0} / {1}' -f $env:COMPUTERNAME, $env:USERNAME))
-    try { [void]$sb.AppendLine((' Outcome   : {0} (reasons and coverage: FINAL_OUTCOME.txt)' -f (Get-CurrentFinalOutcome).Outcome)) } catch {}
-    try { $cr = @(Get-CollectorRows); $nb = @($cr | Where-Object { $_.State -ne 'Completed' }).Count; $w3 = Get-MatchWindow; [void]$sb.AppendLine((' Status    : match window {0}; collectors not Completed: {1} of {2} (see COLLECTION STATUS in flags.txt; an incomplete check never means "clean")' -f $(if ($w3.Verified) { 'verified' } else { 'NOT verified' }), $nb, $cr.Count)) } catch {}
+    foreach ($sl in @(Get-SummaryStatusLines)) { [void]$sb.AppendLine($sl) }
     if ($global:RobloxUserId) { [void]$sb.AppendLine((' Roblox profile  : https://www.roblox.com/users/{0}/profile   (id read from the Roblox log; verify it is the right player)' -f $global:RobloxUserId)) }
     [void]$sb.AppendLine((' Tier            : {0}' -f $tier))
     [void]$sb.AppendLine((' Script started  : {0}' -f $global:SessionStart.ToString('yyyy-MM-dd HH:mm:ss')))
@@ -6039,6 +6195,11 @@ function Build-FlagsText {
 
 function ConvertTo-Html2([string]$s) { return [System.Net.WebUtility]::HtmlEncode([string]$s) }
 
+# The line about the result in the web page. Update-FinalOutcomeFiles writes it again at the end, so it stays on one line of its own.
+function Get-HtmlResultLine {
+    $t = 'INCOMPLETE (the result could not be built)'; try { $t = ([string](@(Get-FinalOutcomeLines) | Select-Object -First 1)).Trim() } catch {}
+    return ('<div class="card" id="result"><b>{0}</b> <span class="mu">&middot; reasons and coverage: FINAL_OUTCOME.txt</span></div>' -f (ConvertTo-Html2 $t))
+}
 function Build-ReportHtml {
     $items = @(Get-ReportItems); $blocks = @(Get-ReportBlocks $items); $rr = @(Get-RuleResults)
     $h = New-Object System.Text.StringBuilder
@@ -6050,6 +6211,7 @@ function Build-ReportHtml {
     [void]$h.AppendLine('<h1>Recording Rules - Findings Report</h1>')
     if ($global:RobloxUserId) { [void]$h.AppendLine(('<div class="card">Roblox profile: <a href="https://www.roblox.com/users/{0}/profile" target="_blank" rel="noopener">https://www.roblox.com/users/{0}/profile</a> <span class="mu">(id read from the Roblox log - verify it is the right player)</span></div>' -f $global:RobloxUserId)) }
     [void]$h.AppendLine(('<div class="mu">{0} / {1} &middot; tier {2} &middot; started {3}{4}</div>' -f (ConvertTo-Html2 $env:COMPUTERNAME), (ConvertTo-Html2 $env:USERNAME), $tier, $global:SessionStart.ToString('yyyy-MM-dd HH:mm:ss'), $(if ($global:MatchStart) { ' &middot; match ' + $global:MatchStart.ToString('HH:mm:ss') + ' to ' + $(if ($global:MatchEnd) { $global:MatchEnd.ToString('HH:mm:ss') } else { '?' }) } else { '' })))
+    [void]$h.AppendLine((Get-HtmlResultLine))
     [void]$h.AppendLine('<div class="card mu">Everything here was measured by the script. <b>REVIEW FIRST / REVIEW / NOTE is a reading order based on the type of evidence, not a verdict and not a probability.</b> Staff decide.</div>')
     $n1 = @($items | Where-Object Pri -eq 1).Count; $n2 = @($items | Where-Object Pri -eq 2).Count; $n3 = @($items | Where-Object Pri -eq 3).Count
     [void]$h.AppendLine(('<div class="grid"><div class="card stat"><div class="mu">League rules</div><div class="num">{0}/{1}</div><div class="mu">passed</div></div><div class="card stat"><div class="mu">Review first</div><div class="num" style="color:var(--r1)">{2}</div></div><div class="card stat"><div class="mu">Review</div><div class="num" style="color:var(--r2)">{3}</div></div><div class="card stat"><div class="mu">Notes</div><div class="num">{4}</div></div></div>' -f @($rr | Where-Object Result -eq 'PASS').Count, $rr.Count, $n1, $n2, $n3))
@@ -6108,59 +6270,116 @@ function Build-TimelineText {
 # =========================================================================
 # ZIP + SEAL
 # =========================================================================
+# One folder can have two names: C:\Users\MARKUS~1\... and C:\Users\Markus Weber\... . Windows lists the files in it with the long one, so cutting the
+# folder off by its length gave broken names inside the zip. The folder is looked up first, so that both use the same name.
+function Get-LongFolder([string]$Path) {
+    $p = $Path; try { $p = [string](Get-Item -LiteralPath $Path -Force -ErrorAction Stop).FullName } catch {}
+    return $p.TrimEnd('\', '/')
+}
+# the name of a file inside a folder, the way a zip writes it (folder/file.txt)
+function Get-NameInFolder([string]$Folder, [string]$File) {
+    if ($File.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase)) { return ($File.Substring($Folder.Length).TrimStart('\', '/') -replace '\\', '/') }
+    return (Split-Path $File -Leaf)
+}
+# Antivirus, OneDrive and Windows Search open a new file for a moment. That must not cost the whole package, so the zip is asked for again for up to 20 s.
+function Open-ZipForUpdate([string]$Path, [int]$Tries = 40, [int]$WaitMs = 500) {
+    for ($i = 1; ; $i++) {
+        try { return [System.IO.Compression.ZipFile]::Open($Path, 'Update') }
+        catch {
+            $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+            if ($i -ge $Tries -or $e -isnot [System.IO.IOException] -or $e -is [System.IO.DirectoryNotFoundException]) { throw }
+            Start-Sleep -Milliseconds $WaitMs
+        }
+    }
+}
 function Add-FilesToZip([string]$zipPath, [string]$root, $files) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    if (-not (Test-Path $zipPath)) { $z0 = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create'); $z0.Dispose() }
-    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Update')
+    $root = Get-LongFolder $root; $lost = New-Object System.Collections.ArrayList
+    $zip = Open-ZipForUpdate $zipPath
     try {
-        foreach ($f in $files) {
-            $rel = $f.FullName.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'
-            $old = $zip.GetEntry($rel); if ($old) { $old.Delete() }
-            # Fastest everywhere; inner zips are already compressed, so they are stored as they are
-            $lvl = [System.IO.Compression.CompressionLevel]::Fastest
-            if ([IO.Path]::GetExtension($f.FullName) -eq '.zip') { $lvl = [System.IO.Compression.CompressionLevel]::NoCompression }
-            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, $lvl)
+        foreach ($f in @($files)) {
+            if (-not $f) { continue }
+            $rel = Get-NameInFolder $root $f.FullName
+            try {
+                $old = $zip.GetEntry($rel); if ($old) { $old.Delete() }
+                # Fastest everywhere; inner zips are already compressed, so they are stored as they are
+                $lvl = [System.IO.Compression.CompressionLevel]::Fastest
+                if ([IO.Path]::GetExtension($f.FullName) -eq '.zip') { $lvl = [System.IO.Compression.CompressionLevel]::NoCompression }
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, $lvl)
+            } catch {
+                # one file that cannot be read is named and left out; it no longer takes every other file with it
+                [void]$lost.Add(('{0}: {1}' -f $rel, $_.Exception.Message))
+                try { $part = $zip.GetEntry($rel); if ($part) { $part.Delete() } } catch {}
+            }
         }
     } finally { $zip.Dispose() }
+    if ($lost.Count -gt 0) { Set-Collector 'Package step: files for the package' 'Failed' ('{0} file(s) could not be put into the zip: {1}' -f $lost.Count, (($lost | Select-Object -First 5) -join '; ')) }
 }
 
 # Writes <sealName> into the zip: SHA256 of every other entry. Returns the SHA256 of the seal text.
 function New-ZipSeal([string]$zipPath, [string]$sealName, [string]$title) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Update')
-    $text = $null
+    # The fingerprints are taken with the zip opened for reading only. Opened for changes, .NET unpacks every file into memory (event logs can be hundreds
+    # of MB) and packs all of it again; now only the seal is added.
+    $hashes = Get-ZipEntryHashes $zipPath
+    if ($null -eq $hashes) { throw ('the zip could not be read, so it could not be sealed: ' + $zipPath) }
+    $lines = @($title, ('Sealed at: {0}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')),
+               'To check: unzip, then compare the fingerprint of each file (its hash, from Get-FileHash <file>) with the list below.',
+               'A file edited after sealing shows a different hash.', '')
+    $skip = @($sealName, 'SEAL.txt')
+    $lines += @($hashes.Keys | Where-Object { $skip -notcontains $_ } | Sort-Object | ForEach-Object { '{0}  {1}' -f $hashes[$_], $_ })
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes(($lines -join "`r`n") + "`r`n")
+    $zip = Open-ZipForUpdate $zipPath
     try {
-        $lines = @($title, ('Sealed at: {0}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')),
-                   'To check: unzip, then compare the fingerprint of each file (its hash, from Get-FileHash <file>) with the list below.',
-                   'A file edited after sealing shows a different hash.', '')
-        $skip = @($sealName, 'SEAL.txt')
-        foreach ($e in ($zip.Entries | Where-Object { $skip -notcontains $_.FullName } | Sort-Object FullName)) {
-            $st = $e.Open(); $sha = [System.Security.Cryptography.SHA256]::Create()
-            try { $h = ([BitConverter]::ToString($sha.ComputeHash($st))).Replace('-', '') } finally { $st.Dispose(); $sha.Dispose() }
-            $lines += ('{0}  {1}' -f $h, $e.FullName)
-        }
-        $text = ($lines -join "`r`n") + "`r`n"
         $old = $zip.GetEntry($sealName); if ($old) { $old.Delete() }
-        $se = $zip.CreateEntry($sealName)
-        $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($text)
-        $out = $se.Open()
+        $out = $zip.CreateEntry($sealName).Open()
         try { $out.Write($bytes, 0, $bytes.Length) } finally { $out.Dispose() }
     } finally { $zip.Dispose() }
-    $sha2 = [System.Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha2.ComputeHash((New-Object System.Text.UTF8Encoding($false)).GetBytes($text)))).Replace('-', '') } finally { $sha2.Dispose() }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '') } finally { $sha.Dispose() }
 }
 
+# The folder every report goes to: AC-FINDINGS on the Desktop. When Windows does not let the script write there (no Desktop folder, a Desktop that is offline, or
+# "Controlled folder access" in Windows Security), the next place that works is used, so that a run does not fail at its end. The player is told once.
 function Get-AcFolder {
-    $f = Join-Path ([Environment]::GetFolderPath('Desktop')) 'AC-FINDINGS'
-    New-Item -ItemType Directory -Path $f -Force | Out-Null
-    return $f
+    if ($global:AcFolder -and (Test-Path -LiteralPath $global:AcFolder -PathType Container)) { return $global:AcFolder }
+    $desk = ''; try { $desk = [string][Environment]::GetFolderPath('Desktop') } catch {}
+    $why = 'there is no Desktop folder'
+    foreach ($root in @($desk, $env:PUBLIC, $env:ProgramData)) {
+        if (-not $root) { continue }
+        $f = [System.IO.Path]::Combine([string]$root, 'AC-FINDINGS')   # Join-Path stops with an error when the drive is not there (a Desktop on a network drive that is offline)
+        try {
+            [void][System.IO.Directory]::CreateDirectory($f)
+            $t = Join-Path $f ('write-test-{0}.tmp' -f $PID); [System.IO.File]::WriteAllText($t, 'x'); [System.IO.File]::Delete($t)
+        } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; if ($root -eq $desk) { $why = $e.Message }; continue }
+        $global:AcFolder = $f
+        if ($root -ne $desk) {
+            Write-Host "  Windows does not let this script save files on your Desktop. Your files are saved here instead: $f" -ForegroundColor Yellow
+            try { Add-Note ('The Desktop could not be used ({0}). The reports are in {1}.' -f $why, $f) } catch {}
+        }
+        return $f
+    }
+    if (-not $desk) { $desk = $env:TEMP }
+    return ([System.IO.Path]::Combine($desk, 'AC-FINDINGS'))
+}
+
+# Where the player finds the finished zip, in words for the messages.
+function Get-AcPlace {
+    $root = ''; try { $root = Split-Path (Get-AcFolder) -Parent } catch {}
+    if (-not $root -or $root -eq [Environment]::GetFolderPath('Desktop')) { return 'on your Desktop' }
+    return ('in the folder ' + $root)
 }
 
 # A short local text record for a run that stopped before the findings package was sealed. It can never read as a pass.
 function Write-StoppedRunReport($runError = $null) {
     $global:AbortRun = $true
+    # what the look back had already found is sent along; it used to stay behind in the temp folder
+    try {
+        $hp = [string]$global:Hist.Partial
+        if ($hp -and (Test-Path -LiteralPath $hp)) { Copy-Item -LiteralPath $hp -Destination (Join-Path (Get-AcFolder) ('HISTORY-UNFINISHED-{0}.txt' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))) -Force -ErrorAction Stop; Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
+    } catch {}
     $L = New-Object System.Collections.ArrayList
     [void]$L.Add('RUN STOPPED - THE CHECK DID NOT FINISH. This is not a pass.')
     [void]$L.Add('Saved: ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))
@@ -6176,7 +6395,7 @@ function Write-StoppedRunReport($runError = $null) {
     Set-Content -LiteralPath $path -Value @($L) -Encoding UTF8 -ErrorAction Stop
     try { Add-Custody 'Stopped-run report saved' ('{0} sha256 {1}' -f $path, (Get-FileSha $path -OwnArtifact)) } catch {}
     Write-Host ""
-    Write-Host "A stop report was saved in the AC-FINDINGS folder on your Desktop." -ForegroundColor Yellow
+    Write-Host "A stop report was saved in the AC-FINDINGS folder $(Get-AcPlace)." -ForegroundColor Yellow
 }
 
 # =========================================================================
@@ -6224,9 +6443,9 @@ function Pack-EvidenceFiles([string]$dir, [string]$subFolder, [string]$zipName, 
         if (-not (Test-Path -LiteralPath $folder)) {
             $rec.Status = 'MISSING'; $rec.Problems = @('nothing was copied from this source (the folder was not found or the copy failed), so there is nothing to list')
         } else {
-            $rows = New-Object System.Collections.ArrayList; $problems = New-Object System.Collections.ArrayList
+            $rows = New-Object System.Collections.ArrayList; $problems = New-Object System.Collections.ArrayList; $folder = Get-LongFolder $folder
             foreach ($f in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue)) {
-                $rel = ($f.FullName.Substring($folder.Length).TrimStart('\', '/')) -replace '\\', '/'
+                $rel = Get-NameInFolder $folder $f.FullName
                 $sha = Get-DirectSha256 $f.FullName
                 [void]$rows.Add([PSCustomObject]@{ File = $rel; PackagePath = ($prefix + $rel); Bytes = $f.Length; Modified = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); Sha256 = $sha })
                 if ($sha -eq 'UNREADABLE') { [void]$problems.Add(('{0}: could not be read, so it has no fingerprint' -f $rel)) }
@@ -6257,7 +6476,7 @@ function Pack-EvidenceZip([string]$dir, [string]$subFolder, [string]$zipName, [s
         if (-not (Test-Path -LiteralPath $folder)) {
             $rec.Status = 'MISSING'; $rec.Problems = @('nothing was copied from this source (the folder was not found or the copy failed), so there is nothing to put in this zip')
         } else {
-            $files = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue)
+            $folder = Get-LongFolder $folder; $files = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue)
             $rows = New-Object System.Collections.ArrayList
             $problems = New-Object System.Collections.ArrayList
             $zipPath = Join-Path $outDir $zipName
@@ -6265,7 +6484,7 @@ function Pack-EvidenceZip([string]$dir, [string]$subFolder, [string]$zipName, [s
             $z = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
             try {
                 foreach ($f in $files) {
-                    $rel = ($f.FullName.Substring($folder.Length).TrimStart('\', '/')) -replace '\\', '/'
+                    $rel = Get-NameInFolder $folder $f.FullName
                     $sha = Get-DirectSha256 $f.FullName
                     [void]$rows.Add([PSCustomObject]@{ File = $rel; Bytes = $f.Length; Modified = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); Sha256 = $sha })
                     if ($sha -eq 'UNREADABLE') { [void]$problems.Add(('{0}: could not be read, so it has no fingerprint' -f $rel)) }
@@ -6483,14 +6702,56 @@ function Mark-Phase([string]$name) {
     $global:PhaseClock = $now
 }
 
+# Puts the finished reports into the findings zip. When that zip cannot be written at all, the reports go into a second zip, so they are never lost. When single
+# files could not be packed, the result is written and packed once more, so that it says so itself.
+function Save-PackageZip([string]$work, [string]$acFolder, [string]$stamp) {
+    $zip = [string]$global:FindingsZip; $files = 'Package step: files for the package'
+    if (-not $zip -or -not (Test-Path -LiteralPath $zip)) { $zip = Join-Path $acFolder "FINDINGS-$stamp.zip" }
+    $refresh = {
+        try { Update-FinalOutcomeFiles $work } catch { Add-Note "The final outcome could not be refreshed: $($_.Exception.Message)" }
+        try { Write-Manifest $work } catch { Add-Note "Manifest failed: $($_.Exception.Message)" }
+    }
+    $before = $(if ($global:Collectors.Contains($files)) { [string]$global:Collectors[$files].State } else { '' })
+    try { Add-FilesToZip $zip $work (Get-ChildItem -LiteralPath $work -File -Recurse -Force) }
+    catch {
+        Set-Collector 'Package step: final zip' 'Failed' ('the reports are in a second zip, because {0} could not be written: {1}' -f (Split-Path $zip -Leaf), $_.Exception.Message)
+        Add-Custody 'Findings zip could not be written' ('{0}; the reports go into a second zip' -f $zip)
+        $zip = Join-Path $acFolder "FINDINGS-$stamp-REPORTS.zip"; $global:FindingsZip = $zip
+        . $refresh
+        Add-FilesToZip $zip $work (Get-ChildItem -LiteralPath $work -File -Recurse -Force)
+        return $zip
+    }
+    if ($before -ne 'Failed' -and $global:Collectors.Contains($files) -and $global:Collectors[$files].State -eq 'Failed') {
+        . $refresh
+        Add-FilesToZip $zip $work (Get-ChildItem -LiteralPath $work -File -Recurse -Force)
+    }
+    return $zip
+}
+
 function Save-FinalPackage {
     $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
     $acFolder = Get-AcFolder
-    $work = Join-Path $env:TEMP "recrep_$stamp"
     try { $stale = @(Get-StaleWork $env:TEMP 12); if ($stale.Count -gt 0) { Add-Note ('{0} staging folder(s) from an earlier interrupted run were found in the temp folder (not touched): {1}' -f $stale.Count, (($stale | Select-Object -First 3) -join ', ')) } } catch {}
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $work = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP "recrep_${stamp}_$PID") -Force -ErrorAction Stop).FullName
     $global:PhaseClock = Get-Date; $global:SealStartedAt = Get-Date
-    try { Invoke-StartSealRecheck $work } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)" }; Mark-Phase 'start-seal recheck'
+    # a background scan that is still running is stopped here: what it found so far goes into the reports, and it is named as not finished
+    try { Merge-ForensicResults -Wait -TimeoutSec 0 } catch { Add-Note "The background scans could not be closed: $($_.Exception.Message)"; Set-Collector 'Package step: background scans' 'Failed' $_.Exception.Message }
+    # end-of-match files that could not be put into the zip earlier travel with the reports
+    if ($global:UnpackedFolder -and (Test-Path -LiteralPath $global:UnpackedFolder)) {
+        try {
+            Copy-Item -Path (Join-Path $global:UnpackedFolder '*') -Destination $work -Recurse -Force -ErrorAction Stop
+            Set-Collector 'Package step: end-of-match files' 'Completed' 'packed together with the reports, because the zip was in use at first'
+            Remove-Item -LiteralPath $global:UnpackedFolder -Recurse -Force -ErrorAction SilentlyContinue; $global:UnpackedFolder = $null
+        } catch { Set-Collector 'Package step: end-of-match files' 'Failed' ('the files are still in {0}: {1}' -f $global:UnpackedFolder, $_.Exception.Message) }
+    }
+    try { Invoke-StartSealRecheck $work } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)"; Set-Collector 'Package step: start seal check' 'Failed' $_.Exception.Message }; Mark-Phase 'start-seal recheck'
+    # compared first: what it finds must be in every report. It used to run after the summary, the timeline and the web page were written.
+    $diff = @('Tier 1: snapshot comparison is not used.')
+    if ($global:FullChecks) {
+        try { $diff = @(Compare-Snapshots $global:SnapStart $global:SnapEnd) }
+        catch { $diff = @('The comparison failed: ' + $_.Exception.Message); Add-Note "The start and end comparison failed: $($_.Exception.Message)"; Set-Collector 'Package step: start and end comparison' 'Failed' $_.Exception.Message }
+    }
+    Mark-Phase 'start and end comparison'
     try { Invoke-Analysis $work } catch { Add-Note "Analysis failed: $($_.Exception.Message)"; Set-Collector 'Package step: analysis' 'Failed' $_.Exception.Message }; Mark-Phase 'analysis'
     # read-only hardware / DMA, kernel-driver and FFlag investigation. Runs here (after the player finished, no game running) so its flags exist before any report is written.
     try { Invoke-Investigation } catch { Add-Note "Investigation failed: $($_.Exception.Message)"; Set-Collector 'Investigation' 'Failed' $_.Exception.Message }; Mark-Phase 'investigation'
@@ -6498,67 +6759,71 @@ function Save-FinalPackage {
     try { Write-Reports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: flag reports' 'Failed' $_.Exception.Message }; Mark-Phase 'flag reports'
     try { Write-AccessReports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: access reports' 'Failed' $_.Exception.Message }; Mark-Phase 'access reports'
     try { Write-MemoryReports $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: memory reports' 'Failed' $_.Exception.Message }; Mark-Phase 'memory reports'
-    $flagsTxt = Build-FlagsText
-    Set-Content -Path (Join-Path $work '00_FLAGS_SUMMARY.txt') -Value $flagsTxt -Encoding UTF8
-    Set-Content -Path (Join-Path $work '00_TIMELINE.txt') -Value (Build-TimelineText) -Encoding UTF8; Mark-Phase 'summary and timeline text'
+    try { Set-Content -LiteralPath (Join-Path $work '00_FLAGS_SUMMARY.txt') -Value (Build-FlagsText) -Encoding UTF8 } catch { Add-Note "The flags summary could not be written: $($_.Exception.Message)"; Set-Collector 'Package step: flags summary' 'Failed' $_.Exception.Message }
+    try { Set-Content -LiteralPath (Join-Path $work '00_TIMELINE.txt') -Value (Build-TimelineText) -Encoding UTF8 } catch { Add-Note "The timeline could not be written: $($_.Exception.Message)"; Set-Collector 'Package step: timeline' 'Failed' $_.Exception.Message }; Mark-Phase 'summary and timeline text'
     try { Build-EvidenceZipsText $work } catch { Add-Note "The evidence zip report could not be written: $($_.Exception.Message)" }
     try { Write-SilentChecksReport $work } catch { Add-Note "The silent checks report could not be written: $($_.Exception.Message)" }
-    try { Set-Content -Path (Join-Path $work '00_REPORT.html') -Value (Build-ReportHtml) -Encoding UTF8 } catch { Add-Note "HTML report could not be built: $($_.Exception.Message)" }; Mark-Phase 'html report'
-    $diff = @(Compare-Snapshots $global:SnapStart $global:SnapEnd)
-    if (-not $global:FullChecks) { $diff = @('Tier 1: snapshot comparison is not used.') }
-    Set-Content -Path (Join-Path $work '00_START_vs_END_CHANGES.txt') -Value (@('Everything that changed between the start-of-match and end-of-match snapshots:', '') + $diff) -Encoding UTF8
-    try { @($global:GuardLog | Select-Object Time, Kind, Name, PID, PPID, Path, Detail, Sig, Signer, Sha256, Size, ModifiedUtcTicks) | Export-Csv -Path (Join-Path $work '00_GUARD_LOG.csv') -NoTypeInformation -Encoding UTF8 } catch {}
-    try { @($global:Findings | Select-Object Id, Time, Phase, Kind, Area, Title, Detail, @{ n = 'Classification'; e = { Get-Classification $_ (Get-FindingInfo $_) } }, @{ n = 'V12Class'; e = { Get-ClassFor $_ (Get-Classification $_ (Get-FindingInfo $_)) } }) | Export-Csv -Path (Join-Path $work '00_ALL_FLAGS.csv') -NoTypeInformation -Encoding UTF8 } catch {}
-    try { if ($global:ProcAuditRows -and @($global:ProcAuditRows).Count -gt 0) { @($global:ProcAuditRows) | Export-Csv -Path (Join-Path $work '00_PROCESS_CREATION_4688.csv') -NoTypeInformation -Encoding UTF8 } } catch {}
+    try { Set-Content -LiteralPath (Join-Path $work '00_REPORT.html') -Value (Build-ReportHtml) -Encoding UTF8 } catch { Add-Note "HTML report could not be built: $($_.Exception.Message)" }; Mark-Phase 'html report'
+    try {
+        Set-Content -LiteralPath (Join-Path $work '00_START_vs_END_CHANGES.txt') -Value (@('Everything that changed between the start-of-match and end-of-match snapshots:', '') + $diff) -Encoding UTF8
+        @($global:GuardLog | Select-Object Time, Kind, Name, PID, PPID, Path, Detail, Sig, Signer, Sha256, Size, ModifiedUtcTicks) | Export-Csv -LiteralPath (Join-Path $work '00_GUARD_LOG.csv') -NoTypeInformation -Encoding UTF8
+        @($global:Findings | Select-Object Id, Time, Phase, Kind, Area, Title, Detail, @{ n = 'Classification'; e = { Get-Classification $_ (Get-FindingInfo $_) } }, @{ n = 'V12Class'; e = { Get-ClassFor $_ (Get-Classification $_ (Get-FindingInfo $_)) } }) | Export-Csv -LiteralPath (Join-Path $work '00_ALL_FLAGS.csv') -NoTypeInformation -Encoding UTF8
+        if ($global:ProcAuditRows -and @($global:ProcAuditRows).Count -gt 0) { @($global:ProcAuditRows) | Export-Csv -LiteralPath (Join-Path $work '00_PROCESS_CREATION_4688.csv') -NoTypeInformation -Encoding UTF8 }
+    } catch { Add-Note "The lists (csv files) could not be written: $($_.Exception.Message)"; Set-Collector 'Package step: lists (csv files)' 'Failed' $_.Exception.Message }
 
     try { Write-Outputs $work } catch { Add-Note "Reports failed: $($_.Exception.Message)"; Set-Collector 'Package step: report outputs' 'Failed' $_.Exception.Message }; Mark-Phase 'report outputs'
     $global:ReportFindingCount = @($global:Findings).Count
     try { Invoke-Outputs $work } catch { Add-Note "Outputs failed: $($_.Exception.Message)"; Set-Collector 'Package step: outputs' 'Failed' $_.Exception.Message }; Mark-Phase 'bundles, flags.txt, match timeline'
     try {
         $ft = ''; $fs2 = ''
-        if (Test-Path (Join-Path $work 'flags.txt')) { $ft = Get-Content (Join-Path $work 'flags.txt') -Raw -Encoding UTF8 }
-        if (Test-Path (Join-Path $work '00_FLAGS_SUMMARY.txt')) { $fs2 = Get-Content (Join-Path $work '00_FLAGS_SUMMARY.txt') -Raw -Encoding UTF8 }
+        if (Test-Path -LiteralPath (Join-Path $work 'flags.txt')) { $ft = Get-Content -LiteralPath (Join-Path $work 'flags.txt') -Raw -Encoding UTF8 }
+        if (Test-Path -LiteralPath (Join-Path $work '00_FLAGS_SUMMARY.txt')) { $fs2 = Get-Content -LiteralPath (Join-Path $work '00_FLAGS_SUMMARY.txt') -Raw -Encoding UTF8 }
         $ci = @(Test-ReportConsistency $ft $fs2 @($global:Findings) $global:Meta)
-        Set-Content -Path (Join-Path $work 'REPORT_CONSISTENCY.txt') -Value (@('REPORT CONSISTENCY CHECK (every flag must appear in flags.txt and 00_FLAGS_SUMMARY.txt with the same class)', ('Issues found: {0}' -f $ci.Count), '') + $ci) -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $work 'REPORT_CONSISTENCY.txt') -Value (@('REPORT CONSISTENCY CHECK (every flag must appear in flags.txt and 00_FLAGS_SUMMARY.txt with the same class)', ('Issues found: {0}' -f $ci.Count), '') + $ci) -Encoding UTF8
         if ($ci.Count -gt 0) { Add-Note ('Report consistency check found {0} issue(s); see REPORT_CONSISTENCY.txt' -f $ci.Count) }
         Add-Custody 'Report consistency check' ('issues: {0}' -f $ci.Count)
     } catch { Add-Note "Report consistency check failed: $($_.Exception.Message)"; Set-Collector 'Package step: report consistency check' 'Failed' $_.Exception.Message }
-    # report quality check: can FAIL. A failure is shown at the top of flags.txt and 00_FLAGS_SUMMARY.txt, in the notes and in the chain of custody.
+    # report quality check: can FAIL. A failure is shown at the top of flags.txt and 00_FLAGS_SUMMARY.txt, in the notes and in the chain of custody, and makes the run incomplete.
     try {
-        $reps = @{}; $fn = @()
-        foreach ($rf in @(Get-ChildItem $work -File -Recurse)) { $fn += $rf.Name; if ($rf.Extension -in @('.txt', '.csv', '.json', '.jsonl', '.html', '.md') -and $rf.Length -lt 8MB -and $rf.Name -ne 'REPORT_QUALITY.txt' -and $rf.Name -notmatch '(?i)manifest|sha256|hashes|custody') { $reps[$rf.Name] = [IO.File]::ReadAllText($rf.FullName) } }
+        # files that are written after this check, and files that are already in the zip, are part of the package too
+        $reps = @{}; $fn = @($global:LateFiles) + @(Get-PackageNames $work | ForEach-Object { ([string]$_ -split '/')[-1] })
+        foreach ($rf in @(Get-ChildItem -LiteralPath $work -File -Recurse -Force)) { $fn += $rf.Name; if ($rf.Extension -in @('.txt', '.csv', '.json', '.jsonl', '.html', '.md') -and $rf.Length -lt 8MB -and $rf.Name -ne 'REPORT_QUALITY.txt' -and $rf.Name -notmatch '(?i)manifest|sha256|hashes|custody') { $reps[$rf.Name] = [IO.File]::ReadAllText($rf.FullName) } }
         $q = Test-FlagReportQuality $reps @($global:Findings) $global:Meta $fn
         $global:EvidenceData.Quality = $q
-        Set-Content -Path (Join-Path $work 'REPORT_QUALITY.txt') -Value (@(('REPORT QUALITY CHECK: {0}' -f $q.Status), ('Checked: {0}' -f $q.Checked), '') + @($q.Important | ForEach-Object { 'IMPORTANT: ' + $_ }) + @($q.Minor | ForEach-Object { 'minor: ' + $_ })) -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $work 'REPORT_QUALITY.txt') -Value (@(('REPORT QUALITY CHECK: {0}' -f $q.Status), ('Checked: {0}' -f $q.Checked), '') + @($q.Important | ForEach-Object { 'IMPORTANT: ' + $_ }) + @($q.Minor | ForEach-Object { 'minor: ' + $_ })) -Encoding UTF8
         $bn = @(Get-QualityBanner $q)
-        foreach ($bf in @('flags.txt', '00_FLAGS_SUMMARY.txt')) { $bp = Join-Path $work $bf; if (Test-Path $bp) { Add-TopLines $bp $bn } }
-        if ($q.Status -eq 'FAILED') { Add-Note ('REPORT QUALITY CHECK FAILED: {0} important inconsistency(ies); see REPORT_QUALITY.txt' -f $q.Important.Count) }
+        foreach ($bf in @('flags.txt', '00_FLAGS_SUMMARY.txt')) { $bp = Join-Path $work $bf; if (Test-Path -LiteralPath $bp) { Add-TopLines $bp $bn } }
+        if ($q.Status -eq 'FAILED') {
+            Add-Note ('REPORT QUALITY CHECK FAILED: {0} important inconsistency(ies); see REPORT_QUALITY.txt' -f $q.Important.Count)
+            Set-Collector 'Report quality check' 'Failed' ('{0} important inconsistency(ies); see REPORT_QUALITY.txt' -f $q.Important.Count)
+        }
         Add-Custody 'Report quality check' ('{0}; important issues: {1}' -f $q.Status, $q.Important.Count)
     } catch {
         Add-Note "Report quality check could not run: $($_.Exception.Message)"
-        try { Set-Collector 'Report quality check' 'Failed' $_.Exception.Message; foreach ($bf in @('flags.txt', '00_FLAGS_SUMMARY.txt')) { $bp = Join-Path $work $bf; if (Test-Path $bp) { Add-TopLines $bp @(' REPORT QUALITY CHECK: COULD NOT RUN - the reports have NOT been cross-checked.', '') } }; Add-Custody 'Report quality check' 'could not run' } catch {}
+        try { Set-Collector 'Report quality check' 'Failed' $_.Exception.Message; foreach ($bf in @('flags.txt', '00_FLAGS_SUMMARY.txt')) { $bp = Join-Path $work $bf; if (Test-Path -LiteralPath $bp) { Add-TopLines $bp @(' REPORT QUALITY CHECK: COULD NOT RUN - the reports have NOT been cross-checked.', '') } }; Add-Custody 'Report quality check' 'could not run' } catch {}
     }
     try { Write-Health $work } catch { Add-Note "SCAN_HEALTH.txt could not be built: $($_.Exception.Message)"; Set-Collector 'Package step: scan health' 'Failed' $_.Exception.Message }; Mark-Phase 'scan health'
-    # a step may have failed after the outcome was first written, so the outcome file is written again before the manifest and seal
-    try { Update-FinalOutcomeFiles $work } catch { Add-Note "The final outcome could not be refreshed: $($_.Exception.Message)" }
-    try { Add-Custody 'Package built' "files in package: $(@(Get-ChildItem $work -File -Recurse).Count)"; Write-Manifest $work } catch { Add-Note "Manifest failed: $($_.Exception.Message)" }; Mark-Phase 'manifest'
-    $zipPath = $global:FindingsZip
-    if (-not $zipPath -or -not (Test-Path $zipPath)) { $zipPath = Join-Path $acFolder "FINDINGS-$stamp.zip" }
-    Add-FilesToZip $zipPath $work (Get-ChildItem $work -File -Recurse); Mark-Phase 'zip'
+    # a step may have failed after the outcome was first written, so every place that shows it is written again before the manifest and seal
+    try { Update-FinalOutcomeFiles $work } catch { Add-Note "The final outcome could not be refreshed: $($_.Exception.Message)"; Set-Collector 'Package step: final outcome' 'Failed' $_.Exception.Message; try { Update-FinalOutcomeFiles $work } catch {} }
+    try { Add-Custody 'Package built' "files in package: $(@(Get-ChildItem -LiteralPath $work -File -Recurse -Force).Count)"; Write-Manifest $work } catch { Add-Note "Manifest failed: $($_.Exception.Message)"; Set-Collector 'Package step: manifest' 'Failed' $_.Exception.Message; try { Update-FinalOutcomeFiles $work } catch {} }; Mark-Phase 'manifest'
+    $zipPath = Save-PackageZip $work $acFolder $stamp; Mark-Phase 'zip'
     try { [void](Close-Leftovers) } catch {}
     $global:SealHash = New-ZipSeal $zipPath 'SEAL.txt' 'SEAL - SHA256 of every file inside this package (taken when the player finished).'; Mark-Phase 'seal'
-
-    $summaryCopy = Join-Path $acFolder "FLAGS-SUMMARY-$stamp.txt"
-    Copy-Item (Join-Path $work '00_FLAGS_SUMMARY.txt') $summaryCopy -Force
-    foreach ($v8n in @('flags', 'MATCH_TIMELINE', 'SCAN_HEALTH')) { try { if (Test-Path (Join-Path $work "$v8n.txt")) { Copy-Item (Join-Path $work "$v8n.txt") (Join-Path $acFolder "$v8n-$stamp.txt") -Force } } catch {} }
-    try { if (Test-Path (Join-Path $work '00_REPORT.html')) { Copy-Item (Join-Path $work '00_REPORT.html') (Join-Path $acFolder "REPORT-$stamp.html") -Force } } catch {}
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     $global:FindingsZip = $zipPath
+    for ($i = 0; $i -lt 20; $i++) { $global:ZipHash = Get-FileSha $zipPath -OwnArtifact; if ([string]$global:ZipHash -match '^[0-9A-Fa-f]{64}$') { break }; Start-Sleep -Milliseconds 500 }
+
+    # copies next to the zip, for quick reading. The package is sealed by now, so a copy that fails is only noted.
+    $summaryCopy = Join-Path $acFolder "FLAGS-SUMMARY-$stamp.txt"
+    foreach ($cp in @(@('00_FLAGS_SUMMARY.txt', $summaryCopy), @('flags.txt', (Join-Path $acFolder "flags-$stamp.txt")), @('MATCH_TIMELINE.txt', (Join-Path $acFolder "MATCH_TIMELINE-$stamp.txt")), @('SCAN_HEALTH.txt', (Join-Path $acFolder "SCAN_HEALTH-$stamp.txt")), @('00_REPORT.html', (Join-Path $acFolder "REPORT-$stamp.html")))) {
+        try { if (Test-Path -LiteralPath (Join-Path $work $cp[0])) { Copy-Item -LiteralPath (Join-Path $work $cp[0]) -Destination $cp[1] -Force -ErrorAction Stop } } catch { Add-Note ('A copy of {0} could not be placed next to the zip: {1}' -f $cp[0], $_.Exception.Message) }
+    }
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     $global:FlagsCopy = $summaryCopy
-    $global:ZipHash = Get-FileSha $zipPath -OwnArtifact
     Add-Custody 'Package sealed' ("zip sha256 {0}; seal sha256 {1}" -f $global:ZipHash, $global:SealHash)
     try { Invoke-PostSealCheck $zipPath $acFolder $stamp } catch { Add-Note "Post-seal package check failed: $($_.Exception.Message)" }; Mark-Phase 'post-seal check'
 }
+# reports that are only written at the very end, after the checks that look whether a named file is in the package
+$global:LateFiles = @('SCAN_HEALTH.txt', 'REPORT_QUALITY.txt', 'REPORT_CONSISTENCY.txt', 'QUALITY_CHECK.txt', 'MATCH_TIMELINE.txt', 'FINAL_OUTCOME.txt', 'flags.txt', '00_MANIFEST.json', '00_HOW_TO_VERIFY.txt', '00_CUSTODY_CHAIN.csv', 'SEAL.txt')
 # =========================================================================
 # TIER SELECTION + THEME
 # =========================================================================
@@ -6905,6 +7170,7 @@ function Invoke-Prerequisites {
     # Automatic: single display, then Memory Integrity status
     Write-Host "  Checking displays..." -ForegroundColor Gray
     Assert-SingleDisplay
+    Assert-SingleDesktop
     Test-SecurityRules 'at set-up'
     $miLine = (Get-SystemStateLines | Where-Object { $_ -like 'Memory Integrity*' } | Select-Object -First 1)
     if ($miLine -match 'NOT RUNNING') { Write-Host "  $miLine  <- required to be ON (enable it and restart your PC BEFORE recording)" -ForegroundColor Red }
@@ -7207,14 +7473,6 @@ function Get-ScanModeLines([string]$mode) {
     return $out
 }
 
-function Show-ScanModeInfo {
-    $mode = Get-EffectiveScanMode
-    Write-Host ("  Scan mode for this run: {0}" -f $mode) -ForegroundColor $theme.Accent
-    foreach ($l in (Get-ScanModeLines $mode)) { Write-Host $l -ForegroundColor Gray }
-    Write-Host "  The extra checks only read information. They run at set-up and after the match, never during it." -ForegroundColor Gray
-    Write-Host ""
-}
-
 # ---------- collection record: each entry carries UTC + local time and the fingerprint of the entry before it ----------
 # EntryHash = SHA-256 of  Seq|TimeUtc|Action|Detail|PrevHash  (UTF-8). Editing, removing or re-ordering any entry
 # breaks every hash after it. The same entries are appended to a live CUSTODY-*.log file in AC-FINDINGS while the
@@ -7269,10 +7527,6 @@ function Open-ViewerTool([string]$what, [string]$target, [string]$arguments = ''
 }
 
 # ---------- read-only replacements for steps that used to delete or close things ----------
-function Get-StrapPresence($names) {
-    $p = Get-LauncherPresence
-    return @($p.Summary)
-}
 # Called only for a CONFIRMED launcher. Returns 'continue' only when removal is verified; otherwise 'abort'. Nothing is deleted or stopped.
 function Invoke-StrapManualRemoval($strapNames, $found) {
     Add-Finding 'CHECK' 'Set-up' 'A prohibited Roblox launcher was present when the script started (read-only mode: the script did not remove it)' (($found | Select-Object -Unique) -join ', ')
@@ -7478,12 +7732,15 @@ $global:BgLedger = [PSCustomObject]@{ Started = 0; Finished = 0; StoppedOnTimeou
 function Measure-Step([string]$name, [scriptblock]$body) {
     $status = 'ok'
     $global:StepName = $name
+    # a step that runs again under the same name is judged by its new run, not by an old failure
+    try { if ($global:Collectors.Contains($name)) { $global:Collectors.Remove($name) } } catch {}
     $meas = $null; try { $meas = Start-ScanMeasurement } catch {}
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try { & $body } catch { $status = 'FAILED: ' + $_.Exception.Message; Add-Note ("Step '{0}' failed: {1}" -f $name, $_.Exception.Message); try { Set-Collector $name 'Failed' $_.Exception.Message } catch {} }
     try { if (-not $global:Collectors.Contains($name)) { Set-Collector $name 'Completed' '' } } catch {}
     $global:StepName = ''
     try { if ($meas) { [void](Stop-ScanMeasurement $meas $name) } } catch {}
-    try { $hs = 'OK'; $hn = ''; if ($status -ne 'ok') { $hs = 'FAILED'; $hn = $status }; Set-Health $name $hs $hn } catch {}
+    try { $hs = 'OK'; $hn = ''; if ($status -ne 'ok') { $hs = 'FAILED'; $hn = $status }; Set-Health $name $hs $hn ([math]::Round($sw.Elapsed.TotalSeconds, 1)) } catch {}
 }
 
 # ---------- V4/event correlation ----------
@@ -7580,7 +7837,7 @@ function Convert-EventXml([string]$xml, [string]$log) {
     if ($expProv -and $provName -and ($provName -ne $expProv)) { $problems += ('record comes from provider ' + $provName + ', not the documented provider for this event number') }
     # a record written by another computer (for example a forwarded or copied log) is not evidence about this PC
     $cmpText = $(if ($cmp) { ([string]$cmp.InnerText).Trim() } else { '' })
-    if ($cmpText -and $env:COMPUTERNAME -and (($cmpText -split '\.')[0] -ne $env:COMPUTERNAME)) { $problems += 'record names a different computer' }
+    if (-not (Test-SameComputer $cmpText $env:COMPUTERNAME)) { $problems += 'record names a different computer' }
     return [PSCustomObject]@{
         LogName = $(if ($chan) { [string]$chan.InnerText } else { $log }); Log = $log; Id = $idv; Provider = $(if ($prov) { [string]$prov.GetAttribute('Name') } else { '' })
         RecordId = $ridv; TimeUtc = $utc; Time = $local; Level = $lvv; Computer = $(if ($cmp) { [string]$cmp.InnerText } else { '' })
@@ -8470,7 +8727,7 @@ function Write-Outputs([string]$work) {
         Set-Content -LiteralPath (Join-Path $work '00_EVENT_RECORDS_RAW.jsonl') -Value $sbj.ToString() -Encoding UTF8
     } catch { Add-Note "Raw event records could not be written: $($_.Exception.Message)" }
     try { Set-Content -LiteralPath (Join-Path $work '00_FINDINGS.json') -Value ($report | ConvertTo-Json -Depth 6) -Encoding UTF8 } catch { Add-Note "JSON findings report could not be written: $($_.Exception.Message)" }
-    try { @($outBlocks | Select-Object ReadingOrder, Classification, Category, Title, Occurrences, ObservationConfidence, Assessment, WhatItMeans, Limits) | Export-Csv -Path (Join-Path $work '00_FINDINGS_V6.csv') -NoTypeInformation -Encoding UTF8 } catch { Add-Note "Findings CSV could not be written: $($_.Exception.Message)" }
+    try { @($outBlocks | Select-Object ReadingOrder, Classification, Category, Title, Occurrences, ObservationConfidence, Assessment, WhatItMeans, Limits) | Export-Csv -LiteralPath (Join-Path $work '00_FINDINGS_V6.csv') -NoTypeInformation -Encoding UTF8 } catch { Add-Note "Findings CSV could not be written: $($_.Exception.Message)" }
 
     $s = New-Object System.Text.StringBuilder
     [void]$s.AppendLine("RECORDING RULES $($global:ToolVersion) - EXECUTIVE SUMMARY")
@@ -8537,21 +8794,27 @@ function Write-Outputs([string]$work) {
     Save-History $blocks $rr $work
 }
 
-# Hashes every entry of a zip (the same way SEAL.txt does) without extracting it.
-function Get-ZipEntryHashes([string]$zipPath) {
-    $h = @{}
-    try {
-        Add-Type -AssemblyName System.IO.Compression
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+# SHA-256 of every file inside a zip, or $null when the zip cannot be read. A zip that another program holds for a moment (antivirus, cloud sync) is asked for again.
+function Get-ZipEntryHashes([string]$zipPath, [int]$Tries = 20, [int]$WaitMs = 500) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    for ($i = 1; ; $i++) {
+        $h = @{}
         try {
-            foreach ($e in $zip.Entries) {
-                $st = $e.Open(); $sha = [System.Security.Cryptography.SHA256]::Create()
-                try { $h[$e.FullName] = ([BitConverter]::ToString($sha.ComputeHash($st))).Replace('-', '') } finally { $st.Dispose(); $sha.Dispose() }
-            }
-        } finally { $zip.Dispose() }
-    } catch { return $null }
-    return $h
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+                foreach ($e in $zip.Entries) {
+                    $st = $e.Open(); $sha = [System.Security.Cryptography.SHA256]::Create()
+                    try { $h[$e.FullName] = ([BitConverter]::ToString($sha.ComputeHash($st))).Replace('-', '') } finally { $st.Dispose(); $sha.Dispose() }
+                }
+            } finally { $zip.Dispose() }
+            return $h
+        } catch {
+            $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
+            if ($i -ge $Tries -or $x -isnot [System.IO.IOException] -or $x -is [System.IO.FileNotFoundException] -or $x -is [System.IO.DirectoryNotFoundException]) { return $null }
+            Start-Sleep -Milliseconds $WaitMs
+        }
+    }
 }
 
 # Pure: compares the hashes listed in a seal text ("HASH  name" lines) with the hashes of the entries now in the zip.
@@ -8584,29 +8847,8 @@ function Test-CustodyChain($entries) {
 function Write-Manifest([string]$work) {
     Add-Custody 'Manifest being written' ("{0} file(s) in the working folder" -f @(Get-ChildItem $work -File -Recurse -ErrorAction SilentlyContinue).Count)
     # custody record, verification note and start-seal recheck are written first so the manifest lists them
-    $startChanged = $null; $recheck = @()
-    if ($global:Recheck) { $startChanged = $global:Recheck.Changed; $recheck = $global:Recheck.Recheck }
-    else {
-    try {
-        if ($global:FindingsZip -and (Test-Path -LiteralPath $global:FindingsZip)) {
-            $eh = Get-ZipEntryHashes $global:FindingsZip
-            if ($null -ne $eh -and $eh.ContainsKey('START_SEAL.txt')) {
-                $tmp = Join-Path $env:TEMP ('recseal_' + [guid]::NewGuid().ToString('N') + '.txt')
-                Add-Type -AssemblyName System.IO.Compression.FileSystem
-                $z = [System.IO.Compression.ZipFile]::OpenRead($global:FindingsZip)
-                try { $en = $z.GetEntry('START_SEAL.txt'); $rd = New-Object System.IO.StreamReader($en.Open()); $stxt = $rd.ReadToEnd(); $rd.Dispose() } finally { $z.Dispose() }
-                $recheck = @(Compare-SealToEntries $stxt $eh)
-                $startChanged = @($recheck | Where-Object { $_.Result -ne 'unchanged' }).Count
-                $lines = @('Start-of-match files compared with START_SEAL.txt (hashes taken at the start, re-read from the zip just before the final seal).', ("START SEAL SHA256 shown on camera at the start: {0}" -f $global:StartSealHash), ("Hash of START_SEAL.txt as it is in the zip now: {0}" -f $eh['START_SEAL.txt']), '')
-                $lines += @($recheck | ForEach-Object { "{0,-26} {1}" -f $_.Result, $_.File })
-                if ($startChanged -eq 0) { $lines += '', 'Result: every start-of-match file still has the same fingerprint (hash) that was recorded at the start.' } else { $lines += '', "Result: $startChanged start-of-match file(s) differ from the start seal. See the lines above." }
-                Set-Content -LiteralPath (Join-Path $work '00_START_SEAL_RECHECK.txt') -Value $lines -Encoding UTF8
-                Add-Custody 'Start-seal recheck' ("{0} entries compared; {1} not unchanged" -f $recheck.Count, $startChanged)
-                if ($startChanged -gt 0) { Add-Finding 'CHECK' 'Tampering evidence' 'Start-of-match files in the package no longer match the start seal' ("{0} file(s) changed or missing since the start seal; see 00_START_SEAL_RECHECK.txt" -f $startChanged) }
-            } else { Add-Note 'Start-seal recheck not possible: START_SEAL.txt or the zip could not be read.' }
-        }
-    } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)" }
-    }
+    if (-not $global:Recheck) { Invoke-StartSealRecheck $work }
+    $startChanged = $global:Recheck.Changed; $work = Get-LongFolder $work
     $how = @(
         'HOW TO CHECK THIS PACKAGE WITHOUT TRUSTING THE SCRIPT',
         '1. Compare the START SEAL, ZIP and SEAL hashes shown on the recording with: Get-FileHash <zip>, and the fingerprint (hash) of START_SEAL.txt / SEAL.txt.',
@@ -8618,11 +8860,11 @@ function Write-Manifest([string]$work) {
         '7. 00_SILENT_CHECKS.txt lists the settings the script read itself instead of showing them on camera.',
         'Limits: timestamps come from this PC''s clock, which the player controls; 00_MANIFEST.json records the time zone offset and clock-change findings are in the flags. A hash shows a file is unchanged since it was hashed, not that its content is true. Event logs are copied while Windows may still be writing to them, so a copied log can differ from the live one.')
     Set-Content -LiteralPath (Join-Path $work '00_HOW_TO_VERIFY.txt') -Value $how -Encoding UTF8
-    try { @($global:Custody) | Export-Csv -Path (Join-Path $work '00_CUSTODY_CHAIN.csv') -NoTypeInformation -Encoding UTF8 } catch { Add-Note "Custody chain CSV could not be written: $($_.Exception.Message)" }
+    try { @($global:Custody) | Export-Csv -LiteralPath (Join-Path $work '00_CUSTODY_CHAIN.csv') -NoTypeInformation -Encoding UTF8 } catch { Add-Note "Custody chain CSV could not be written: $($_.Exception.Message)" }
 
     $files = @()
-    foreach ($f in @(Get-ChildItem $work -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName)) {
-        $files += [PSCustomObject]@{ File = ($f.FullName.Substring($work.Length).TrimStart('\', '/') -replace '\\', '/'); Bytes = $f.Length; Sha256 = (Get-FileSha $f.FullName -OwnArtifact); LastWriteLocal = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); LastWriteUtc = $f.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    foreach ($f in @(Get-ChildItem -LiteralPath $work -File -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+        $files += [PSCustomObject]@{ File = (Get-NameInFolder $work $f.FullName); Bytes = $f.Length; Sha256 = (Get-FileSha $f.FullName -OwnArtifact); LastWriteLocal = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); LastWriteUtc = $f.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ') }
     }
     $zipEntries = @()
     try { $eh2 = $null; if ($global:FindingsZip -and (Test-Path -LiteralPath $global:FindingsZip)) { $eh2 = Get-ZipEntryHashes $global:FindingsZip }; if ($eh2) { $zipEntries = @($eh2.Keys | Sort-Object | ForEach-Object { [PSCustomObject]@{ Entry = $_; Sha256AtManifestTime = $eh2[$_] } }) } } catch {}
@@ -8757,16 +8999,6 @@ function Get-CacheMaxAgeMin([string]$path) {
     return $max
 }
 
-function Clear-IdentityCache([string]$path = '') {
-    if ($path) {
-        $k = $path.ToLower()
-        foreach ($tbl in @($global:ShaCache, $global:MetaCache, $global:SigCache, $global:SigStamp)) { if ($tbl -and $tbl.ContainsKey($k)) { [void]$tbl.Remove($k) } }
-        foreach ($p in @('sha|', 'meta|', 'sig|')) { if ($global:CacheTime -and $global:CacheTime.ContainsKey($p + $k)) { [void]$global:CacheTime.Remove($p + $k) } }
-        return
-    }
-    foreach ($tbl in @($global:ShaCache, $global:MetaCache, $global:SigCache, $global:SigStamp, $global:CacheTime)) { if ($tbl) { $tbl.Clear() } }
-}
-
 # Reads what can be known about one file RIGHT NOW. With -Fresh the cache is bypassed and the file is read again (used before
 # separate observations are linked and when evidence is re-checked). The result is never "the same as before"; it is only a reading.
 #   State: Verified (a fingerprint was read and the file did not change while it was read), IdentityUncertain, NotFound.
@@ -8786,7 +9018,7 @@ function Get-FileIdentityState([string]$path, [switch]$Fresh) {
     }
     $stamp1 = Get-FileStamp $path
     $h = ''
-    if ($Fresh) { try { $global:IdentityStats.FreshReads++ } catch {}; $h = [string](Get-FileSha $path) } else { $h = [string](Get-FileShaCached $path) }
+    if ($Fresh) { try { $global:IdentityStats.FreshReads++ } catch {}; $h = [string](Get-FileShaUncached $path) } else { $h = [string](Get-FileShaCached $path) }
     if (-not (Test-Sha256 $h)) { $id.HashState = 'Unreadable'; $id.Reason = 'the file could not be read (locked, no permission or removed while reading), so no fingerprint exists and its identity is uncertain'; return $id }
     $stamp2 = Get-FileStamp $path
     if ($stamp1 -ne $stamp2) { $id.HashState = 'ChangedWhileReading'; $id.Reason = 'the file changed while it was being read, so the fingerprint cannot be trusted'; return $id }
@@ -9238,8 +9470,8 @@ function Write-ProcessReports([string]$work) {
             ParentPID = $_.PPID; ParentName = $_.ParentName; ParentPath = $_.ParentPath; ParentStartLocal = $(if ($_.ParentStart) { $_.ParentStart.ToString('yyyy-MM-dd HH:mm:ss') } else { '' }); ParentState = $_.ParentState
             Signature = $_.SigStatus; Publisher = $_.Publisher; FileVersion = $_.FileVersion; Company = $_.Company; Sha256 = $_.Sha256; SizeBytes = $_.Size; FileModifiedLocal = $_.ModifiedLocal
             IdentityNote = $_.IdentityNote; EventReferences = $_.EventRefs; GuardNote = $_.GuardNote; CommandLine = $_.Cmd } })
-    if ($csv.Count -gt 0) { $csv | Export-Csv -Path (Join-Path $work 'PROCESS_RELATIONSHIPS.csv') -NoTypeInformation -Encoding UTF8 }
-    else { 'no rows' | Set-Content -Path (Join-Path $work 'PROCESS_RELATIONSHIPS.csv') -Encoding UTF8 }
+    if ($csv.Count -gt 0) { $csv | Export-Csv -LiteralPath (Join-Path $work 'PROCESS_RELATIONSHIPS.csv') -NoTypeInformation -Encoding UTF8 }
+    else { 'no rows' | Set-Content -LiteralPath (Join-Path $work 'PROCESS_RELATIONSHIPS.csv') -Encoding UTF8 }
 
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('PROCESS RELATIONSHIPS')
@@ -9275,7 +9507,7 @@ function Write-ProcessReports([string]$work) {
     [void]$sb.AppendLine(('   {0} program(s) were seen by the guard or an earlier scan and were gone later. This is normal (installers, helpers, browsers). Each row says what is known about when it ended.' -f $gone.Count))
     foreach ($r in ($gone | Select-Object -First 60)) { [void]$sb.AppendLine('   ' + (Get-ProcLine $r)); [void]$sb.AppendLine('      exit: ' + $r.ExitBasis) }
     if ($gone.Count -gt 60) { [void]$sb.AppendLine(('   ... {0} more in PROCESS_RELATIONSHIPS.csv' -f ($gone.Count - 60))) }
-    Set-Content -Path (Join-Path $work 'PROCESS_RELATIONSHIPS.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'PROCESS_RELATIONSHIPS.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- 8. Roblox module investigation ----------
@@ -9341,7 +9573,7 @@ function Write-RobloxModuleReports([string]$work) {
     [void]$sb.AppendLine('')
     if ($all.Count -eq 0) {
         [void]$sb.AppendLine('No module list could be read at any scan (Roblox not running, or access denied by Roblox). Nothing can be said about loaded modules from this run.')
-        'no rows' | Set-Content -Path (Join-Path $work 'ROBLOX_MODULES.csv') -Encoding UTF8
+        'no rows' | Set-Content -LiteralPath (Join-Path $work 'ROBLOX_MODULES.csv') -Encoding UTF8
     } else {
         foreach ($g in @($all | Group-Object Label, PID)) {
             $one = $g.Group[0]
@@ -9360,9 +9592,9 @@ function Write-RobloxModuleReports([string]$work) {
         if ($look.Count -gt 150) { [void]$sb.AppendLine(('   ... {0} more in ROBLOX_MODULES.csv' -f ($look.Count - 150))) }
         @($all | ForEach-Object { [PSCustomObject]@{ Scan = $_.Label; ScanTimeLocal = $_.ScanTime.ToString('yyyy-MM-dd HH:mm:ss'); RobloxPID = $_.PID; RobloxStartLocal = $(if ($_.ProcessStart) { ([datetime]$_.ProcessStart).ToString('yyyy-MM-dd HH:mm:ss') } else { '' })
             Path = $_.Path; SizeBytes = $_.Size; ModifiedLocal = $_.ModifiedLocal; FileVersion = $_.FileVersion; Company = $_.Company; Product = $_.Product; Signature = $_.Signature; Publisher = $_.Publisher; Sha256 = $_.Sha256; Category = $_.Category; Reason = $_.Reason } }) |
-            Export-Csv -Path (Join-Path $work 'ROBLOX_MODULES.csv') -NoTypeInformation -Encoding UTF8
+            Export-Csv -LiteralPath (Join-Path $work 'ROBLOX_MODULES.csv') -NoTypeInformation -Encoding UTF8
     }
-    Set-Content -Path (Join-Path $work 'ROBLOX_MODULES.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'ROBLOX_MODULES.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- 9. network investigation ----------
@@ -9423,8 +9655,8 @@ function Scan-NetworkDetail([string]$label = 'SCAN') {
 
 function Write-NetworkReports([string]$work) {
     $rows = @($global:NetRows)
-    if ($rows.Count -gt 0) { $rows | Export-Csv -Path (Join-Path $work 'NETWORK_CONNECTIONS.csv') -NoTypeInformation -Encoding UTF8 } else { 'no rows' | Set-Content -Path (Join-Path $work 'NETWORK_CONNECTIONS.csv') -Encoding UTF8 }
-    if (@($global:FwRows).Count -gt 0) { @($global:FwRows) | Export-Csv -Path (Join-Path $work 'NETWORK_FIREWALL_RULES.csv') -NoTypeInformation -Encoding UTF8 }
+    if ($rows.Count -gt 0) { $rows | Export-Csv -LiteralPath (Join-Path $work 'NETWORK_CONNECTIONS.csv') -NoTypeInformation -Encoding UTF8 } else { 'no rows' | Set-Content -LiteralPath (Join-Path $work 'NETWORK_CONNECTIONS.csv') -Encoding UTF8 }
+    if (@($global:FwRows).Count -gt 0) { @($global:FwRows) | Export-Csv -LiteralPath (Join-Path $work 'NETWORK_FIREWALL_RULES.csv') -NoTypeInformation -Encoding UTF8 }
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('NETWORK INVESTIGATION')
     [void]$sb.AppendLine('CURRENT    = read from Windows at the time shown. It says what was true at that moment and nothing about before or after.')
@@ -9468,7 +9700,7 @@ function Write-NetworkReports([string]$work) {
     foreach ($f in $nf) { [void]$sb.AppendLine(('   {0}  {1}  {2}' -f $f.Id, $f.Time.ToString('yyyy-MM-dd HH:mm:ss'), $f.Title)) }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('Other network evidence in this package: 13_network_connections.txt (start-of-match snapshot), 13b_dns_cache.txt (end-of-match DNS cache snapshot), 00_EVENT_RECORDS_RAW.jsonl (original firewall event XML).')
-    Set-Content -Path (Join-Path $work 'NETWORK_INVESTIGATION.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'NETWORK_INVESTIGATION.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- 7. event correlation: strong matches and weak associations ----------
@@ -9605,7 +9837,7 @@ function Write-CorrelationReport([string]$work) {
         if ($set.Count -gt 60) { [void]$sb.AppendLine(('   ... {0} more not shown' -f ($set.Count - 60))) }
         [void]$sb.AppendLine('')
     }
-    Set-Content -Path (Join-Path $work 'EVENT_CORRELATION.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'EVENT_CORRELATION.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- catalog entries for the findings (put first so they are matched before the older, broader entries) ----------
@@ -9629,7 +9861,7 @@ function Get-PackageNames([string]$work) {
             try { foreach ($e in $z.Entries) { [void]$names.Add($e.FullName) } } finally { $z.Dispose() }
         }
     } catch {}
-    try { foreach ($f in @(Get-ChildItem $work -File -Recurse -ErrorAction SilentlyContinue)) { [void]$names.Add(($f.FullName.Substring($work.Length).TrimStart('\', '/') -replace '\\', '/')) } } catch {}
+    try { $wl = Get-LongFolder $work; foreach ($f in @(Get-ChildItem -LiteralPath $wl -File -Recurse -Force -ErrorAction SilentlyContinue)) { [void]$names.Add((Get-NameInFolder $wl $f.FullName)) } } catch {}
     return $names
 }
 
@@ -9854,7 +10086,7 @@ function Write-EvidenceBundle($f, $info, [string]$class, [string]$dir, $names) {
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('WHERE ELSE TO LOOK IN THE PACKAGE')
     foreach ($r in @($global:FlagRefs[$f.Id] | Where-Object { $_ -notlike 'EVIDENCE/*' })) { [void]$sb.AppendLine('   ' + $r) }
-    Set-Content -Path (Join-Path $dir ('{0}.txt' -f $f.Id)) -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $dir ('{0}.txt' -f $f.Id)) -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- shared text helpers ----------
@@ -9969,7 +10201,7 @@ function Get-LogAccessText($acc, [string]$named = '') {
     switch ([string]$acc.State) {
         'NotFound'     { return 'the log does not exist on this PC' }
         'AccessDenied' { return 'access to the log was denied, so its records could not be read (inaccessible, not absent)' }
-        'Disabled'     { return 'the log is switched off on this PC, so it holds no records from the period' }
+        'Disabled'     { return 'the log is switched off on this PC and was not read, so records it may still hold from before it was switched off were not checked' }
         'Error'        { return ('the log could not be read: ' + [string]$acc.Detail) }
         'Readable'     { return ('the log was read ({0} matching record(s) kept over the last {1} day(s){2}), but it holds no kept record with that number' -f $acc.Records, $acc.Days, $(if ($acc.Truncated) { '; the read was TRUNCATED, so older records in the window were not read' } else { '' })) }
         default        { return ('the log state is ' + [string]$acc.State) }
@@ -9998,10 +10230,6 @@ function Test-LogMatchBool([string]$named, $rec) {
     return ((Test-LogMatch $named $rec) -ne 'None')
 }
 
-function New-Verdict([string]$state, [string]$text, [string]$status = '') {
-    if (-not $status) { switch ($state) { 'Validated' { $status = 'Validated' } 'Disagree' { $status = 'Disagree' } default { $status = 'Unavailable' } } }
-    return [PSCustomObject]@{ State = $state; Status = $status; Text = $text }
-}
 function New-StatusVerdict([string]$status, [string]$text) {
     $state = 'NotChecked'; if ($status -eq 'Validated') { $state = 'Validated' } elseif ($status -eq 'Disagree') { $state = 'Disagree' }
     return [PSCustomObject]@{ State = $state; Status = $status; Text = $text }
@@ -10017,6 +10245,12 @@ function Get-RecordUtc($rec) {
     return $null
 }
 
+# Is a computer name from an event record this PC? Records carry the full host name; %COMPUTERNAME% holds only its first 15 characters.
+function Test-SameComputer([string]$InRecord, [string]$Mine) {
+    $a = (($InRecord -split '\.')[0]).Trim(); $b = (($Mine -split '\.')[0]).Trim()
+    if (-not $a -or -not $b -or $a -ieq $b) { return $true }
+    return ($b.Length -eq 15 -and $a.Length -gt 15 -and $a.Substring(0, 15) -ieq $b)
+}
 # ---------- one named event record, checked against its exact log, event number, record number, provider, computer and time ----------
 # $ref = the log / event number / record number the finding names (or $null when it gives only a record number).
 function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$computer = '', [int]$windowMin = 5) {
@@ -10064,6 +10298,8 @@ function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$compu
             return (New-StatusVerdict 'Unavailable' ("event record {0} is not among the event records the script kept (it may have been left out, expired from its log, or never read), so it cannot be re-checked" -f $rid))
         }
     }
+    # a number that was seen with two different events (the second one is not kept) proves neither
+    if ($named -and @($cand | Where-Object { $_.Conflict }).Count -gt 0) { return (New-StatusVerdict 'Disagree' ("record number {0} in {1} was seen with two different events, which cannot both be right, so neither is used" -f $rid, (Get-LogText $cand[0]))) }
     # duplicates: the same log and record number twice must describe the same event
     if ($cand.Count -gt 1) {
         $byLog = @($cand | Group-Object { Get-NormLog ([string]$_.LogName) })
@@ -10082,6 +10318,7 @@ function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$compu
     }
     if ($evWanted -gt 0) {
         $byEv = @($cand | Where-Object { [int]$_.EventId -eq $evWanted })
+        if ($byEv.Count -eq 0 -and -not $named) { return (New-StatusVerdict 'Unavailable' ("no kept record numbered {0} is an event {1}, and the finding does not name the log, so the record cannot be found again" -f $rid, $evWanted)) }
         if ($byEv.Count -eq 0) {
             return (New-StatusVerdict 'Disagree' ("a record numbered {0} exists in {1}, but it is event {2}, not event {3} as the finding says (record numbers are only unique within one log, so this is a different event)" -f $rid, (Get-LogText $cand[0]), [int]$cand[0].EventId, $evWanted))
         }
@@ -10095,7 +10332,7 @@ function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$compu
         if ($exp -and $prov -and ($prov -ne $exp)) { $p += ("it comes from provider '{0}', but event {1} in this log is documented as coming from '{2}'" -f $prov, [int]$c.EventId, $exp) }
         if ($exp -and -not $prov) { $incomplete += ("the record has no provider name, so the documented provider '{0}' could not be compared" -f $exp) }
         $cn = ([string]$c.Computer).Trim()
-        if ($cn -and $computer -and ((($cn -split '\.')[0]).ToLower() -ne $computer.ToLower())) { $p += ("it names a different computer ('{0}'), so it is not evidence about this PC" -f $cn) }
+        if (-not (Test-SameComputer $cn $computer)) { $p += ("it names a different computer ('{0}'), so it is not evidence about this PC" -f $cn) }
         if (-not $cn -and $computer) { $incomplete += 'the record names no computer, so it cannot be tied to this PC' }
         # the record's own local and UTC times must agree
         try { if ($c.TimeUtc -and $c.Time -and [math]::Abs((([datetime]$c.Time).ToUniversalTime() - ([datetime]$c.TimeUtc).ToUniversalTime()).TotalSeconds) -gt 2) { $p += 'its own local time and UTC time disagree by more than 2 seconds' } } catch {}
@@ -10110,8 +10347,13 @@ function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$compu
     }
     $near = @($good | Where-Object { $u = Get-RecordUtc $_; $u -and ([math]::Abs(($u - $ft).TotalMinutes) -le $windowMin) })
     if ($near.Count -eq 0) {
-        $u0 = Get-RecordUtc $good[0]
-        return (New-StatusVerdict 'Disagree' ("a record numbered {0} exists in {1} but is dated {2}, {3} minutes from the finding's time ({4}); the allowed difference is {5} minutes, so this may be a different event" -f $rid, (Get-LogText $good[0]), (Format-Utc $u0), $(if ($u0) { [math]::Round([math]::Abs(($u0 - $ft).TotalMinutes), 1) } else { '?' }), (Format-Utc $ft), $windowMin))
+        # Log, event number and record number together name one record. The finding often carries another time (when a device arrived, or the first of several
+        # records), so a time gap is no contradiction. Without log and event number the time is all there is.
+        if ($named -and $evWanted -gt 0) { $near = @($good | Select-Object -First 1) }
+        else {
+            $u0 = Get-RecordUtc $good[0]
+            return (New-StatusVerdict 'Unavailable' ("a record numbered {0} exists in {1}, dated {2}, but the finding is dated {3} and does not name both the log and the event number, so it cannot be tied to that record" -f $rid, (Get-LogText $good[0]), (Format-Utc $u0), (Format-Utc $ft)))
+        }
     }
     $logsNear = @($near | ForEach-Object { Get-LogText $_ } | Select-Object -Unique)
     if (-not $named -and $logsNear.Count -gt 1) {
@@ -10119,18 +10361,14 @@ function Get-RecordVerdict($ref, [long]$rid, $records, $flagTime, [string]$compu
     }
     $n0 = $near[0]
     $u1 = Get-RecordUtc $n0
-    $detail = ('event record {0} (event {1}) exists in {2}, dated {3}, {4} s from the finding' -f $rid, [int]$n0.EventId, (Get-LogText $n0), (Format-Utc $u1), [int][math]::Abs(($u1 - $ft).TotalSeconds))
+    $apart = $(if ($u1) { [math]::Abs(($u1 - $ft).TotalSeconds) } else { 0 })
+    $detail = ('event record {0} (event {1}) exists in {2}, dated {3}{4}' -f $rid, [int]$n0.EventId, (Get-LogText $n0), (Format-Utc $u1), $(if ($apart -le ($windowMin * 60)) { ', {0} s from the finding' -f [int]$apart } else { ' (the finding itself is dated {0})' -f (Format-Utc $ft) }))
     # Validated only when the log, the event number and the record number were all named and all matched
     if (-not $named) { return (New-StatusVerdict 'Indirect' ($detail + '. The finding names no log, so this rests on record number, event number (if given) and time only, which is not enough to tie it to one event')) }
     if ($evWanted -le 0) { return (New-StatusVerdict 'Incomplete' ($detail + '. The finding names no event number, so only the log and record number were matched')) }
     if ($incomplete.Count -gt 0) { return (New-StatusVerdict 'Incomplete' ($detail + '. ' + ($incomplete[0]))) }
     $how = 'exact log name'; if ($aliasOnly) { $how = "this script's own name for one Windows log" }
-    return (New-StatusVerdict 'Validated' ($detail + ('; log matched by {0}, event number, record number, computer and time all agree' -f $how)))
-}
-
-# name and signature kept; the result now also carries Status.
-function Get-RecordVerdictCompat($ref, [long]$rid, $records, $flagTime, [string]$computer = '', [int]$windowMin = 5) {
-    return (Get-RecordVerdict $ref $rid $records $flagTime $computer $windowMin)
+    return (New-StatusVerdict 'Validated' ($detail + ('; log matched by {0}, event number, record number and computer all agree' -f $how)))
 }
 
 # Two records with the same log and record number. Identical when the event number agrees and the times are within 2 seconds.
@@ -10152,7 +10390,8 @@ function Add-RecordOnce($r, $list) {
     $dk = ('{0}|{1}' -f (Get-NormLog ([string]$r.LogName)), $rid)
     if ($global:EventFirst.ContainsKey($dk)) {
         $chk = Test-DuplicateRecord $global:EventFirst[$dk] $r
-        if ($chk.Identical) { $global:DupIdentical++ } else { [void]$global:DupConflicts.Add(('log {0} record {1}: {2}' -f $r.LogName, $rid, $chk.Reason)) }
+        if ($chk.Identical) { $global:DupIdentical++ }
+        else { [void]$global:DupConflicts.Add(('log {0} record {1}: {2}' -f $r.LogName, $rid, $chk.Reason)); try { $global:EventFirst[$dk] | Add-Member -NotePropertyName Conflict -NotePropertyValue $true -Force } catch {} }
         return $false
     }
     $global:EventFirst[$dk] = $r
@@ -10191,7 +10430,8 @@ function Get-FileEvidence([string]$path, [string]$hashInFinding, $findingTime, [
     }
     # 3. no fingerprint to compare: a path and a time stamp never validate a file
     if ($mod -and $ft -and $mod -gt $ft.AddSeconds(60)) {
-        return (& $mk 'Disagree' ("the file {0} was changed on {1}, after the finding was raised, so it may not be the file that was seen (no earlier fingerprint exists to compare)" -f $path, $mod.ToString('yyyy-MM-dd HH:mm')))
+        if ($global:SessionStart -and $mod -ge $global:SessionStart) { return (& $mk 'Disagree' ("the file {0} was changed on {1}, while this check was running, so it may not be the file that was seen (no earlier fingerprint exists to compare)" -f $path, $mod.ToString('yyyy-MM-dd HH:mm'))) }
+        return (& $mk 'Indirect' ("the file {0} was last changed on {1}, after the time given for the finding ({2}), and no fingerprint was recorded then, so it cannot be shown to be the same file" -f $path, $mod.ToString('yyyy-MM-dd HH:mm'), $ft.ToString('yyyy-MM-dd HH:mm')))
     }
     $note = ''; if ($id.State -ne 'Verified') { $note = ' ' + $id.Reason + '.' }
     return (& $mk 'Indirect' ("the file {0} exists (last changed {1}), but no fingerprint was recorded when it was seen, so its name, path and time stamp cannot show it is the same file.{2}" -f $path, $(if ($mod) { $mod.ToString('yyyy-MM-dd HH:mm') } else { 'unknown' }), $note))
@@ -10205,8 +10445,10 @@ function Get-ProcessEvidence([int]$procId, [string]$startText, $namedPaths, $reg
     $st = $null; if ($startText) { try { $st = [datetime]::Parse($startText, [Globalization.CultureInfo]::InvariantCulture) } catch {} }
     if ($null -eq $st) { return (& $mk 'Indirect' ("process number {0} is a number only; numbers are reused, and the finding gives no start time, so it does not identify a program" -f $procId)) }
     if ($rows.Count -eq 0) { return (& $mk 'Unavailable' ("process number {0} (started {1}) is not in the process list kept during the scan, so it cannot be re-checked" -f $procId, $startText)) }
-    $same = @($rows | Where-Object { $_.Start -and ([math]::Abs(([datetime]$_.Start - $st).TotalSeconds) -le 2) })
-    if ($same.Count -eq 0) { return (& $mk 'Disagree' ("process number {0} was listed with a different start time ({1}) than the finding's ({2}), so the number was reused or the finding refers to another program" -f $procId, ([datetime]$rows[0].Start).ToString('yyyy-MM-dd HH:mm:ss'), $startText)) }
+    $timed = @($rows | Where-Object { $_.Start })
+    if ($timed.Count -eq 0) { return (& $mk 'Incomplete' ("process number {0} is in the kept process list, but Windows gave no start time for it, so it cannot be compared" -f $procId)) }
+    $same = @($timed | Where-Object { [math]::Abs(([datetime]$_.Start - $st).TotalSeconds) -le 2 })
+    if ($same.Count -eq 0) { return (& $mk 'Disagree' ("process number {0} was listed with a different start time ({1}) than the finding's ({2}), so the number was reused or the finding refers to another program" -f $procId, ([datetime]$timed[0].Start).ToString('yyyy-MM-dd HH:mm:ss'), $startText)) }
     $p0 = [string]$same[0].Path
     $np = @($namedPaths | Where-Object { $_ })
     if (-not $p0) { return (& $mk 'Incomplete' ("process number {0} and start time match the kept process list, but no image path was recorded for it" -f $procId)) }
@@ -10262,7 +10504,9 @@ function Get-FindingEvidence($f) {
             }
             [void]$items.Add((Get-FileEvidence ([string]$pa) $hashIn $ft (($pi -eq 1) -or $paired)))
         }
-        foreach ($uh in @($an.UnpairedHashes | Select-Object -First 3)) {
+        # the same fingerprint written a second time further on needs no file name of its own
+        $paired = @($an.HashPairs | ForEach-Object { [string]$_.Hash })
+        foreach ($uh in @($an.UnpairedHashes | Where-Object { $paired -notcontains [string]$_ } | Select-Object -First 3)) {
             $crit = (@($pathList).Count -eq 0)
             [void]$items.Add((New-Evidence 'Indirect' 'File' ("the finding names a fingerprint ({0}...) but does not say which file it belongs to, so it was not used to validate any file" -f ([string]$uh).Substring(0, 12)) $crit))
         }
@@ -10270,10 +10514,17 @@ function Get-FindingEvidence($f) {
             $vd = Get-RecordVerdict $chk.Ref ([long]$chk.RecordId) @($global:EventRecords) $ft $env:COMPUTERNAME 5
             [void]$items.Add((New-Evidence $vd.Status 'EventRecord' $vd.Text $true))
         }
-        $startText = ''; $txt = ('{0} {1}' -f $f.Title, $f.Detail)
-        $sm = [regex]::Match($txt, '(?i)\bstarted\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'); if ($sm.Success) { $startText = $sm.Groups[1].Value }
+        # Every process number is compared with the start time written next to it. A finding about two programs used to lend the first time, and both files, to
+        # both of them, so it always looked contradicted.
+        $txt = ('{0} {1}' -f $f.Title, $f.Detail); $starts = [ordered]@{}
         $reg = @(); try { $reg = @($global:ProcRegistry.Values) } catch {}
-        foreach ($pn in @($an.Pids | Select-Object -First 2)) { [void]$items.Add((Get-ProcessEvidence ([int]$pn) $startText @($an.Paths) $reg $false)) }
+        foreach ($pm in [regex]::Matches($txt, '(?i)\b(?:PID|process ID|process number)\s*(\d{1,7})\b(?:\s*(?:\([^)]{0,80}\))?\s*[,;]?\s*started\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}))?')) {
+            $pn = $pm.Groups[1].Value; if (-not $starts.Contains($pn)) { $starts[$pn] = '' }
+            if (-not $starts[$pn] -and $pm.Groups[2].Success) { $starts[$pn] = $pm.Groups[2].Value }
+        }
+        $single = ($starts.Count -eq 1 -and @($an.Paths).Count -le 1)
+        if ($single -and -not $starts[0]) { $sm = [regex]::Match($txt, '(?i)\bstarted\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'); if ($sm.Success) { $starts[0] = $sm.Groups[1].Value } }
+        foreach ($pn in @($starts.Keys | Select-Object -First 2)) { [void]$items.Add((Get-ProcessEvidence ([int]$pn) ([string]$starts[[string]$pn]) $(if ($single) { @($an.Paths) } else { @() }) $reg $false)) }
     }
     $ov = Get-OverallStatus @($items)
     $phase = Get-EvidencePhase $ft
@@ -10295,7 +10546,7 @@ function Get-BlockEvidenceStatus($ids, $findings) {
     $parts = @(); foreach ($stn in $global:EvidenceStatuses) { $n = @($sts | Where-Object { $_ -eq $stn }).Count; if ($n -gt 0) { $parts += ('{0} {1}' -f $n, $stn) } }
     $counts = ($parts -join ', ')
     $worst = 'Validated'
-    foreach ($s in @('Disagree', 'Incomplete', 'Indirect', 'Unavailable')) { if ($sts -contains $s) { $worst = $s; break } }
+    foreach ($s in @('Disagree', 'Unavailable', 'Indirect', 'Incomplete')) { if ($sts -contains $s) { $worst = $s; break } }
     return [PSCustomObject]@{ Status = $worst; Counts = $counts }
 }
 
@@ -10358,7 +10609,11 @@ function Test-RecordNamedByFlag($r, $an) {
     foreach ($rid in @($an.Records)) {
         if ([long]$rid -ne [long]$r.RecordId) { continue }
         $named = @(@($an.RecordRefs) | Where-Object { $_ -and ([long]$_.RecordId -eq [long]$rid) -and $_.Log })
-        if ($named.Count -eq 0) { return $true }
+        if ($named.Count -eq 0) {
+            # no log is named; an event number that is given must still fit
+            $ev = @(@($an.RecordRefs) | Where-Object { $_ -and ([long]$_.RecordId -eq [long]$rid) -and $_.EventId })
+            if ($ev.Count -eq 0 -or @($ev | Where-Object { [int]$_.EventId -eq [int]$r.EventId }).Count -gt 0) { return $true }
+        }
         foreach ($rf in $named) {
             if ((Test-LogMatchBool ([string]$rf.Log) $r) -and ((-not $rf.EventId) -or ([int]$rf.EventId -eq [int]$r.EventId))) { return $true }
         }
@@ -10425,7 +10680,8 @@ function Get-ConfirmStateCore($f, $info, [string]$class) {
     $weak = ($detail -match '(?i)start time (is )?missing|not confirmed|could not be confirmed|possible match|weak link|cannot be confirmed|no longer exists|could not be checked|ID reused|ID was reused')
     $rel = 'Medium'; try { $rel = [string](Get-Assessment ([PSCustomObject]@{ Cat = $info.Cat; Pri = $info.Pri })).Confidence } catch {}
     if ($class -eq 'Inconclusive') { return 'NOT CONFIRMED - the script could not establish what happened. Treat this as a question to look into, not a finding.' }
-    $ev = $null; try { $ev = Get-EvidenceCheck $f } catch {}
+    $ev = $null; $evErr = ''; try { $ev = Get-EvidenceCheck $f } catch { $evErr = $_.Exception.Message }
+    if ($evErr -and $class -ne 'Informational') { return ('NOT CHECKED AGAIN - looking up the evidence named in this flag failed ({0}), so the flag rests on the original measurement only.' -f (Get-OneLine $evErr 120)) }
     if ($ev -and $ev.Disagree.Count -gt 0 -and $class -ne 'Informational') { return 'POSSIBLE CONCERN, NOT CONFIRMED - the evidence named in the flag disagrees with what can be checked now (see the evidence check line).' }
     if ($ev -and $ev.Anchors -gt 0 -and $ev.Validated.Count -eq 0 -and $class -ne 'Informational') { return 'POSSIBLE CONCERN, NOT CONFIRMED - the flag names a file, record or process, but none of it could be checked again, so it rests on the original wording only (see the evidence check line).' }
     # the combined status decides, not whether ONE named item happened to validate. A flag whose critical item is Indirect or Unavailable is never presented as confirmed.
@@ -10541,9 +10797,7 @@ function Build-PlainFlagsText {
     }
     # START HERE: what to read first. Flag numbers match the "FLAG n of N" headings below (no flag IDs here, so each ID is first mentioned in its own block).
     try { foreach ($sl in @(Get-FlagsStartHere @($rows))) { [void]$sb.AppendLine($sl) } } catch { [void]$sb.AppendLine(' START HERE could not be built: ' + $_.Exception.Message) }
-    try { foreach ($ol in @(Get-FinalOutcomeLines)) { [void]$sb.AppendLine($ol) } } catch { [void]$sb.AppendLine(' FINAL OUTCOME: could not be built (' + $_.Exception.Message + ')') }
-    try { foreach ($cl in @(Get-CollectorLines @(Get-CollectorRows))) { [void]$sb.AppendLine($cl) } } catch { [void]$sb.AppendLine(' COLLECTION STATUS: could not be built (' + $_.Exception.Message + ')'); [void]$sb.AppendLine('') }
-    try { foreach ($cs in @(Get-CleanStatement @($rows).Count)) { [void]$sb.AppendLine($cs) } } catch {}
+    foreach ($ol in @(Get-OutcomeSectionLines @($rows).Count)) { [void]$sb.AppendLine($ol) }
     [void]$sb.AppendLine(' EVIDENCE RULES: a name or filename is a lead, not proof; a permission or handle is not activity; evidence that comes from one original observation counts once;')
     [void]$sb.AppendLine('   a configured flag is not an applied flag; an unusual connection or endpoint is not network manipulation; a time after the match start is not match activity.')
     [void]$sb.AppendLine('')
@@ -10659,7 +10913,15 @@ function Build-MatchTimeline {
         Local-Add $r.F.Time 'FLAG' ('{0} [{1} / {4}] {2}{3}' -f $r.F.Id, $r.Class, $r.F.Title, $(if ($short) { ' :: ' + $short } else { '' }), (Get-ClassFor $r.F $r.Class)) ('flags.txt (ID ' + $r.F.Id + '); ' + $refs)
     }
     $lo = $global:SessionStart.AddHours(-24); if ($global:MatchStart) { $lo = $global:MatchStart.AddHours(-24) }
-    $evCount = 0; $evSkipped = 0
+    # A long list is cut to 400 lines, but never inside the match: what happened then is kept first, and the newest of the rest fills what is left.
+    function Local-Cap($rows, [int]$max = 400) {
+        $in = New-Object System.Collections.ArrayList; $rest = New-Object System.Collections.ArrayList
+        foreach ($x in @($rows)) { if ($null -eq $x) { continue }; if ($global:MatchStart -and $x.Time -ge $global:MatchStart -and (-not $global:MatchEnd -or $x.Time -le $global:MatchEnd)) { [void]$in.Add($x) } else { [void]$rest.Add($x) } }
+        $keepIn = @($in | Sort-Object Time | Select-Object -First 1500); $room = [math]::Max(0, $max - $keepIn.Count)
+        $keepRest = @(); if ($room -gt 0) { $keepRest = @($rest | Sort-Object Time | Select-Object -Last $room) }
+        return [PSCustomObject]@{ Keep = @(@($keepRest) + @($keepIn) | Sort-Object Time); Cut = ($in.Count + $rest.Count - $keepIn.Count - $keepRest.Count); CutInMatch = ($in.Count - $keepIn.Count) }
+    }
+    $evCount = 0; $evSkipped = 0; $cut = 0; $cutIn = 0; $list = New-Object System.Collections.ArrayList
     foreach ($e in @($global:EventRecords | Sort-Object Time)) {
         if ($e.Time -lt $lo) { continue }
         if ($e.Kind -eq 'Process created') {
@@ -10667,23 +10929,25 @@ function Build-MatchTimeline {
             if ($global:MatchStart) { $near = ($e.Time -ge $global:MatchStart.AddMinutes(-10) -and $e.Time -le $(if ($global:MatchEnd) { $global:MatchEnd.AddMinutes(10) } else { (Get-Date) })) }
             if (-not $near) { $evSkipped++; continue }
         }
-        if ($evCount -ge 400) { $evSkipped++; continue }
-        $evCount++
+        [void]$list.Add($e)
+    }
+    $c = Local-Cap $list; $cut += $c.Cut; $cutIn += $c.CutInMatch; $evCount = @($c.Keep).Count
+    foreach ($e in @($c.Keep)) {
         $d = [string]$e.Detail; if ($d.Length -gt 180) { $d = $d.Substring(0, 180) + '...' }
         Local-Add $e.Time 'EVENT' ('{0} (log {1}, event {2}): {3}' -f $e.Kind, $e.Log, $e.EventId, $d) ('00_EVENT_RECORDS_RAW.jsonl (log {0}, record {1})' -f $e.Log, $e.RecordId)
     }
-    $gCount = 0; $gSkipped = 0
+    $gCount = 0; $gSkipped = 0; $list = New-Object System.Collections.ArrayList
     foreach ($g in @($global:GuardLog | Where-Object { $_.Kind -eq 'PROC' } | Sort-Object Time)) {
         $during = ($global:MatchStart -and $g.Time -ge $global:MatchStart -and ((-not $global:MatchEnd) -or $g.Time -le $global:MatchEnd))
         if (-not $during -and ([string]$g.Sig -eq 'Valid')) { $gSkipped++; continue }
-        if ($gCount -ge 400) { $gSkipped++; continue }
-        $gCount++
+        [void]$list.Add($g)
+    }
+    $c = Local-Cap $list; $cut += $c.Cut; $cutIn += $c.CutInMatch; $gCount = @($c.Keep).Count
+    foreach ($g in @($c.Keep)) {
         Local-Add $g.Time 'PROGRAM' ('Program started: {0} (process number {1}) {2} signature {3}' -f $g.Name, $g.PID, $g.Path, $g.Sig) '00_GUARD_LOG.csv, PROCESS_RELATIONSHIPS.csv'
     }
-    $tCount = 0
-    foreach ($x in @($global:Timeline | Where-Object { $_.Source -notin @('FINDING', 'EVENT') } | Sort-Object Time)) {
-        if ($tCount -ge 400) { break }
-        $tCount++
+    $c = Local-Cap @($global:Timeline | Where-Object { $_.Source -notin @('FINDING', 'EVENT') }); $cut += $c.Cut; $cutIn += $c.CutInMatch; $tCount = @($c.Keep).Count
+    foreach ($x in @($c.Keep)) {
         Local-Add $x.Time ([string]$x.Source) ([string]$x.Detail) '00_TIMELINE.txt'
     }
     $sorted = @($items | Sort-Object Time)
@@ -10694,7 +10958,7 @@ function Build-MatchTimeline {
     [void]$sb.AppendLine(' FLAG lines carry the flag ID and classification; the flag''s evidence bundle is in the EVIDENCE folder. Nothing here is a verdict.')
     [void]$sb.AppendLine((' Script started {0}.   Match window: {1}' -f $global:SessionStart.ToString('yyyy-MM-dd HH:mm:ss'), $(if ($global:MatchStart) { $global:MatchStart.ToString('yyyy-MM-dd HH:mm:ss') + ' to ' + $(if ($global:MatchEnd) { $global:MatchEnd.ToString('yyyy-MM-dd HH:mm:ss') } else { 'not finished' }) } else { 'none recorded' })))
     [void]$sb.AppendLine((' Included: all {0} flag(s); {1} Windows event record(s) from the 24 hours before the match; {2} program start(s); {3} other timeline entries.' -f $rows.Count, $evCount, $gCount, $tCount))
-    if ($evSkipped -gt 0 -or $gSkipped -gt 0) { [void]$sb.AppendLine((' Left out to keep this readable: {0} event record(s) (routine process-creation records outside the match, or over the 400-line cap) and {1} validly signed program start(s) outside the match. They are all in the files named on each line type.' -f $evSkipped, $gSkipped)) }
+    if ($evSkipped -gt 0 -or $gSkipped -gt 0 -or $cut -gt 0) { [void]$sb.AppendLine((' Left out to keep this readable: {0} routine process-creation record(s) outside the match, {1} validly signed program start(s) outside the match, and {2} line(s) over the 400-line limit of each list ({3} of them inside the match). They are all in the files named on each line type.' -f $evSkipped, $gSkipped, $cut, $cutIn)) }
     [void]$sb.AppendLine('')
     $phases = @('BEFORE', 'DURING', 'AFTER')
     if (-not $global:MatchStart) { $phases = @('ALL') }
@@ -10744,7 +11008,7 @@ function Write-Bundles([string]$work) {
         if ($refs.Count -eq 0) { [void]$sb.AppendLine('      no specific evidence file identified for this flag; its own details are in flags.txt') }
         foreach ($x in $refs) { [void]$sb.AppendLine('      ' + $x) }
     }
-    Set-Content -Path (Join-Path $work 'EVIDENCE_INDEX.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'EVIDENCE_INDEX.txt') -Value $sb.ToString() -Encoding UTF8
     if ($failed -gt 0) { throw ("{0} evidence bundle(s) could not be written" -f $failed) }
 }
 
@@ -10764,9 +11028,14 @@ function Test-ReportQuality([string]$work) {
     # 2. evidence references exist
     $missing = @(); $noRef = 0
     foreach ($r in $rows) {
-        $refs = @($global:FlagRefs[$r.F.Id])
+        $refs = @($global:FlagRefs[$r.F.Id] | Where-Object { $_ })
         if ($refs.Count -eq 0) { $noRef++ }
-        foreach ($ref in $refs) { $fn = ([string]$ref -replace ' \(.*$', ''); if (-not $names.Contains($fn)) { $missing += ('{0}: {1}' -f $r.F.Id, $fn) } }
+        foreach ($ref in $refs) {
+            # a pointer to an event record or to another flag is not a file; files written after this check are there in the end
+            if ([string]$ref -match '^(log .+ event \d+ record \d+|related flag F-\d+)') { continue }
+            $fn = (([string]$ref -replace ' \(.*$', '') -replace ' F-\d{4,}$', '')
+            if (-not $names.Contains($fn) -and @($global:LateFiles) -notcontains $fn) { $missing += ('{0}: {1}' -f $r.F.Id, $fn) }
+        }
     }
     if ($missing.Count -eq 0) { Local-R 'Evidence references exist in the package' 'OK' ("every referenced file is present; {0} flag(s) have no specific evidence file beyond their own details (listed as such in EVIDENCE_INDEX.txt)" -f $noRef) }
     else { Local-R 'Evidence references exist in the package' 'PROBLEM' ("{0} reference(s) point at something missing: {1}" -f $missing.Count, (($missing | Select-Object -First 8) -join '; ')) }
@@ -10781,7 +11050,8 @@ function Test-ReportQuality([string]$work) {
     foreach ($r in $rows) {
         $t = $null; try { $t = [datetime]$r.F.Time } catch {}
         if (-not $t) { $tp += ('{0}: time is not a date' -f $r.F.Id); continue }
-        if ($t.Year -lt 2015 -or $t -gt $now.AddMinutes(5)) { $tp += ('{0}: {1} is outside a believable range' -f $r.F.Id, $t.ToString('yyyy-MM-dd HH:mm:ss')) }
+        # the time of a flag can be the date of an old file, and files inside archives often carry 1980
+        if ($t.Year -lt 1980 -or $t -gt $now.AddMinutes(5)) { $tp += ('{0}: {1} is outside a believable range' -f $r.F.Id, $t.ToString('yyyy-MM-dd HH:mm:ss')) }
         if ([string]$r.F.Phase -ne (Get-PhaseFor $t)) { $tp += ('{0}: stored phase {1} does not match its time' -f $r.F.Id, $r.F.Phase) }
     }
     if ($global:MatchStart -and $global:MatchEnd -and $global:MatchEnd -lt $global:MatchStart) { $tp += 'match end is earlier than match start' }
@@ -10813,7 +11083,8 @@ function Test-ReportQuality([string]$work) {
     if (Test-Path -LiteralPath $ft) {
         $txt = [IO.File]::ReadAllText($ft)
         $inTxt = @([regex]::Matches($txt, '\bID (F-\d{4,})\b') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
-        $d1 = @($ids | Where-Object { $inTxt -notcontains $_ }); $d2 = @($inTxt | Where-Object { $ids -notcontains $_ })
+        # a repeated flag is printed inside the flag it belongs to, without a heading of its own
+        $d1 = @($ids | Where-Object { $inTxt -notcontains $_ -and $txt -notmatch ('\b' + [regex]::Escape($_) + '\b') }); $d2 = @($inTxt | Where-Object { $ids -notcontains $_ })
         if ($d1.Count -gt 0 -or $d2.Count -gt 0) { $dis += ("flags.txt differs from the findings ({0} missing, {1} extra)" -f $d1.Count, $d2.Count) }
     } else { $dis += 'flags.txt is missing' }
     $ct = Join-Path $work '00_ALL_FLAGS.csv'
@@ -10851,7 +11122,7 @@ function Test-ReportQuality([string]$work) {
     foreach ($x in $res) { [void]$sb.AppendLine(('[{0}] {1}' -f $x.Status, $x.Check)); [void]$sb.AppendLine(('      {0}' -f $x.Detail)) }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(('Result: {0} problem(s).' -f $problems))
-    Set-Content -Path (Join-Path $work 'QUALITY_CHECK.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'QUALITY_CHECK.txt') -Value $sb.ToString() -Encoding UTF8
     Add-Custody 'Report quality checks' ("{0} check(s), {1} problem(s)" -f $res.Count, $problems)
     if ($problems -gt 0) { Add-Note ("Report quality checks found {0} problem(s); see QUALITY_CHECK.txt." -f $problems) }
 }
@@ -10907,7 +11178,12 @@ function Write-Health([string]$work) {
     [void]$sb.AppendLine(' 4. BACKGROUND CHECKS')
     $bg = @($global:BgJobs)
     if ($bg.Count -eq 0) { [void]$sb.AppendLine('    None were started.') }
-    foreach ($j in $bg) { [void]$sb.AppendLine(('    [{0}] {1}' -f $(if ($j.Done) { 'OK - finished' } else { 'PARTIAL - had not finished; partial results were used' }), $j.Name)) }
+    foreach ($j in $bg) {
+        # "Done" only means that nothing is waited for any more; the state of the check says whether it was stopped or crashed
+        $jn = 'Background scan: ' + $j.Name; $row = $null; if ($global:Collectors.Contains($jn)) { $row = $global:Collectors[$jn] }
+        $tag = $(if ($row -and $row.State -ne 'Completed') { '{0} - {1}' -f ([string]$row.State).ToUpper(), $row.Detail } elseif ($j.Done) { 'OK - finished' } else { 'PARTIAL - had not finished; partial results were used' })
+        [void]$sb.AppendLine(('    [{0}] {1}' -f $tag, $j.Name))
+    }
     [void]$sb.AppendLine(('    Native helpers: scan helper {0}; forensic helper {1}; memory helper {2}' -f $(if ($global:NativeOk) { 'available' } else { 'UNAVAILABLE' }), $(if ($global:ForensicNativeOk) { 'available' } else { 'UNAVAILABLE' }), $(if ($global:MemNativeOk) { 'available' } else { 'UNAVAILABLE' })))
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(' 5. LEAGUE RULES')
@@ -10937,38 +11213,45 @@ function Write-Health([string]$work) {
         } elseif ($global:CustodyFileFailed) { $live = 'the live log could not be written on this PC' }
     } catch { $live = 'could not be read: ' + $_.Exception.Message }
     [void]$sb.AppendLine(('    Live custody log       : {0}' -f $live))
-    if ($global:Recheck) { [void]$sb.AppendLine(('    Start-of-match files   : {0} compared with START_SEAL.txt; {1} not unchanged{2}' -f @($global:Recheck.Recheck).Count, $global:Recheck.Changed, $(if ($null -eq $global:Recheck.Changed) { ' (the recheck could not be done)' } else { '' }))) }
+    if (-not $global:StartSealHash) { [void]$sb.AppendLine('    Start-of-match files   : not applicable (this run made no sealed start package)') }
+    elseif ($global:Recheck) { [void]$sb.AppendLine(('    Start-of-match files   : {0} compared with START_SEAL.txt; {1} not unchanged{2}' -f @($global:Recheck.Recheck).Count, $global:Recheck.Changed, $(if ($null -eq $global:Recheck.Changed) { ' (the recheck could not be done)' } else { '' }))) }
     else { [void]$sb.AppendLine('    Start-of-match files   : the recheck was not run') }
     $cp = @($global:Custody | Where-Object { $_.Action -like 'Artifact folder copied*' })
     $diffCopies = @($cp | Where-Object { $_.Detail -match ', ([1-9]\d*) different' })
     [void]$sb.AppendLine(('    Artifact folder copies : {0} folder(s) copied; {1} had files whose copy differed from the source (event logs and Prefetch are copied while Windows may still write to them)' -f $cp.Count, $diffCopies.Count))
     if ($global:Quality) { [void]$sb.AppendLine(('    Report quality checks  : {0} check(s), {1} problem(s) - see QUALITY_CHECK.txt' -f @($global:Quality.Items).Count, $global:Quality.Problems)) }
     [void]$sb.AppendLine('    Zip and seal           : created after this file is written. The sealed zip is checked against its manifest and seal afterwards; the result is in QUALITY-CHECK-<time>.txt next to the zip (outside the zip, so the seal is not changed).')
-    Set-Content -Path (Join-Path $work 'SCAN_HEALTH.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'SCAN_HEALTH.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # ---------- start-seal recheck, run early so that its finding is in every report ----------
 function Invoke-StartSealRecheck([string]$work) {
-    $startChanged = $null; $recheck = @()
+    $startChanged = $null; $recheck = @(); $step = 'Package step: start seal check'
     try {
-        if ($global:FindingsZip -and (Test-Path -LiteralPath $global:FindingsZip)) {
+        if ($global:FindingsZip -and -not (Test-Path -LiteralPath $global:FindingsZip)) {
+            Add-Finding 'CHECK' 'Tampering evidence' 'The zip with the start-of-match files was gone when the match had ended' ([string]$global:FindingsZip)
+            Set-Collector $step 'Failed' ('the zip made at the start is gone: ' + $global:FindingsZip)
+        }
+        elseif ($global:FindingsZip) {
             $eh = Get-ZipEntryHashes $global:FindingsZip
             if ($null -ne $eh -and $eh.ContainsKey('START_SEAL.txt')) {
-                $tmp = Join-Path $env:TEMP ('recseal_' + [guid]::NewGuid().ToString('N') + '.txt')
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 $z = [System.IO.Compression.ZipFile]::OpenRead($global:FindingsZip)
                 try { $en = $z.GetEntry('START_SEAL.txt'); $rd = New-Object System.IO.StreamReader($en.Open()); $stxt = $rd.ReadToEnd(); $rd.Dispose() } finally { $z.Dispose() }
                 $recheck = @(Compare-SealToEntries $stxt $eh)
+                # the seal file itself must still be the one whose fingerprint was shown on camera; otherwise its list proves nothing
+                $sealNow = [string]$eh['START_SEAL.txt']; $sealSame = (-not $global:StartSealHash -or $sealNow -eq [string]$global:StartSealHash)
                 $startChanged = @($recheck | Where-Object { $_.Result -ne 'unchanged' }).Count
-                $lines = @('Start-of-match files compared with START_SEAL.txt (hashes taken at the start, re-read from the zip just before the final seal).', ("START SEAL SHA256 shown on camera at the start: {0}" -f $global:StartSealHash), ("Hash of START_SEAL.txt as it is in the zip now: {0}" -f $eh['START_SEAL.txt']), '')
+                if (-not $sealSame) { $startChanged++; $recheck += [PSCustomObject]@{ File = 'START_SEAL.txt'; Result = 'CHANGED since the seal'; Sealed = [string]$global:StartSealHash; Now = $sealNow } }
+                $lines = @('Start-of-match files compared with START_SEAL.txt (hashes taken at the start, re-read from the zip just before the final seal).', ("START SEAL SHA256 shown on camera at the start: {0}" -f $global:StartSealHash), ("Hash of START_SEAL.txt as it is in the zip now: {0}{1}" -f $sealNow, $(if ($sealSame) { '' } else { '   <- NOT the one shown on camera' })), '')
                 $lines += @($recheck | ForEach-Object { "{0,-26} {1}" -f $_.Result, $_.File })
                 if ($startChanged -eq 0) { $lines += '', 'Result: every start-of-match file still has the same fingerprint (hash) that was recorded at the start.' } else { $lines += '', "Result: $startChanged start-of-match file(s) differ from the start seal. See the lines above." }
                 Set-Content -LiteralPath (Join-Path $work '00_START_SEAL_RECHECK.txt') -Value $lines -Encoding UTF8
                 Add-Custody 'Start-seal recheck' ("{0} entries compared; {1} not unchanged" -f $recheck.Count, $startChanged)
                 if ($startChanged -gt 0) { Add-Finding 'CHECK' 'Tampering evidence' 'Start-of-match files in the package no longer match the start seal' ("{0} file(s) changed or missing since the start seal; see 00_START_SEAL_RECHECK.txt" -f $startChanged) }
-            } else { Add-Note 'Start-seal recheck not possible: START_SEAL.txt or the zip could not be read.' }
+            } else { Set-Collector $step 'Failed' 'START_SEAL.txt or the zip could not be read, so the start-of-match files were not compared'; Add-Note 'Start-seal recheck not possible: START_SEAL.txt or the zip could not be read.' }
         }
-    } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)" }
+    } catch { Set-Collector $step 'Failed' $_.Exception.Message; Add-Note "Start-seal recheck failed: $($_.Exception.Message)" }
     $global:Recheck = [PSCustomObject]@{ Changed = $startChanged; Recheck = $recheck; At = (Get-Date) }
 }
 
@@ -11682,9 +11965,6 @@ function ConvertFrom-DeviceId([string]$id) {
     elseif ($id -match '^(?i)([A-Z]+)\\') { $r.Bus = $matches[1].ToUpper(); $r.Key = $id.ToUpper() }
     return $r
 }
-
-# A Windows-assigned serial (second character '&', like 6&2f1b3c&0&1) means the device has no real serial number; it is not a fingerprint of the device.
-function Test-SerialIsWindowsGenerated([string]$s) { return [bool]($s -match '^[0-9A-Fa-f]&') }
 
 # ---------- 2. DMA indicators ----------
 # Markers say WHY a device is interesting. A marker never says it is a cheat.
@@ -12931,7 +13211,7 @@ function Write-Reports([string]$work) {
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine(' RUN HISTORY (only entries relating to device / driver / DMA / injection tooling or user-folder programs; unrelated history was not stored)')
     if (@($global:ReportData.Run).Count -eq 0) { [void]$sb.AppendLine('   none kept') } else { foreach ($x in ($global:ReportData.Run | Sort-Object Time -Descending | Select-Object -First 80)) { [void]$sb.AppendLine(('   [{0}] {1}   last run {2}   count {3}   ({4})' -f $x.Source, $x.Text, $(if ($x.Time) { Format-Time $x.Time } else { 'not recorded' }), $x.Count, $x.Why)) } }
-    Set-Content -Path (Join-Path $work 'HARDWARE_HISTORY.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'HARDWARE_HISTORY.txt') -Value $sb.ToString() -Encoding UTF8
     # --- drivers ---
     $inv = $global:ReportData.Drivers
     $sb = New-Object System.Text.StringBuilder
@@ -12955,7 +13235,7 @@ function Write-Reports([string]$work) {
     $evAll = @($global:ReportData.Events | Sort-Object Time)
     if ($evAll.Count -gt 300) { [void]$sb.AppendLine(('   {0} older record(s) are not listed here' -f ($evAll.Count - 300))) }
     foreach ($e in @($evAll | Select-Object -Last 300)) { [void]$sb.AppendLine(('   {0}  {1}  {2}' -f (Format-Time $e.Time), (Get-EventRef $e), (Get-OneLine $e.Detail 180))) }
-    Set-Content -Path (Join-Path $work 'DRIVER_INVENTORY.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'DRIVER_INVENTORY.txt') -Value $sb.ToString() -Encoding UTF8
     # --- fflags ---
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine($line); [void]$sb.AppendLine(' FFLAGS - Roblox flag override files'); [void]$sb.AppendLine($line)
@@ -12976,12 +13256,12 @@ function Write-Reports([string]$work) {
         [void]$sb.AppendLine(''); [void]$sb.AppendLine('OTHER FILES IN THE SAME FOLDERS (written by Roblox itself, for Roblox Studio, or not read by the game; listed only, not opened)')
         foreach ($f in $ownFiles) { [void]$sb.AppendLine(('   {0}   {1} bytes; written {2}' -f $f.Path, $f.Length, (Format-Time $f.Modified))) }
     }
-    Set-Content -Path (Join-Path $work 'FFLAGS.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'FFLAGS.txt') -Value $sb.ToString() -Encoding UTF8
     # --- machine-readable flags ---
     try {
         [void](Get-FoldMap @(Get-FlagRows))   # fills in which older observations belong to which flag
         $js = @($global:Flags | ForEach-Object { [PSCustomObject]@{ Id = $_.Id; Class = $_.Class; Category = $_.Category; EvidenceTier = $_.Tier; Headline = $_.Headline; Explanation = $_.Explanation; WhySuspicious = $_.Why; Related = $_.Related; Timestamp = $(if ($_.When) { ([datetime]$_.When).ToString('o') } else { $null }); EvidenceReferences = @($_.Refs); Confidence = $_.Confidence; Verification = $_.Verification; IndependentSources = @($_.Sources); FoldedObservations = @($_.Folded) } })
-        Set-Content -Path (Join-Path $work 'V12_FLAGS.json') -Value (ConvertTo-Json -InputObject @($js) -Depth 6) -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $work 'V12_FLAGS.json') -Value (ConvertTo-Json -InputObject @($js) -Depth 6) -Encoding UTF8
     } catch { Add-Note ("V12_FLAGS.json could not be written: {0}" -f $_.Exception.Message) }
 }
 
@@ -13780,7 +14060,7 @@ function Write-AccessReports([string]$work) {
     foreach ($k in @($global:ReportData.Sources.Keys | Sort-Object)) { [void]$sb.AppendLine(('   {0}: {1}' -f $k, $global:ReportData.Sources[$k])) }
     foreach ($k in @($global:ReportData.Skipped.Keys)) { [void]$sb.AppendLine(('   UNAVAILABLE {0}: {1}' -f $k, $global:ReportData.Skipped[$k])) }
     try { if ($global:Hist.Ran -and @($global:Hist.Cleared).Count -gt 0) { [void]$sb.AppendLine(('   {0} log(s) were cleared in the period. A cleared log means records are unavailable; it does not by itself show who cleared it or why.' -f @($global:Hist.Cleared).Count)) } } catch {}
-    Set-Content -Path (Join-Path $work 'INTEGRITY_AND_ACCESS.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'INTEGRITY_AND_ACCESS.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # =========================================================================
@@ -13812,14 +14092,6 @@ function Get-StableFileIdentity([string]$path) {
     $r.Sha256 = $h; $r.Stable = $true; $r.Note = 'fingerprint taken from a file that did not change during the read'
     try { $cf = Register-Hash $path $h $s1 'file identity'; if ($cf.Conflict) { $r.Stable = $false; $r.Sha256 = ''; $r.Note = ('IdentityUncertain: ' + $cf.Text) } } catch {}
     return $r
-}
-# Was the file we recorded earlier (stamp at the time of the observation) replaced or edited since?
-function Test-IdentityCurrent([string]$path, [string]$observedStamp) {
-    if (-not $observedStamp) { return [PSCustomObject]@{ State = 'Unknown'; Text = 'no file stamp was recorded at the time of the observation, so it cannot be shown that the file is unchanged' } }
-    $now = Get-FileStamp $path
-    if (-not $now) { return [PSCustomObject]@{ State = 'Gone'; Text = 'the file no longer exists; any fingerprint belongs to the file as it was when observed and cannot be re-checked' } }
-    if ($now -ne $observedStamp) { return [PSCustomObject]@{ State = 'Changed'; Text = 'the file was changed or replaced after it was observed; a fingerprint taken now would describe a different file' } }
-    return [PSCustomObject]@{ State = 'Same'; Text = 'the file is unchanged since it was observed' }
 }
 
 # ---------- event record verification ----------
@@ -13911,15 +14183,18 @@ function Get-ObservationPeriod($when) {
 # Every non-informational flag in flags.txt must be present, with the same class text, in the other reports that list flags.
 function Test-ReportConsistency([string]$flagsText, [string]$summaryText, $findings, $metaMap) {
     $issues = @()
+    $foldedIds = @{}; foreach ($x in @($metaMap.Values)) { foreach ($fi in @($x.Folded)) { $foldedIds[[string]$fi] = $true } }
+    # where each flag's own block starts in flags.txt. The class is looked for in that block, because other flags can mention the same ID earlier.
+    $at = @{}; if ($flagsText) { foreach ($bm in [regex]::Matches($flagsText, '(?m)^FLAG \d+ of \d+\s+ID (F-\d{4,9})')) { if (-not $at.ContainsKey($bm.Groups[1].Value)) { $at[$bm.Groups[1].Value] = $bm.Index } } }
     foreach ($f in @($findings)) {
         $id = [string]$f.Id; if (-not $metaMap.ContainsKey($id)) { continue }
         $m = $metaMap[$id]
         if ($flagsText -and ($flagsText.IndexOf($id, [StringComparison]::Ordinal) -lt 0)) {
-            $folded = $false; foreach ($x in @($metaMap.Values)) { if (@($x.Folded) -contains $id) { $folded = $true } }
-            if (-not $folded) { $issues += ('{0} ({1}) is missing from flags.txt' -f $id, $m.Class) }
+            if (-not $foldedIds.ContainsKey($id)) { $issues += ('{0} ({1}) is missing from flags.txt' -f $id, $m.Class) }
         }
         elseif ($flagsText) {
-            $i = $flagsText.IndexOf($id, [StringComparison]::Ordinal); $win = $flagsText.Substring($i, [math]::Min(2500, $flagsText.Length - $i))
+            if ($at.ContainsKey($id)) { $i = [int]$at[$id]; $e = $flagsText.IndexOf(('-' * 72), $i, [StringComparison]::Ordinal); if ($e -lt 0) { $e = $flagsText.Length }; $win = $flagsText.Substring($i, $e - $i) }
+            else { $i = $flagsText.IndexOf($id, [StringComparison]::Ordinal); $win = $flagsText.Substring($i, [math]::Min(2500, $flagsText.Length - $i)) }
             if ($win -notmatch [regex]::Escape([string]$m.Class)) { $issues += ('{0}: flags.txt does not show class "{1}" near the flag' -f $id, $m.Class) }
         }
         if ($summaryText -and ($summaryText.IndexOf($id, [StringComparison]::Ordinal) -lt 0)) { $issues += ('{0} ({1}) is missing from 00_FLAGS_SUMMARY.txt' -f $id, $m.Class) }
@@ -14012,21 +14287,36 @@ function Get-CollectorRows {
             [void]$rows.Add([PSCustomObject]@{ Name = $nm; State = $st; Detail = $det; Limits = @(); OptionalAbsent = [bool]$h.OptionalAbsent })
         }
     } catch {}
+    foreach ($r in @(Get-UnmeasuredRuleRows)) { [void]$rows.Add($r) }
     return @($rows)
+}
+# A league rule that was never measured leaves the result open; it used to be mentioned only in SCAN_HEALTH.txt. Asked for once the match is over.
+# Not listed: a rule with a measured break (that is a result), and the allowed-programs rule in Tier 1, which does not include it.
+function Get-UnmeasuredRuleRows {
+    if (-not $global:MatchEnd) { return @() }
+    $out = @()
+    foreach ($k in @($global:RuleDefs.Keys)) {
+        if ($global:RuleChecked[$k] -or ($k -eq 'AllowedPrograms' -and -not $global:FullChecks)) { continue }
+        if (@($global:Findings | Where-Object { $_ -and $_.Kind -eq 'RULE' -and $_.Area -eq $k }).Count -gt 0) { continue }
+        $out += [PSCustomObject]@{ Name = ('League rule: ' + $k); State = 'Failed'; Detail = ('not measured in this run: ' + $global:RuleDefs[$k]); Limits = @(); OptionalAbsent = $false }
+    }
+    return @($out)
 }
 function Get-CollectorLines($rows) {
     $lines = New-Object System.Collections.ArrayList
     [void]$lines.Add(' COLLECTION STATUS (what was and was not checked; every collector is Completed, Partially Completed, Unavailable, Failed or Skipped)')
     $cnt = @{}; foreach ($s in $global:States) { $cnt[$s] = @($rows | Where-Object { $_.State -eq $s }).Count }
     [void]$lines.Add(('   Completed {0} / Partially Completed {1} / Unavailable {2} / Failed {3} / Skipped {4}' -f $cnt['Completed'], $cnt['Partially Completed'], $cnt['Unavailable'], $cnt['Failed'], $cnt['Skipped']))
-    $bad = @($rows | Where-Object { $_.State -ne 'Completed' })
+    $opt = @($rows | Where-Object { $_.State -eq 'Unavailable' -and $_.OptionalAbsent })
+    $bad = @($rows | Where-Object { $_.State -ne 'Completed' -and -not ($_.State -eq 'Unavailable' -and $_.OptionalAbsent) })
     foreach ($b in $bad) {
         $d = ([string]$b.Detail -replace '\s+', ' '); if ($d.Length -gt 150) { $d = $d.Substring(0, 150) + '...' }
         [void]$lines.Add(('   [{0}] {1}{2}' -f $b.State, $b.Name, $(if ($d) { ': ' + $d } else { '' })))
         foreach ($l in @($b.Limits)) { [void]$lines.Add(('       limit - {0}' -f $l)) }
     }
     if ($bad.Count -gt 0) { [void]$lines.Add('   IMPORTANT: a check that did not complete says nothing about that area. "No flag" there does NOT mean "nothing suspicious"; it means "not fully checked".') }
-    else { [void]$lines.Add('   All recorded collectors completed. Completed means the check ran, not that nothing exists outside what it can see.') }
+    else { [void]$lines.Add($(if ($opt.Count) { '   All other collectors completed.' } else { '   All recorded collectors completed.' }) + ' Completed means the check ran, not that nothing exists outside what it can see.') }
+    if ($opt.Count -gt 0) { [void]$lines.Add(('   Not kept by Windows on this PC (optional records, normal on most PCs): {0}' -f (@($opt | ForEach-Object { $_.Name }) -join '; '))) }
     [void]$lines.Add('')
     return @($lines)
 }
@@ -14034,6 +14324,7 @@ function Add-GapFlags {
     $n = 0
     foreach ($r in @(Get-CollectorRows)) {
         if ($r.State -notin @('Failed', 'Unavailable', 'Partially Completed')) { continue }
+        if ($r.State -eq 'Unavailable' -and $r.OptionalAbsent) { continue }   # a record Windows does not keep unless it is told to
         if ([string]$r.Name -notmatch $global:GapRx) { continue }
         $d = ([string]$r.Detail -replace '\s+', ' '); if ($d.Length -gt 300) { $d = $d.Substring(0, 300) }
         $o = Add-Flag @{ Domain = 'V123-Gap'; Subject = ('gap|' + $r.Name); Class = 'Inconclusive'; Category = 'Collection Gap'; Tier = 'Capability'; Headline = ('Collection {0}: {1}' -f $r.State.ToLower(), $r.Name)
@@ -14083,7 +14374,7 @@ function Limit-Flag([hashtable]$f) {
     elseif ($cls -match '^(Detected|Possible)' -and @($f.Sources | Where-Object { $_ }).Count -gt 0 -and @($f.Sources | Where-Object { $_ -and $_ -ne 'name' }).Count -eq 0) {
         $f.Class = 'Investigative Lead'; $why = 'only a name or filename matched; a name is a lead, not proof'
     }
-    if ($why) { $f.Explanation = ('{0} [kept as an Investigative Lead because {1}.]' -f $f.Explanation, $why) }
+    if ($why) { $f.Explanation = ('{0} [kept as an Investigative Lead because {1}.]' -f $f.Explanation, $why); $f.Confidence = 'Low'; $f.Tier = 'Capability' }
     return $f
 }
 
@@ -14111,11 +14402,6 @@ function Get-FFlagState($file, $riskyNames, $logEvidence, $ms, $me) {
 }
 
 # ---------- 7. network observations ----------
-function Get-NetworkBasis($f) {
-    $txt = ('{0} {1}' -f $f.Title, $f.Detail)
-    if ($txt -match '(?i)(history|historical|previous|earlier|recorded in|event log|dns cache|was connected|netstat history|log entry|from the log)') { return 'Historical record' }
-    return 'Current observation (connection table at scan time)'
-}
 
 # ---------- 2. expanded hook scan ----------
 function ConvertFrom-ExpandedHookLines($lines) {
@@ -14185,13 +14471,15 @@ function Get-AccessEvents {
     $name = 'Process-access events (Sysmon event 10, optional)'
     $rows = @()
     try {
-        $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 10 } -MaxEvents 500 -ErrorAction Stop)
+        # only records from this session: on a PC with Sysmon the newest 500 of any program could all be from the last few seconds
+        $q = @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 10 }; if ($global:SessionStart) { $q.StartTime = $global:SessionStart }; $cap = 5000
+        $evs = @(Get-WinEvent -FilterHashtable $q -MaxEvents $cap -ErrorAction Stop)
         foreach ($e in $evs) {
             $x = [xml]$e.ToXml(); $d = @{}; foreach ($n in @($x.Event.EventData.Data)) { $d[[string]$n.Name] = [string]$n.'#text' }
             if ([string]$d['TargetImage'] -match '(?i)RobloxPlayerBeta') { $rows += [PSCustomObject]@{ Time = $e.TimeCreated; RecordId = $e.RecordId; SourceImage = $d['SourceImage']; TargetImage = $d['TargetImage']; GrantedAccess = $d['GrantedAccess']; SourcePid = $d['SourceProcessId']; TargetPid = $d['TargetProcessId'] } }
         }
-        Set-Collector $name 'Completed' ('{0} Roblox-targeted access event(s) among the newest {1} records' -f $rows.Count, $evs.Count)
-        if ($evs.Count -ge 500) { Add-Limit $name 'item limit' 'only the newest 500 records were read' }
+        Set-Collector $name 'Completed' ('{0} Roblox-targeted access event(s) among {1} record(s) since the script started' -f $rows.Count, $evs.Count)
+        if ($evs.Count -ge $cap) { Add-Limit $name 'item limit' ('only the newest {0} records of this session were read, back to {1}' -f $cap, $evs[-1].TimeCreated.ToString('HH:mm:ss')) }
     } catch {
         $m = [string]$_.Exception.Message
         if ($m -match '(?i)access|denied|unauthori') { Set-Collector $name 'Unavailable' 'access denied reading the Sysmon log (run as administrator to read it)' }
@@ -14286,7 +14574,6 @@ function Invoke-MemoryInvestigation {
 }
 
 # ---------- 1. report quality check ----------
-$global:ClassRx = $null
 function Get-KnownClasses($metaMap) {
     $c = @(Get-ClassList) + @('Informational', 'Inconclusive', 'Investigative Lead')
     foreach ($m in @($metaMap.Values)) { $c += [string]$m.Class }
@@ -14300,6 +14587,9 @@ function Test-FlagReportQuality($reports, $findings, $metaMap, $fileNames, [stri
     foreach ($m in @($global:Flags)) { if (@($global:Flags | Where-Object { $_.Id -eq $m.Id }).Count -gt 1) { [void]$imp.Add(('duplicate flag ID {0}' -f $m.Id)); break } }
     $folded = @{}; foreach ($x in @($metaMap.Values)) { foreach ($fi in @($x.Folded)) { $folded[[string]$fi] = $true } }
     $classes = @(Get-KnownClasses $metaMap)
+    # a file or window on the PC can have a name that looks like a flag ID. The script itself never uses a number above the last one it gave out.
+    $lastNo = [long]$global:FindingSeq; foreach ($i in $ids) { if ($i -match '^F-(\d{4,9})$' -and [long]$matches[1] -gt $lastNo) { $lastNo = [long]$matches[1] } }
+    $pcIds = @{}; foreach ($f in @($findings)) { foreach ($mt in [regex]::Matches(('{0} {1}' -f $f.Title, $f.Detail), '\bF-\d{4,9}\b')) { $pcIds[$mt.Value] = $true } }
     foreach ($rn in @($reports.Keys)) {
         $txt = [string]$reports[$rn]
         $isMain = ($mustList -contains $rn)
@@ -14313,10 +14603,10 @@ function Test-FlagReportQuality($reports, $findings, $metaMap, $fileNames, [stri
         }
         # IDs named in a report that do not exist are broken references
         $seen = @{}
-        foreach ($mt in [regex]::Matches($txt, '\bF-\d{4}\b')) { $id = $mt.Value; if (-not $idSet.ContainsKey($id) -and -not $seen.ContainsKey($id)) { $seen[$id] = $true; [void]$imp.Add(('{0} names finding {1}, which does not exist' -f $rn, $id)) } }
+        foreach ($mt in [regex]::Matches($txt, '\bF-(\d{4,9})\b')) { $id = $mt.Value; if (-not $idSet.ContainsKey($id) -and -not $seen.ContainsKey($id) -and -not $pcIds.ContainsKey($id) -and [long]$mt.Groups[1].Value -le $lastNo) { $seen[$id] = $true; [void]$imp.Add(('{0} names finding {1}, which does not exist' -f $rn, $id)) } }
         # classification must be identical wherever a line names both the ID and a class
         foreach ($ln in ($txt -split "`r?`n")) {
-            $mm = [regex]::Matches($ln, '\bF-\d{4}\b'); if ($mm.Count -ne 1) { continue }
+            $mm = [regex]::Matches($ln, '\bF-\d{4,9}\b'); if ($mm.Count -ne 1) { continue }
             $id = $mm[0].Value; if (-not $metaMap.ContainsKey($id)) { continue }
             $exp = [string]$metaMap[$id].Class
             foreach ($bm in [regex]::Matches($ln, '\[([^\]]+)\]')) {
@@ -14347,7 +14637,7 @@ function Test-FlagReportQuality($reports, $findings, $metaMap, $fileNames, [stri
     }
     foreach ($m in @($metaMap.Values)) {
         foreach ($rf in @($m.Refs)) {
-            $nm = [regex]::Match([string]$rf, '^\s*([A-Za-z0-9_.\-]+\.(txt|csv|json|jsonl|html|md))')
+            $nm = [regex]::Match([string]$rf, '^\s*([A-Za-z0-9_.\-]+\.(?:txt|csv|jsonl|json|html|md))(?![A-Za-z0-9])')
             if ($nm.Success -and $fileNames -and (@($fileNames) -notcontains $nm.Groups[1].Value)) { [void]$imp.Add(('{0}: evidence reference {1} points at a file that is not in the package' -f $m.Id, $nm.Groups[1].Value)) }
         }
         if ([string]$m.Class -like 'Detected*' -and @($m.Refs).Count -eq 0) { [void]$imp.Add(('{0} is Detected but has no evidence reference' -f $m.Id)) }
@@ -14386,10 +14676,7 @@ function Get-QualityBanner($q) {
 # ---------- report files ----------
 function Write-MemoryReports([string]$work) {
     $line = '=' * 72; $w = Get-MatchWindow
-    $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine('COLLECTION STATUS'); [void]$sb.AppendLine($line)
-    foreach ($l in @(Get-CollectorLines @(Get-CollectorRows))) { [void]$sb.AppendLine($l) }
-    Set-Content -Path (Join-Path $work 'COLLECTION_STATUS.txt') -Value $sb.ToString() -Encoding UTF8
+    Write-CollectionStatus $work
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('MATCH WINDOW AND TIMING'); [void]$sb.AppendLine($line)
     [void]$sb.AppendLine(('Window: {0} to {1}; {2}: {3}' -f $(if ($w.Start) { $w.Start.ToString('yyyy-MM-dd HH:mm:ss') } else { 'not recorded' }), $(if ($w.End) { $w.End.ToString('yyyy-MM-dd HH:mm:ss') } else { 'not recorded' }), $(if ($w.Verified) { 'VERIFIED' } else { 'NOT VERIFIED' }), $w.Reason))
@@ -14400,12 +14687,12 @@ function Write-MemoryReports([string]$work) {
         [void]$sb.AppendLine(('{0} ({1}):' -f $lab, $set.Count))
         foreach ($x in $set) { [void]$sb.AppendLine(('   {0} [{1}] {2}' -f $x.Id, $x.Class, $x.Headline)) }
     }
-    Set-Content -Path (Join-Path $work 'MATCH_TIMING.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'MATCH_TIMING.txt') -Value $sb.ToString() -Encoding UTF8
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('EVIDENCE ORIGINS'); [void]$sb.AppendLine($line)
     [void]$sb.AppendLine('Sources that came from the same original observation count once. Detected needs three independent origins.'); [void]$sb.AppendLine('')
     foreach ($x in @($global:Flags)) { [void]$sb.AppendLine(('{0} [{1}] {2}' -f $x.Id, $x.Class, (Get-OriginText $x.Sources))) }
-    Set-Content -Path (Join-Path $work 'EVIDENCE_ORIGINS.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'EVIDENCE_ORIGINS.txt') -Value $sb.ToString() -Encoding UTF8
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('MEMORY ACCESS EVIDENCE AND API-HOOK COVERAGE'); [void]$sb.AppendLine($line)
     [void]$sb.AppendLine('Ladder: 1 permission only / 2 access event observed / 3 read observed / 4 write observed / 5 modification independently verified.'); [void]$sb.AppendLine('A handle or access right alone is never treated as proof of activity.'); [void]$sb.AppendLine('')
@@ -14432,7 +14719,7 @@ function Write-MemoryReports([string]$work) {
         foreach ($i in @($hc.Coverage.Unsupported)) { [void]$sb.AppendLine('      unsupported: ' + $i) }
     }
     if (@($global:EvidenceData.HookCoverage).Count -eq 0) { [void]$sb.AppendLine('   no hook scan ran (Roblox not running, native helper unavailable, or Tier 1)') }
-    Set-Content -Path (Join-Path $work 'MEMORY_AND_HOOK_COVERAGE.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'MEMORY_AND_HOOK_COVERAGE.txt') -Value $sb.ToString() -Encoding UTF8
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('EVIDENCE IDENTITY LEDGER'); [void]$sb.AppendLine($line)
     [void]$sb.AppendLine('Every fingerprint with the exact path it was taken from, the file stamp, the observation and the time. A matching path or file name is not proof of the same file.'); [void]$sb.AppendLine('')
@@ -14443,7 +14730,7 @@ function Write-MemoryReports([string]$work) {
     foreach ($c in $conf) { [void]$sb.AppendLine(('CONFLICT: more than one different fingerprint was recorded for {0}: the file changed or was replaced during the session (IdentityUncertain)' -f $c)) }
     [void]$sb.AppendLine(''); [void]$sb.AppendLine('FLAG IDENTITY STATES')
     foreach ($x in @($global:Flags | Where-Object { $_.PSObject.Properties['IdentityState'] })) { [void]$sb.AppendLine(('{0} [{1}] identity {2}' -f $x.Id, $x.Class, $x.IdentityState)) }
-    Set-Content -Path (Join-Path $work 'EVIDENCE_IDENTITY.txt') -Value $sb.ToString() -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $work 'EVIDENCE_IDENTITY.txt') -Value $sb.ToString() -Encoding UTF8
 }
 
 # =========================================================================
@@ -14481,7 +14768,8 @@ function Set-Collector([string]$name, [string]$state, [string]$detail = '', $exc
         $norm = 'Failed'
     }
     $prev = $null; if ($global:Collectors.Contains($name)) { $prev = $global:Collectors[$name] }
-    $limits = @(); if ($prev) { $limits = @($prev.Limits) }
+    $limits = @(); if ($prev) { $limits = @($prev.Limits | Where-Object { $_ }) }
+    if ($norm -eq 'Completed' -and $limits.Count -gt 0) { $norm = 'Partially Completed' }   # a limit noted earlier in the same check still counts when the check reaches its end
     $ex = ''; if ($null -ne $exception) { try { $ex = ('{0}: {1}' -f $exception.GetType().Name, $exception.Message) } catch { $ex = [string]$exception } }
     if ($ex) { $detail = ('{0} [exception {1}]' -f $detail, $ex) }
     $global:Collectors[$name] = [PSCustomObject]@{ Name = $name; State = $norm; Detail = $detail; Limits = @($limits); Exception = $ex; Time = (Get-Date) }
@@ -14491,14 +14779,15 @@ function Get-StateFromText([string]$text) {
     if (-not $t) { return 'Unavailable' }                       # nothing was reported: not Completed
     if ($t -match '(?i)^COULD NOT RUN|^FAILED|\bexception\b|\berror\b.*\bfailed\b') { return 'Failed' }
     if ($t -match '(?i)^SKIPPED|\bskipped\b') { return 'Skipped' }
+    if ($t -match '(?i)^(searched |read )?0 (log|file|source)s?(\(s\))?\b') { return 'Unavailable' }          # "0 log(s) read": nothing was looked at
     if ($t -match '(?i)access (is )?denied|unauthori[sz]ed|not readable|not present|not available|could not be read|unavailable|no such|cannot find') { return 'Unavailable' }
     if ($t -match '(?i)truncat|time limit|item limit|capped|only the (first|newest)|incomplete') { return 'Partially Completed' }
     if ($t -match '(?i)^(read|completed|ok)\b|\b(read|listed|searched|completed|collected|checked|scanned)\b|^\d+\s|^no .* found') { return 'Completed' }
     return 'Failed'                                              # unrecognised text is never assumed to be a success
 }
-$global:GapRx = '(?i)(RobloxMemory|RobloxAccess|V121Integrity|Memory integrity|Hook|Hardware|Drivers|Network|Localhost|FFlag|Process|Event log|Overlays|Tamper|identity|Sysmon|Process-access)'
+$global:GapRx = '(?i)(RobloxMemory|RobloxAccess|V121Integrity|Memory integrity|Hook|Hardware|Drivers|Network|Localhost|FFlag|Process|Event log|Overlays|Tamper|identity|Sysmon|Process-access|SetupAPI|driver records|Roblox logs|Run history|Sharing)'
 function Get-CleanStatement([int]$flagCount) {
-    $rows = @(Get-CollectorRows); $bad = @($rows | Where-Object { $_.State -ne 'Completed' })
+    $rows = @(Get-CollectorRows | Where-Object { -not ($_.State -eq 'Unavailable' -and $_.OptionalAbsent) }); $bad = @($rows | Where-Object { $_.State -ne 'Completed' })
     if ($bad.Count -eq 0) { return @() }
     $s = ' RESULT WORDING: '
     if ($flagCount -eq 0) { $s += ('no findings were recorded, but {0} of {1} check(s) did not complete. This is NOT a clean result.' -f $bad.Count, $rows.Count) }
@@ -14624,12 +14913,6 @@ function Get-ProcessIdentity([int]$procId, [string]$expName, [string]$expPath, $
     if ($expPath -and -not $r.Path) { $r.State = 'Incomplete'; $r.Why = 'the program path of this process cannot be read, so it cannot be confirmed to be the same program'; return $r }
     $r.State = 'Verified'; $r.Why = 'process number, creation time and name agree'
     return $r
-}
-function Test-SameProcess($a, $b) {
-    if (-not $a -or -not $b) { return $false }
-    if ([int]$a.Pid -ne [int]$b.Pid) { return $false }
-    if ($null -eq $a.Created -or $null -eq $b.Created) { return $false }
-    try { return ([math]::Abs((([datetime]$a.Created) - ([datetime]$b.Created)).TotalSeconds) -le 2) } catch { return $false }
 }
 # remember the process identity of an owner at the time of the observation (once per process number)
 function Add-PidObservation($owner, [int]$procId) {
@@ -14831,13 +15114,6 @@ function ConvertTo-LocalTime($v) {
     } catch {}
     return $null
 }
-# the Roblox process numbers this scan actually observed (snapshots and handle observations). A record may only name one of these as its target.
-function Get-KnownRobloxPids {
-    $p = @()
-    try { foreach ($sn in @($global:Snaps.Values)) { if ($sn.Pid) { $p += [int]$sn.Pid } } } catch {}
-    try { foreach ($o in @($global:Access.Values)) { foreach ($t in @($o.Targets)) { if ($t) { $p += [int]$t } } } } catch {}
-    return @($p | Select-Object -Unique)
-}
 function Get-RwKey($r) {
     return (Get-RwRecordKey $r)
 }
@@ -15023,7 +15299,10 @@ function Invoke-Outputs([string]$work) {
     Measure-Step 'Network reports' { Write-NetworkReports $work }
     Measure-Step 'Event correlation report' { Write-CorrelationReport $work }
     Measure-Step 'Historical investigation report' { Write-HistoryReport $work }
-    Measure-Step 'Installation check report' { Set-Content -LiteralPath (Join-Path $work 'INSTALL_CHECK.txt') -Value (@(Get-InstallReportLines) + '' + @(Get-AllowlistReportLines)) -Encoding UTF8 }
+    Measure-Step 'Installation check report' {
+        Set-Content -LiteralPath (Join-Path $work 'INSTALL_CHECK.txt') -Value (@(Get-InstallReportLines) + '' + @(Get-AllowlistReportLines)) -Encoding UTF8
+        $af = [string]$global:AllowlistState.File; if ($af -and (Test-Path -LiteralPath $af -PathType Leaf)) { Copy-Item -LiteralPath $af -Destination (Join-Path $work 'ALLOWLIST_USED.json') -Force -ErrorAction Stop }
+    }
     Measure-Step 'Final outcome report' { Set-Content -LiteralPath (Join-Path $work 'FINAL_OUTCOME.txt') -Value @(Get-FinalOutcomeLines) -Encoding UTF8 }
     Measure-Step 'Evidence bundles' { Write-Bundles $work }
     Measure-Step 'flags.txt' { Set-Content -LiteralPath (Join-Path $work 'flags.txt') -Value (Build-PlainFlagsText) -Encoding UTF8 }
@@ -15031,18 +15310,63 @@ function Invoke-Outputs([string]$work) {
     Measure-Step 'Report quality checks' { Test-ReportQuality $work }
 }
 
+# The two lines about the result near the top of 00_FLAGS_SUMMARY.txt.
+function Get-SummaryStatusLines {
+    $L = @()
+    try { $L += (' Outcome   : {0} (reasons and coverage: FINAL_OUTCOME.txt)' -f (Get-CurrentFinalOutcome).Outcome) } catch { $L += (' Outcome   : INCOMPLETE (the result could not be built: ' + $_.Exception.Message + ')') }
+    try {
+        $cr = @(Get-CollectorRows | Where-Object { -not ($_.State -eq 'Unavailable' -and $_.OptionalAbsent) }); $nb = @($cr | Where-Object { $_.State -ne 'Completed' }).Count; $w3 = Get-MatchWindow
+        $L += (' Status    : match window {0}; collectors not Completed: {1} of {2} (see COLLECTION STATUS in flags.txt; an incomplete check never means "clean")' -f $(if ($w3.Verified) { 'verified' } else { 'NOT verified' }), $nb, $cr.Count)
+    } catch {}
+    return @($L)
+}
+
+# The part of flags.txt that depends on how every step of the run ended: final outcome, collection status and result wording.
+function Get-OutcomeSectionLines([int]$flagCount) {
+    $L = @()
+    try { $L += @(Get-FinalOutcomeLines) } catch { $L += (' FINAL OUTCOME: could not be built (' + $_.Exception.Message + ')') }
+    try { $L += @(Get-CollectorLines @(Get-CollectorRows)) } catch { $L += (' COLLECTION STATUS: could not be built (' + $_.Exception.Message + ')'); $L += '' }
+    try { $L += @(Get-CleanStatement $flagCount) } catch {}
+    return @($L)
+}
+
+function Write-CollectionStatus([string]$work) {
+    Set-Content -LiteralPath (Join-Path $work 'COLLECTION_STATUS.txt') -Value (@('COLLECTION STATUS', ('=' * 72)) + @(Get-CollectorLines @(Get-CollectorRows))) -Encoding UTF8
+}
+
+# Swaps the lines from the one that starts with $From up to (not including) the one that starts with $Upto for new ones. $false when the file has no such part.
+function Update-ReportSection([string]$Path, [string]$From, [string]$Upto, $NewLines) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $old = @(Get-Content -LiteralPath $Path -Encoding UTF8); $a = -1; $b = -1
+    for ($k = 0; $k -lt $old.Count; $k++) {
+        $s = [string]$old[$k]
+        if ($a -lt 0) { if ($s.StartsWith($From, [StringComparison]::Ordinal)) { $a = $k } }
+        elseif ($s.StartsWith($Upto, [StringComparison]::Ordinal)) { $b = $k; break }
+    }
+    if ($a -lt 0 -or $b -lt 0) { return $false }
+    $new = @(); if ($a -gt 0) { $new += @($old[0..($a - 1)]) }; $new += @($NewLines); $new += @($old[$b..($old.Count - 1)])
+    Set-Content -LiteralPath $Path -Value $new -Encoding UTF8
+    return $true
+}
+
+# Writes the result again in every report that shows it, so that all of them say the same after the last step has ended.
 function Update-FinalOutcomeFiles([string]$work) {
     $lines = @(Get-FinalOutcomeLines)
     $path = Join-Path $work 'FINAL_OUTCOME.txt'
     $old = ''; if (Test-Path -LiteralPath $path) { $old = [string](@(Get-Content -LiteralPath $path -Encoding UTF8) | Select-Object -First 1) }
     Set-Content -LiteralPath $path -Value $lines -Encoding UTF8
-    $blockDone = Update-ResultBlock (Join-Path $work 'flags.txt')
+    $ff = Join-Path $work 'flags.txt'; $fs = Join-Path $work '00_FLAGS_SUMMARY.txt'; $isNew = @{}
+    $n = 0; try { $rows = @(Get-FlagRows); $fold = Get-FoldMap $rows; $n = @($rows | Where-Object { -not $fold.ContainsKey([string]$_.F.Id) }).Count } catch {}
+    $top = Update-ResultBlock $ff
+    $isNew[$ff] = ((Update-ReportSection $ff ' FINAL OUTCOME:' ' EVIDENCE RULES:' @(Get-OutcomeSectionLines $n)) -or $top)
+    # the line after the two result lines is the profile line or the tier line
+    $isNew[$fs] = ((Update-ReportSection $fs ' Outcome   :' ' Roblox profile  :' @(Get-SummaryStatusLines)) -or (Update-ReportSection $fs ' Outcome   :' ' Tier            :' @(Get-SummaryStatusLines)))
+    if (Test-Path -LiteralPath (Join-Path $work 'COLLECTION_STATUS.txt')) { Write-CollectionStatus $work }
+    $fh = Join-Path $work '00_REPORT.html'; [void](Update-ReportSection $fh '<div class="card" id="result">' '<div class="card mu">Everything here' @(Get-HtmlResultLine))
     if ($old -and $old -ne [string]$lines[0]) {
+        # a file whose result could not be swapped gets a banner instead
         $banner = @(' THE FINAL OUTCOME CHANGED WHILE THE PACKAGE WAS BUILT. FINAL_OUTCOME.txt is the one that counts.', [string]$lines[0], '')
-        # flags.txt carries the RESULT block at the top: replace it so it is current; other files get the banner
-        if (-not $blockDone) { Add-TopLines (Join-Path $work 'flags.txt') $banner }
-        $ps = Join-Path $work '00_FLAGS_SUMMARY.txt'
-        if (Test-Path -LiteralPath $ps) { Add-TopLines $ps $banner }
+        foreach ($p in @($ff, $fs)) { if (-not $isNew[$p] -and (Test-Path -LiteralPath $p)) { Add-TopLines $p $banner } }
         Add-Custody 'Final outcome changed while the package was built' ('{0} -> {1}' -f $old.Trim(), ([string]$lines[0]).Trim())
     }
 }
@@ -15095,7 +15419,7 @@ function Invoke-PostSealCheck([string]$zipPath, [string]$outDir, [string]$stamp)
     catch { [void]$lines.Add('[NOT CHECKED] evidence zips: ' + $_.Exception.Message); $problems++ }
     [void]$lines.Add(''); [void]$lines.Add(('Result: {0} problem(s).' -f $problems))
     $path = Join-Path $outDir ("QUALITY-CHECK-{0}.txt" -f $stamp)
-    try { Set-Content -Path $path -Value @($lines) -Encoding UTF8 } catch {}
+    try { Set-Content -LiteralPath $path -Value @($lines) -Encoding UTF8 -ErrorAction Stop } catch { Write-Host ('  The self-check file could not be saved: ' + $_.Exception.Message) -ForegroundColor Yellow }
     Add-Custody 'Sealed package check' ("{0} problem(s); written to {1}" -f $problems, $path)
     if ($problems -eq 0) { Write-Host '  Package self-check after sealing: manifest and seal agree with the zip.' -ForegroundColor Gray }
     else { Write-Host ("  Package self-check after sealing found {0} problem(s). Tell staff and keep: {1}" -f $problems, $path) -ForegroundColor Yellow }
@@ -15146,7 +15470,9 @@ function Show-ReopenWarning {
     Add-TL 'MATCH' 'Everything was closed; the allowed-programs rule applies from here'
     Write-Host ""
     Write-Host ("!" * 70) -ForegroundColor Red
-    Write-Host " EVERYTHING IS NOW CLOSED. Until you finish playing you may ONLY open:" -ForegroundColor Red
+    $still = @($global:CloseLog | Where-Object { $_ -and $_.Status -notlike 'Closed*' } | ForEach-Object { $_.Name } | Select-Object -Unique)
+    if (-not $global:AllowSystemChanges -or $still.Count -gt 0) { Write-Host (" CLOSE EVERYTHING ELSE NOW{0}. Until you finish playing you may ONLY open:" -f $(if ($still.Count) { ' (still open: ' + (($still | Select-Object -First 5) -join ', ') + ')' } else { '' })) -ForegroundColor Red }
+    else { Write-Host " EVERYTHING IS NOW CLOSED. Until you finish playing you may ONLY open:" -ForegroundColor Red }
     Write-Host "   (a VPN from an allowed vendor may stay running$(if ($global:SpareDiscord) { ', and so may a verified Discord' }))" -ForegroundColor Gray
     if ($tier -eq '2') {
         Write-Host "     - DISCORD APP" -ForegroundColor White
@@ -15175,43 +15501,79 @@ function Show-ReopenWarning {
 
 function Save-Text([string]$dir, [string]$name, [scriptblock]$sb) {
     $path = Join-Path $dir "$name.txt"
-    try { (& $sb) | Out-String -Width 500 | Set-Content -Path $path -Encoding UTF8 }
-    catch { "ERROR: $_" | Set-Content -Path $path -Encoding UTF8 }
+    try { (& $sb) | Out-String -Width 500 | Set-Content -LiteralPath $path -Encoding UTF8 }
+    catch { "ERROR: $_" | Set-Content -LiteralPath $path -Encoding UTF8; Set-Collector ('Package step: evidence file ' + $name) 'Failed' $_.Exception.Message }
 }
 function Save-Csv([string]$dir, [string]$name, $data) {
     $path = Join-Path $dir "$name.csv"
-    try { if ($data) { $data | Export-Csv -Path $path -NoTypeInformation -Encoding UTF8 } else { 'no rows' | Set-Content -Path $path -Encoding UTF8 } }
-    catch { "ERROR: $_" | Set-Content -Path $path -Encoding UTF8 }
+    try { if ($data) { $data | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8 } else { 'no rows' | Set-Content -LiteralPath $path -Encoding UTF8 } }
+    catch { "ERROR: $_" | Set-Content -LiteralPath $path -Encoding UTF8; Set-Collector ('Package step: evidence file ' + $name) 'Failed' $_.Exception.Message }
 }
+# Files whose full path is 260 characters or longer: PowerShell 5.1 lists them, but cannot copy them or even say that they exist. Windows itself can, when the
+# path starts with \\?\ .
+function Test-FileThere([string]$Path) {
+    if ($Path.Length -lt 260) { return (Test-Path -LiteralPath $Path) }
+    try { return [System.IO.File]::Exists('\\?\' + $Path) } catch { return $true }
+}
+function Copy-LongNamed([string]$From, [string]$To) {
+    try { if ($From.Length -lt 260) { Copy-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop } else { [System.IO.File]::Copy(('\\?\' + $From), $To, $true) } } catch {}
+}
+# Copies one Windows folder into the package and counts what arrived. A file that was in use gets three more tries. One that is still missing is named
+# and makes the copy "partial": before, a copy that lost files was reported as OK.
 function Copy-ArtifactDir([string]$label, [string]$source, [string]$dest) {
+    $step = 'Package step: copy of ' + $label
     try {
-        if (Test-Path $source) {
-            New-Item -ItemType Directory -Path $dest -Force | Out-Null
-            Copy-Item -Path (Join-Path $source '*') -Destination $dest -Recurse -Force -ErrorAction SilentlyContinue
-            $copied = @(Get-ChildItem $dest -Recurse -File -ErrorAction SilentlyContinue)
-            $sum = ($copied | Measure-Object Length -Sum).Sum
-            $sizeMB = if ($null -eq $sum) { 0 } else { [math]::Round($sum / 1MB, 2) }
-            # source-versus-copy check on the files that can be compared (small, not being written to)
-            $same = 0; $diff = 0; $skipped = 0
-            foreach ($cf in @($copied | Select-Object -First 1500)) {
-                $rel = $cf.FullName.Substring($dest.Length).TrimStart('\', '/')
-                $sf = Join-Path $source $rel
-                if (-not (Test-Path -LiteralPath $sf) -or $cf.Length -gt 20MB) { $skipped++; continue }
-                if ((Get-FileSha $sf) -eq (Get-FileSha $cf.FullName)) { $same++ } else { $diff++ }
-            }
-            Add-Custody ("Artifact folder copied: {0}" -f $label) ("{0} files, {1} MB from '{2}'; source-vs-copy hash: {3} identical, {4} different, {5} not compared" -f $copied.Count, $sizeMB, $source, $same, $diff, $skipped)
-            return "OK   [$label] $($copied.Count) files, $sizeMB MB copied from '$source' (source-vs-copy SHA-256: $same identical, $diff different, $skipped not compared)"
+        if (-not (Test-Path -LiteralPath $source)) { return "SKIP [$label] source not found: $source" }
+        $dest = [string](New-Item -ItemType Directory -Path $dest -Force -ErrorAction Stop).FullName
+        $src = Get-LongFolder $source; $listErr = @()
+        $there = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable listErr)
+        # Windows cannot write a path of 260 characters or more here, and Copy-Item then gives up on every file that is left. Shortcuts in Recent items can have
+        # names that long, so those are saved under a shorter name, and a list says which file is which.
+        $short = @{}
+        foreach ($t in $there) {
+            $rel = Get-NameInFolder $src $t.FullName; if (($dest.Length + 1 + $rel.Length) -lt 250) { continue }
+            $nm = [IO.Path]::GetFileNameWithoutExtension($t.Name); $short[$rel] = ('LONG-NAME-{0:000} {1}{2}' -f ($short.Count + 1), $nm.Substring(0, [math]::Min(60, $nm.Length)).Trim(), $t.Extension)
+            Copy-LongNamed $t.FullName (Join-Path $dest $short[$rel])
         }
-        return "SKIP [$label] source not found: $source"
-    } catch { return "FAIL [$label] error copying from '$source': $_" }
+        if ($short.Count -gt 0) { Set-Content -LiteralPath (Join-Path $dest 'LONG-NAMES.txt') -Encoding UTF8 -Value (@('These files have names that are too long for a copy, so they were saved under a shorter name:', '') + @($short.Keys | Sort-Object { $short[$_] } | ForEach-Object { '{0}  =  {1}' -f $short[$_], $_ })) }
+        try { Copy-Item -Path (Join-Path $src '*') -Destination $dest -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+        $have = @{}; $miss = @()
+        for ($try = 0; ; $try++) {
+            $have = @{}; foreach ($c in @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force -ErrorAction SilentlyContinue)) { $have[(Get-NameInFolder $dest $c.FullName)] = $c }
+            [void]$have.Remove('LONG-NAMES.txt')
+            # a file that Windows itself deleted in the meantime is not missing
+            $miss = @($there | Where-Object { $r0 = Get-NameInFolder $src $_.FullName; if ($short.ContainsKey($r0)) { $r0 = $short[$r0] }; -not $have.ContainsKey($r0) -and (Test-FileThere $_.FullName) })
+            if ($miss.Count -eq 0 -or $try -ge 3) { break }
+            Start-Sleep -Milliseconds 500
+            foreach ($m in $miss) {
+                $r0 = Get-NameInFolder $src $m.FullName; if ($short.ContainsKey($r0)) { Copy-LongNamed $m.FullName (Join-Path $dest $short[$r0]); continue }
+                $to = Join-Path $dest ($r0 -replace '/', '\')
+                try { $null = New-Item -ItemType Directory -Path (Split-Path $to -Parent) -Force -ErrorAction Stop; Copy-Item -LiteralPath $m.FullName -Destination $to -Force -ErrorAction Stop } catch {}
+            }
+        }
+        $copied = @($have.Values); $sum = ($copied | Measure-Object Length -Sum).Sum
+        $sizeMB = if ($null -eq $sum) { 0 } else { [math]::Round($sum / 1MB, 2) }
+        # source-versus-copy check on the files that can be compared (small, not being written to)
+        $same = 0; $diff = 0; $skipped = [math]::Max(0, $copied.Count - 1500)
+        foreach ($cf in @($copied | Select-Object -First 1500)) {
+            $sf = Join-Path $src ((Get-NameInFolder $dest $cf.FullName) -replace '/', '\')
+            if ($cf.Length -gt 20MB -or -not (Test-Path -LiteralPath $sf)) { $skipped++; continue }
+            $h1 = [string](Get-FileSha $sf); $h2 = [string](Get-FileSha $cf.FullName)
+            if ($h1 -notmatch '^[0-9A-Fa-f]{64}$' -or $h2 -notmatch '^[0-9A-Fa-f]{64}$') { $skipped++ } elseif ($h1 -eq $h2) { $same++ } else { $diff++ }
+        }
+        Add-Custody ("Artifact folder copied: {0}" -f $label) ("{0} files, {1} MB from '{2}'; source-vs-copy hash: {3} identical, {4} different, {5} not compared; {6} file(s) not copied" -f $copied.Count, $sizeMB, $source, $same, $diff, $skipped, $miss.Count)
+        $bad = @(); if ($miss.Count -gt 0) { $bad += ('{0} of {1} file(s) were not copied: {2}' -f $miss.Count, $there.Count, ((@($miss | Select-Object -First 5) | ForEach-Object { $_.Name }) -join ', ')) }
+        if (@($listErr).Count -gt 0) { $bad += ('{0} folder(s) could not be listed: {1}' -f @($listErr).Count, $listErr[0].Exception.Message) }
+        if ($bad.Count -gt 0) { Set-Collector $step 'Partially Completed' ($bad -join '; ') }
+        return ("{0} [$label] {1} files, {2} MB copied from '{3}' (source-vs-copy SHA-256: {4} identical, {5} different, {6} not compared){7}" -f $(if ($bad.Count) { 'PART' } else { 'OK  ' }), $copied.Count, $sizeMB, $source, $same, $diff, $skipped, $(if ($bad.Count) { ' - ' + ($bad -join '; ') } else { '' }))
+    } catch { Set-Collector $step 'Failed' $_.Exception.Message; return "FAIL [$label] error copying from '$source': $_" }
 }
 
 function Invoke-StartCollection {
     Section "Findings Collection (start of match)"
-    Write-Host "  Collecting the start-of-match state. This takes a few seconds - DO NOT start playing yet." -ForegroundColor Red
+    Write-Host "  Saving how your PC looks before the match. This can take a minute - DO NOT start playing yet." -ForegroundColor Red
     $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
-    $dir = Join-Path $env:TEMP "findings_$stamp"
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $dir = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP "findings_${stamp}_$PID") -Force -ErrorAction Stop).FullName
     Merge-ForensicResults
     function SizeMB($p) { return (Get-SizeMB $p) }
 
@@ -15235,7 +15597,7 @@ function Invoke-StartCollection {
     Save-Text $dir '07_services_all' {
         Get-CimInstance Win32_Service | ForEach-Object {
             $bin = $_.PathName; $exe = $null
-            if ($bin) { if ($bin -match '^"([^"]+)"') { $exe = $matches[1] } elseif ($bin -match '^(\S+\.exe)') { $exe = $matches[1] } }
+            if ($bin) { if ($bin -match '^"([^"]+)"') { $exe = $matches[1] } elseif ($bin -match '(?i)^(.+?\.exe)') { $exe = $matches[1] } }
             [PSCustomObject]@{ Name = $_.Name; DisplayName = $_.DisplayName; State = $_.State; StartMode = $_.StartMode; ProcessId = $_.ProcessId; SizeMB = SizeMB $exe; PathName = $bin }
         } | Sort-Object State, Name
     }
@@ -15329,14 +15691,14 @@ function Invoke-StartCollection {
     $copyLog = @()
     $copyLog += Copy-ArtifactDir 'Prefetch (start)' "$env:WINDIR\Prefetch" (Join-Path $dir 'artifacts\start\Prefetch')
     $copyLog += Copy-ArtifactDir 'Recent items (start)' "$env:APPDATA\Microsoft\Windows\Recent" (Join-Path $dir 'artifacts\start\Recent')
-    $copyLog | Set-Content -Path (Join-Path $dir '27_raw_artifact_copy_log_start.txt') -Encoding UTF8
+    $copyLog | Set-Content -LiteralPath (Join-Path $dir '27_raw_artifact_copy_log_start.txt') -Encoding UTF8
     [void](Pack-EvidenceZip $dir 'artifacts\start\Prefetch' '1_PREFETCH_at_START.zip' 'Windows Prefetch folder (which programs ran), copied before the match' "$env:WINDIR\Prefetch")
     [void](Pack-EvidenceZip $dir 'artifacts\start\Recent' '2_RECENT_ITEMS_at_START.zip' 'Recent items (shortcuts to recently opened files), copied before the match' "$env:APPDATA\Microsoft\Windows\Recent")
 
     $acFolder = Get-AcFolder
     $zipPath = Join-Path $acFolder "FINDINGS-$stamp.zip"
-    Add-FilesToZip $zipPath $dir (Get-ChildItem $dir -Recurse -File)
-    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    try { Add-FilesToZip $zipPath $dir (Get-ChildItem -LiteralPath $dir -Recurse -File -Force) }
+    finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     $global:FindingsZip = $zipPath
     $global:StartSealHash = New-ZipSeal $zipPath 'START_SEAL.txt' 'START SEAL - SHA256 of every file collected at the start of the match.'
     Add-Custody 'Start-of-match files sealed' ("START_SEAL sha256 {0}" -f $global:StartSealHash)
@@ -15348,7 +15710,7 @@ function Invoke-StartCollection {
     Write-Host "  SHOW THIS ON CAMERA NOW (it proves the start-of-match files cannot be changed during the match):" -ForegroundColor Yellow
     Write-Host "    Start-of-match fingerprint (SHA-256): $global:StartSealHash" -ForegroundColor White
     Write-Host ""
-    Read-Host "  When this code is on your recording, press Enter to CONTINUE"
+    [void](Read-Host "  When this code is on your recording, press Enter to CONTINUE")
     Write-Host ""
     Write-Host "  >>> START-OF-MATCH FILES SAVED - YOU MAY NOW START PLAYING <<<" -ForegroundColor Green
     Write-Host "  Leave this window open until the match is over." -ForegroundColor Red
@@ -15356,12 +15718,66 @@ function Invoke-StartCollection {
     Write-Host ""
 }
 
+# One line of "fsutil usn readjournal ... csv". Only its numbers are used: the words in it are translated, and the time is written the way the player's
+# own Windows writes it. Reason numbers: 0x100 created, 0x200 deleted, 0x1000 old name, 0x2000 new name.
+$global:UsnLineRx = New-Object regex('^\s*"?(0x[0-9a-f]+|\d+)"?,"([^"]*\.(?:exe|dll|sys|bat|cmd|ps1|vbs|scr|msi|ahk|jar|py|lua))",\d+,"?(0x[0-9a-f]+)"?,"[^"]*","([^"]*)"', 'IgnoreCase, Compiled')
+function ConvertFrom-UsnLine([string]$line) {
+    $m = $global:UsnLineRx.Match($line); if (-not $m.Success) { return $null }
+    $why = [Convert]::ToInt64($m.Groups[3].Value, 16); $what = @()
+    if ($why -band 0x100) { $what += 'created' }; if ($why -band 0x200) { $what += 'deleted' }; if ($why -band 0x1000) { $what += 'renamed from this name' }; if ($why -band 0x2000) { $what += 'renamed to this name' }
+    if ($what.Count -eq 0) { return $null }
+    $u = $m.Groups[1].Value; $u = $(if ($u -match '^0x') { [Convert]::ToInt64($u, 16) } else { [long]$u })
+    return [PSCustomObject]@{ Usn = $u; Name = $m.Groups[2].Value; What = ($what -join ', '); Made = [bool]($why -band 0x100); Gone = [bool]($why -band 0x200); TimeText = $m.Groups[4].Value }
+}
+# Everything the journal holds about program and script files since the script started. A journal that cannot be read is a gap, not "nothing happened".
+function Get-SessionFileRecords {
+    $step = 'File-change journal (USN)'; $rows = New-Object System.Collections.ArrayList
+    try {
+        if (-not $global:SessionUsn) { Set-Collector $step 'Unavailable' 'the journal could not be read when the script started, so there is no starting point'; return @() }
+        $from = [string]$global:SessionUsn; $gone = ''
+        # the journal has a fixed size; on a busy PC its oldest records are overwritten. That only matters when the match itself is affected.
+        $u = Get-UsnState
+        if ($u.Ok -and [Convert]::ToInt64($u.First, 16) -gt [Convert]::ToInt64($from, 16)) {
+            $from = $u.First; $ms = $null; if ($global:SnapStart) { $ms = [string]$global:SnapStart.Usn }
+            if (-not $ms -or [Convert]::ToInt64($u.First, 16) -gt [Convert]::ToInt64($ms, 16)) { $gone = 'Windows had already overwritten the oldest records, so the first part of the match is missing' }
+            else { Add-Note 'The file-change journal (USN) no longer held the records from before the match (Windows overwrites the oldest ones). The match itself is covered.' }
+        }
+        $global:LASTEXITCODE = 0
+        $raw = @(& fsutil usn readjournal $env:SystemDrive "startusn=$from" csv 2>&1); $rc = $LASTEXITCODE
+        if ($rc -ne 0) { Set-Collector $step 'Failed' ('exit code {0}: {1}' -f $rc, (Get-OneLine (($raw | Select-Object -First 3) -join ' ') 200)); return @() }
+        if (@($raw | Where-Object { [string]$_ -match '^\s*"?(0x[0-9a-fA-F]+|\d+)"?,"' } | Select-Object -First 1).Count -eq 0) { Set-Collector $step 'Failed' ('no record could be understood in {0} line(s) of output' -f $raw.Count); return @() }
+        $seen = @{}
+        foreach ($l in $raw) {
+            if (-not $global:UsnLineRx.IsMatch([string]$l)) { continue }   # there can be hundreds of thousands of lines, most about other kinds of files
+            $r = ConvertFrom-UsnLine $l; if (-not $r) { continue }
+            # Windows writes one record when a change starts and one when the file is closed; the same change is listed once
+            $k = $r.Name + '|' + $r.What + '|' + $r.TimeText; if ($seen.ContainsKey($k)) { continue }; $seen[$k] = $true
+            [void]$rows.Add($r)
+        }
+        Set-Collector $step 'Completed' ('{0} journal line(s) read, {1} about program or script files' -f $raw.Count, $rows.Count)
+        if ($gone) { Add-Limit $step 'incomplete' $gone }
+    } catch { Set-Collector $step 'Failed' $_.Exception.Message }
+    return @($rows)
+}
+# Names that were created and then deleted between the two match snapshots. The reinstall before the match does this a lot and is not meant.
+function Get-ShortLivedFiles($rows) {
+    $from = [long]-1; $to = [long]::MaxValue
+    try { if ($global:SnapStart -and $global:SnapStart.Usn) { $from = [Convert]::ToInt64([string]$global:SnapStart.Usn, 16) } } catch {}
+    try { if ($global:SnapEnd -and $global:SnapEnd.Usn) { $to = [Convert]::ToInt64([string]$global:SnapEnd.Usn, 16) } } catch {}
+    $made = @{}; $out = @()
+    foreach ($r in @($rows | Where-Object { $_ -and $_.Usn -ge $from -and $_.Usn -le $to } | Sort-Object Usn)) {
+        if ($r.Name -notmatch '(?i)\.(exe|bat|cmd|ps1|vbs|scr|ahk|sys)$' -or $r.Name -match '^__PSScriptPolicyTest_') { continue }   # PowerShell makes and deletes that test file by itself
+        $k = $r.Name.ToLower()
+        if ($r.Made) { $made[$k] = $true }
+        if ($r.Gone -and $made.ContainsKey($k) -and $out -notcontains $k) { $out += $k }
+    }
+    return @($out | Sort-Object)
+}
 function Invoke-EndCollection {
     Section "End-of-match evidence"
-    Write-Host "Collecting end-of-match evidence. This can take 1-2 minutes - please wait..." -ForegroundColor Gray
+    Write-Host "Collecting end-of-match evidence. This can take a few minutes - please wait..." -ForegroundColor Gray
     $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
-    $dir = Join-Path $env:TEMP "findings_end_$stamp"
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $dir = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP "findings_end_${stamp}_$PID") -Force -ErrorAction Stop).FullName
 
     Save-Text $dir '14_driver_list' {
         Get-CimInstance Win32_SystemDriver | ForEach-Object {
@@ -15394,29 +15810,10 @@ function Invoke-EndCollection {
     Save-Text $dir '13b_dns_cache' { Get-DnsClientCache -ErrorAction SilentlyContinue | Select-Object Entry, Name, Type, Data | Sort-Object Entry }
 
     # ---- file creations/deletions since the script started (USN change journal) ----
-    $usnLines = @()
-    try {
-        $raw = @()
-        if ($global:SessionUsn) { $raw = @(& fsutil usn readjournal $env:SystemDrive "startusn=$($global:SessionUsn)" csv 2>&1) }
-        $hasRows = (@($raw | Where-Object { $_ -match '^\d+,"' }).Count -gt 0)
-        if (-not $hasRows) { $raw = @(& fsutil usn readjournal $env:SystemDrive csv 2>&1) }
-        $rx = '^(\d+),"([^"]*\.(exe|dll|sys|bat|cmd|ps1|vbs|scr|msi|ahk|jar|py|lua))",\d+,0x[0-9a-fA-F]+,"([^"]*)","([^"]*)"'
-        foreach ($l in $raw) {
-            $m = [regex]::Match([string]$l, $rx, 'IgnoreCase')
-            if (-not $m.Success) { continue }
-            $t = $null; try { $t = [datetime]::Parse($m.Groups[5].Value) } catch {}
-            if ($t -and $t -lt $global:SessionStart) { continue }
-            if ($m.Groups[4].Value -notmatch 'File create|File delete|Rename') { continue }
-            $usnLines += [PSCustomObject]@{ Time = $t; Name = $m.Groups[2].Value; Ext = $m.Groups[3].Value.ToLower(); Reason = $m.Groups[4].Value }
-        }
-    } catch { Add-Note "USN journal could not be read: $($_.Exception.Message)" }
-    $usnLines = @($usnLines | Sort-Object Time)
-    Set-Content -Path (Join-Path $dir '22_usn_journal_since_session.txt') -Encoding UTF8 -Value (@('Executable/script file creations, deletions and renames recorded by NTFS since the script started.', 'The journal stores file names only, not folders.', '') + @($usnLines | ForEach-Object { '{0} | {1} | {2}' -f $_.Time, $_.Name, $_.Reason }))
-    $made = @{}; $dead = @{}
-    foreach ($u in $usnLines) { if ($u.Ext -match '^(exe|bat|cmd|ps1|vbs|scr|ahk|sys)$') { if ($u.Reason -match 'File create') { $made[$u.Name.ToLower()] = 1 }; if ($u.Reason -match 'File delete') { $dead[$u.Name.ToLower()] = 1 } } }
-    $both = @($made.Keys | Where-Object { $dead.ContainsKey($_) } | Sort-Object)
-    if ($both.Count -gt 0) { Add-Finding 'CHECK' 'Software' 'Executable/script files were both created and deleted since the script started (NTFS journal; names only)' ("{0} name(s): {1}. Full list in 22_usn_journal_since_session.txt" -f $both.Count, (($both | Select-Object -First 25) -join ', ')) }
-
+    $usnRows = @(Get-SessionFileRecords)
+    Set-Content -LiteralPath (Join-Path $dir '22_usn_journal_since_session.txt') -Encoding UTF8 -Value (@('Program and script files created, deleted and renamed since the script started, as NTFS recorded it.', 'The journal stores file names only, not folders.', '') + @($usnRows | ForEach-Object { '{0} | {1} | {2}' -f $_.TimeText, $_.Name, $_.What }))
+    $both = @(Get-ShortLivedFiles $usnRows)
+    if ($both.Count -gt 0) { Add-Finding 'CHECK' 'Software' 'Program or script files were created and deleted during the match (NTFS journal; names only)' ("{0} name(s): {1}. Full list in 22_usn_journal_since_session.txt" -f $both.Count, (($both | Select-Object -First 25) -join ', ')) }
     Save-Csv $dir '00_HARDWARE_INVENTORY' @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match '^(PCI|USB|HID|DISPLAY|BTH)' } | Select-Object Class, FriendlyName, Status, Manufacturer, InstanceId)
 
     # checks that were held while Roblox was open only start now, so they get longer before they are stopped
@@ -15436,14 +15833,23 @@ function Invoke-EndCollection {
     New-Item -ItemType Directory -Path $logDst -Force | Out-Null
     foreach ($ln in @('Security','System','Application','Windows PowerShell','Microsoft-Windows-PowerShell%4Operational','Microsoft-Windows-CodeIntegrity%4Operational','Microsoft-Windows-Windows Defender%4Operational','Microsoft-Windows-TaskScheduler%4Operational','Microsoft-Windows-Kernel-PnP%4Configuration','Microsoft-Windows-DriverFrameworks-UserMode%4Operational','Microsoft-Windows-WMI-Activity%4Operational','Microsoft-Windows-Bits-Client%4Operational','Microsoft-Windows-DNS-Client%4Operational','Microsoft-Windows-Sysmon%4Operational')) {
         $src = Join-Path $logSrc "$ln.evtx"
-        if (Test-Path -LiteralPath $src) { try { $si = Get-Item -LiteralPath $src -ErrorAction Stop; Copy-Item -LiteralPath $src -Destination $logDst -Force -ErrorAction Stop; $copyLog += ("OK   [event log] {0} (source {1} bytes, last written {2}; copied while Windows may still write to it)" -f $ln, $si.Length, $si.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')); Add-Custody 'Event log file copied' ("{0}, {1} bytes" -f $ln, $si.Length) } catch { $copyLog += "FAIL [event log] $ln : $($_.Exception.Message)" } }
+        if (Test-Path -LiteralPath $src) { try { $si = Get-Item -LiteralPath $src -ErrorAction Stop; Copy-Item -LiteralPath $src -Destination $logDst -Force -ErrorAction Stop; $copyLog += ("OK   [event log] {0} (source {1} bytes, last written {2}; copied while Windows may still write to it)" -f $ln, $si.Length, $si.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')); Add-Custody 'Event log file copied' ("{0}, {1} bytes" -f $ln, $si.Length) } catch {
+                $cpErr = $_.Exception.Message; $to = Join-Path $logDst "$ln.evtx"
+                # Windows itself can write the log to a new file even when the original cannot be copied
+                try { & wevtutil epl ($ln -replace '%4', '/') $to '/ow:true' 2>&1 | Out-Null } catch {}
+                if ((Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -gt 0) { $copyLog += "OK   [event log] $ln (exported by Windows, because the file could not be copied: $cpErr)"; Add-Custody 'Event log exported' $ln }
+                else { $copyLog += "FAIL [event log] $ln : $cpErr"; Add-Limit 'Package step: copies of the event logs' 'incomplete' ('{0}: {1}' -f $ln, $cpErr) }
+            } }
         else { $copyLog += "SKIP [event log] $ln (not present)" }
     }
-    $copyLog | Set-Content -Path (Join-Path $dir '27_raw_artifact_copy_log_end.txt') -Encoding UTF8
+    $copyLog | Set-Content -LiteralPath (Join-Path $dir '27_raw_artifact_copy_log_end.txt') -Encoding UTF8
     [void](Pack-EvidenceZip $dir 'artifacts\end\Prefetch' '3_PREFETCH_at_END.zip' 'Windows Prefetch folder (which programs ran), copied after the match' "$env:WINDIR\Prefetch")
     [void](Pack-EvidenceZip $dir 'artifacts\end\Recent' '4_RECENT_ITEMS_at_END.zip' 'Recent items (shortcuts to recently opened files), copied after the match' "$env:APPDATA\Microsoft\Windows\Recent")
-    Add-FilesToZip $global:FindingsZip $dir (Get-ChildItem $dir -Recurse -File)
-    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    # if the zip cannot be written to, these files wait in their folder and the final step packs them; they used to be lost with the whole run
+    $packed = $false
+    try { Add-FilesToZip $global:FindingsZip $dir (Get-ChildItem -LiteralPath $dir -Recurse -File -Force); $packed = $true }
+    catch { Set-Collector 'Package step: end-of-match files' 'Failed' $_.Exception.Message; $global:UnpackedFolder = $dir }
+    if ($packed) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 # =========================================================================
 # STAGE: CLEAN REINSTALL (Tier 2/3 only)
@@ -15634,8 +16040,9 @@ function Read-Allowlist([string]$Path) {
     if (-not $rd.Ok) { $res.Problems += ('allowlist {0} was not read: {1}' -f $Path, $rd.Why); return $res }
     $items = @()
     try {
-        $text = Get-TextFromBytes $rd.Bytes
-        $items = @($text | ConvertFrom-Json -ErrorAction Stop | Where-Object { $null -ne $_ })
+        # Windows PowerShell hands a JSON list over as ONE object, so it is stored first and walked through afterwards; otherwise no entry was ever read
+        $parsed = (Get-TextFromBytes $rd.Bytes) | ConvertFrom-Json -ErrorAction Stop
+        $items = @($parsed | Where-Object { $null -ne $_ })
     } catch { $res.Problems += ('allowlist {0} is not valid JSON: {1}' -f $Path, $_.Exception.Message); return $res }
     $n = 0
     foreach ($it in $items) {
@@ -15659,6 +16066,7 @@ function Get-AllowlistEntries {
     if ($st.Loaded -and $st.File -eq [string]$path -and $st.Stamp -eq $stamp) { return @($st.Entries) }
     $r = Read-Allowlist $path
     $st.Loaded = $true; $st.File = [string]$path; $st.Stamp = $stamp; $st.Entries = @($r.Entries); $st.Problems = @($r.Problems)
+    $st.Sha = ''; if ($stamp) { try { $st.Sha = [string](Get-FileSha $path -OwnArtifact) } catch {} }
     if ($r.Entries.Count -gt 0 -or $r.Problems.Count -gt 0) { try { Add-Custody 'Allowlist read' ('{0}: {1} usable entr(ies), {2} problem(s)' -f $path, $r.Entries.Count, $r.Problems.Count) } catch {} }
     return @($r.Entries)
 }
@@ -15685,7 +16093,8 @@ function Add-AllowlistEntry {
     if (Test-Path -LiteralPath $AllowlistFile -PathType Leaf) {
         $rd = Read-StableFile $AllowlistFile 1MB
         if (-not $rd.Ok) { throw ('The allowlist could not be read safely: ' + $rd.Why) }
-        $existing = @((Get-TextFromBytes $rd.Bytes) | ConvertFrom-Json | Where-Object { $null -ne $_ })
+        $parsed = (Get-TextFromBytes $rd.Bytes) | ConvertFrom-Json -ErrorAction Stop
+        $existing = @($parsed | Where-Object { $null -ne $_ })
     }
     $entry = [ordered]@{ Name = $(if ($Name) { $Name } else { Split-Path -Leaf $Path }); Path = $Path; Sha256 = $Sha256.ToUpper(); Signer = $Signer; Reason = $Reason; AddedBy = $AddedBy; Added = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') }
     $all = @($existing) + [PSCustomObject]$entry
@@ -15710,7 +16119,7 @@ function Add-AllowlistNote([hashtable]$Flag) {
         try { $si = Get-SigInfo $p; if ($si.Status -eq 'Valid' -and $si.Cn) { $sg = [string]$si.Cn } } catch {}
         $e = Find-AllowlistEntry $p $h $sg $entries
         if (-not $e) { continue }
-        $note = ('Staff documented this file as legitimate{0}: {1}. This note is context only. The finding, its class and its evidence are unchanged.' -f $(if ($e.AddedBy) { ' (' + $e.AddedBy + $(if ($e.Added) { ', ' + $e.Added } else { '' }) + ')' } else { '' }), $e.Reason)
+        $note = ('An allowlist file on this PC lists this file as legitimate{0}: {1}. The player can edit that file, so compare it with the list staff keep ({2}, SHA-256 {3}). The finding, its class and its evidence are unchanged.' -f $(if ($e.AddedBy) { ' (entered by "' + $e.AddedBy + '"' + $(if ($e.Added) { ', ' + $e.Added } else { '' }) + ')' } else { '' }), $e.Reason, $global:AllowlistState.File, $global:AllowlistState.Sha)
         $Flag.Explanation = ('{0} {1}' -f $Flag.Explanation, $note)
         $Flag.Why = ('{0} {1}' -f $Flag.Why, 'The allowlist entry is a possible innocent explanation; it does not rule out misuse.')
         [void]$global:AllowlistState.Matches.Add([PSCustomObject]@{ Path = $p; Entry = $e.Name; Reason = $e.Reason; Headline = [string]$Flag.Headline })
@@ -15721,10 +16130,11 @@ function Add-AllowlistNote([hashtable]$Flag) {
 
 function Get-AllowlistReportLines {
     $L = New-Object System.Collections.ArrayList
-    [void]$L.Add('ALLOWLIST (software staff documented as legitimate)')
-    [void]$L.Add('   An entry adds context to a finding. It never removes or downgrades one.')
+    [void]$L.Add('ALLOWLIST (software that a file on this PC lists as legitimate)')
+    [void]$L.Add('   An entry adds context to a finding. It never removes or downgrades one. The player can edit the file: compare its fingerprint with the list staff keep.')
     $entries = @(Get-AllowlistEntries); $st = $global:AllowlistState
-    [void]$L.Add(('   file: {0}' -f $(if ($st.File) { $st.File } else { 'none' })))
+    $there = [bool]($st.File -and (Test-Path -LiteralPath $st.File -PathType Leaf))
+    [void]$L.Add(('   file: {0}' -f $(if ($there) { '{0} (SHA-256 {1}; a copy is in the package as ALLOWLIST_USED.json)' -f $st.File, $st.Sha } else { 'none on this PC' })))
     [void]$L.Add(('   usable entries: {0}; entries with problems: {1}' -f $entries.Count, @($st.Problems).Count))
     foreach ($p in @($st.Problems)) { [void]$L.Add('   problem: ' + $p) }
     foreach ($m in @($st.Matches)) { [void]$L.Add(('   context added to "{0}": {1} ({2})' -f $m.Headline, $m.Path, $m.Reason)) }
@@ -15771,9 +16181,12 @@ function Invoke-DeferredScans {
     if ($steps.Count -eq 0) { return }
     Write-Host ''
     Write-Host ('{0} check(s) were postponed to keep Roblox responsive.' -f $steps.Count) -ForegroundColor Gray
-    if (Test-RobloxRunning -Fresh) {
-        $a = Read-Host 'Close Roblox, then press Enter to run them. Type SKIP to leave them out (staff will see that they were skipped)'
-        if ($a -match '^\s*skip\s*$') {
+    # pressing Enter with Roblox still open used to skip every one of these checks; now it is asked again, and leaving them out is only offered later
+    $asked = 0
+    while (Test-RobloxRunning -Fresh) {
+        $asked++
+        $a = Read-Host $(if ($asked -lt 3) { 'Close Roblox, then press Enter to run them' } else { 'Roblox is still open. Close it, then press Enter. If it will not close, type SKIP (staff will see that these checks were left out)' })
+        if ($asked -ge 3 -and $a -match '^\s*skip\s*$') {
             foreach ($s in $steps) { try { Set-Collector ("{0} (postponed)" -f $s) 'Skipped' 'postponed during gameplay and not run: the player chose to skip it' } catch {} }
             Add-Custody 'Postponed checks skipped' ($steps -join ', ')
             $global:DeferredScanSteps.Clear()
@@ -15868,7 +16281,7 @@ function Get-PerformanceReportLines {
     $peak = ($rows | Where-Object { $null -ne $_.PeakWorkingSetMB } | Measure-Object -Property PeakWorkingSetMB -Maximum).Maximum
     [void]$L.Add(('   total step time {0} s; tool CPU time {1} s; highest memory in use (peak working set) {2} MB' -f [math]::Round($tot, 1), [math]::Round($cpu, 1), $(if ($null -ne $peak) { $peak } else { 'not measured' })))
     $gp = @($rows | Where-Object { $_.Profile -eq 'Gameplay' }).Count
-    [void]$L.Add(('   steps run with the Gameplay profile: {0}; with the Full profile: {1}; postponed until Roblox closed: {2}' -f $gp, @($rows | Where-Object { $_.Profile -eq 'Full' }).Count, @($global:DeferredScanSteps).Count))
+    [void]$L.Add(('   steps run with the Gameplay profile: {0}; with the Full profile: {1}; postponed until Roblox closed: {2}' -f $gp, @($rows | Where-Object { $_.Profile -eq 'Full' }).Count, @($global:Collectors.Keys | Where-Object { $_ -like '* (postponed)' }).Count))
     foreach ($m in @($rows | Sort-Object Seconds -Descending | Select-Object -First 25)) {
         [void]$L.Add(('   {0,-46} {1,7} s  cpu {2,6} s ({3,5}% of one core)  peak {4,7} MB  disk read {5,8} MB  write {6,8} MB  Roblox cpu {7}' -f $m.Name, $m.Seconds, $m.CpuSeconds, $m.CpuPercentOfOneCore, $(if ($null -ne $m.PeakWorkingSetMB) { $m.PeakWorkingSetMB } else { 'n/m' }), $(if ($null -ne $m.DiskReadMB) { $m.DiskReadMB } else { 'not measured' }), $(if ($null -ne $m.DiskWriteMB) { $m.DiskWriteMB } else { 'not measured' }), $(if ($null -ne $m.RobloxCpuSeconds) { [string]$m.RobloxCpuSeconds + ' s' } else { 'not sampled' })))
     }
@@ -17324,7 +17737,7 @@ function Step-RegeditExclusions([switch]$Repeat) {
 function Step-DesktopCheck {
     $vd = $null; try { $vd = Get-VirtualDesktopCount } catch {}
     if ($vd -eq 1) { Write-Host '  Virtual desktops: read by the script (one). Nothing to show.' -ForegroundColor Green; Add-SilentCheck 'Virtual desktops (end)' 'one desktop' 'read from the registry'; Show-DisplayAlertIfAny; return }
-    Add-SilentCheck 'Virtual desktops (end)' ('count could not be read or is not one (' + $vd + '); shown on camera instead') ''
+    Add-SilentCheck 'Virtual desktops (end)' $(if ($null -eq $vd) { 'could not be counted; shown on camera instead' } else { "$vd desktops; shown on camera" }) ([string]$global:VDeskWhy)
     Step-DesktopCheck-OnCamera
 }
 
@@ -17360,8 +17773,8 @@ $global:BuildStamp = '12.3.4 build 2026-12-06a'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
-    if (-not $destFolder) { $destFolder = [Environment]::GetFolderPath('Desktop') }
-    if (-not $source) { $source = Join-Path $destFolder 'AC-FINDINGS' }
+    if (-not $source) { $source = $(if ($destFolder) { Join-Path $destFolder 'AC-FINDINGS' } else { Get-AcFolder }) }
+    if (-not $destFolder) { $destFolder = Split-Path $source -Parent }
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
     $root = (Get-Item -LiteralPath $source -ErrorAction Stop).FullName
     # files from earlier runs stay out
@@ -17431,7 +17844,7 @@ try {
 try { Add-Custody 'Run started' ('tier ' + $tier + ', scan mode ' + (Get-EffectiveScanMode) + ', system changes ' + $(if ($global:AllowSystemChanges) { 'ALLOWED' } else { 'blocked (read-only)' })) } catch {}
 if ($PSCommandPath) { $global:RunMethod = "local file $PSCommandPath (sha256 $(Get-FileSha $PSCommandPath -OwnArtifact))" }
 else { $global:RunMethod = 'in memory (not a local file, e.g. irm | iex)' }
-try { $q0 = (& fsutil usn queryjournal $env:SystemDrive 2>&1 | Out-String); if ($q0 -match 'Next Usn\s*:\s*(0x[0-9a-fA-F]+|\d+)') { $global:SessionUsn = $matches[1] } } catch {}
+$usn0 = Get-UsnState; if ($usn0.Ok) { $global:SessionUsn = $usn0.Next; $global:SessionUsnId = $usn0.Id }
 if ($global:FullChecks) { Enable-ProcessAudit }
 Test-SessionIntegrity
 Start-EtwTrace
@@ -17488,6 +17901,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     Test-SecurityRules 'at the start of the match'
     $global:SnapStart = Get-Snapshot 'START'
     $global:MatchStart = Get-Date
+    if ($global:SnapStart.VDesk -gt 1) { Add-Finding 'RULE' 'Desktop' 'More than one virtual desktop existed when the match started' "virtual desktops: $($global:SnapStart.VDesk)" $global:MatchStart }
     $global:RunMustRestart = $false; $global:MatchRobloxPids = @(Get-RobloxPids)
     $global:SamplerCtx.MatchStart = $global:MatchStart
     Add-TL 'MATCH' 'Match window opened (start-of-match snapshot taken)'
@@ -17538,7 +17952,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     if ($endCount -lt 1) { Set-Collector 'Display count at match end' 'Failed' 'Windows did not report any display'; $global:RuleChecked.Remove('Display') }
     if ($endCount -gt 1) { Add-Finding 'RULE' 'Display' 'More than one display was active when the match ended' "active displays: $endCount" $global:MatchEnd }
     if ($null -ne $global:SnapEnd.VDesk -and $global:SnapEnd.VDesk -gt 1) { Add-Finding 'RULE' 'Desktop' 'More than one virtual desktop existed when the match ended' "virtual desktops: $($global:SnapEnd.VDesk)" $global:MatchEnd }
-    if ($null -eq $global:SnapEnd.VDesk) { Add-Note 'Virtual desktop count could not be read from the registry; the one-desktop rule was not measured.'; $global:RuleChecked.Remove('Desktop') }
+    if ($null -eq $global:SnapStart.VDesk -or $null -eq $global:SnapEnd.VDesk) { Add-Note ('The virtual desktops could not be counted, so the one-desktop rule was not measured. ' + $global:VDeskWhy); $global:RuleChecked.Remove('Desktop') }
     Show-DisplayAlertIfAny
     Invoke-DeferredScans
     if ($global:FullChecks) { Invoke-EndCollection }
@@ -17585,10 +17999,10 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     if ($upload) {
         Start-Process "explorer.exe" -ArgumentList ('/select,"{0}"' -f $upload)
     } else {
-        Write-Host "The zip file could not be made. Right-click the AC-FINDINGS folder on your Desktop, choose Send to, then Compressed (zipped) folder. Send that zip file, not the folder." -ForegroundColor Red
+        Write-Host "The zip file could not be made. Right-click the AC-FINDINGS folder $(Get-AcPlace), choose Send to, then Compressed (zipped) folder. Send that zip file, not the folder." -ForegroundColor Red
     }
     $name = $(if ($upload) { Split-Path $upload -Leaf } else { 'AC-FINDINGS zip file' })
-    Write-Banner @('SEND THIS ONE FILE: the AC-FINDINGS zip', "    $name", 'It is on your Desktop and is highlighted in the window that just opened.', 'Drag it into the ow-submissions channel. Send ONLY this file.', 'Do NOT send the AC-FINDINGS folder, a screenshot, or any other file.', 'Do not open, change or rename it. Keep recording.') 'Green'
+    Write-Banner @('SEND THIS ONE FILE: the AC-FINDINGS zip', "    $name", ('It is {0} and is highlighted in the window that just opened.' -f (Get-AcPlace)), 'Drag it into the ow-submissions channel. Send ONLY this file.', 'Do NOT send the AC-FINDINGS folder, a screenshot, or any other file.', 'Do not open, change or rename it. Keep recording.') 'Green'
     Read-Host "When the zip file is uploaded, press Enter to CONTINUE"
     $videos = $(if ($tier -eq '3') { 'BOTH recordings (screen AND phone)' } else { 'your recording' })
     Write-Banner @('STEP 1: stop recording.', "STEP 2: upload $videos to YouTube and set it to UNLISTED.", 'STEP 3: post the YouTube link(s) in the ow-submissions channel.', 'You are finished when the AC-FINDINGS zip file AND the link(s) are in ow-submissions.') 'Green'
@@ -17622,8 +18036,8 @@ finally {
         if (-not $global:NormalFinish -and -not $global:PackageSealed) {
             $stopZip = New-UploadZip
             try { Start-Process "explorer.exe" -ArgumentList ('/select,"{0}"' -f $stopZip) } catch {}
-            Write-Banner @('THIS RUN STOPPED. SEND THIS ONE FILE: the AC-FINDINGS zip', ("    " + (Split-Path $stopZip -Leaf)), 'It is on your Desktop and is highlighted in the window that just opened.', 'Send ONLY this file to staff. Do NOT send the AC-FINDINGS folder or anything else.') 'Red'
+            Write-Banner @('THIS RUN STOPPED. SEND THIS ONE FILE: the AC-FINDINGS zip', ("    " + (Split-Path $stopZip -Leaf)), ('It is {0} and is highlighted in the window that just opened.' -f (Get-AcPlace)), 'Send ONLY this file to staff. Do NOT send the AC-FINDINGS folder or anything else.') 'Red'
         }
-    } catch { Write-Host ("The zip file could not be made: {0}. Right-click the AC-FINDINGS folder on your Desktop, choose Send to, then Compressed (zipped) folder, and send that zip file." -f $_.Exception.Message) -ForegroundColor Red }
+    } catch { Write-Host ("The zip file could not be made: {0}. Right-click the AC-FINDINGS folder {1}, choose Send to, then Compressed (zipped) folder, and send that zip file." -f $_.Exception.Message, (Get-AcPlace)) -ForegroundColor Red }
     Restore-PlayerWindow
 }
