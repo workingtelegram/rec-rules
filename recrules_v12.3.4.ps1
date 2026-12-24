@@ -815,6 +815,8 @@ function Get-LookalikeOf([string]$name) {
 # programs also use, so they are reported only when the file has no verified identity.
 $global:ToolStrongRx = '(?i)^(synapse ?[xz]?|opiumware|dx9ware( ?v2)?|matrix ?hub|vega ?x|krnl(ss)?|fluxus|solara|jjsploit|wearedevs.*|scriptware|script-ware|sirhurt|macsploit|cheat ?engine.*|cheatengine.*|processhacker|systeminformer|x64dbg|x32dbg|x96dbg|ida|ida64|ollydbg|reclass(\.net)?(64)?|extreme ?injector.*|xenos(64)?|kdmapper|dllinject.*|dnspy.*|httpdebugger.*|fiddler.*|wireshark)$'
 $global:ToolWeakRx   = '(?i)^(wave|delta|codex|comet|celery|electron|hydrogen|evon|oxygen ?u|arceus ?x?|xeno|zorara|velocity|seliware|volcano|cryptic|nezur|potassium|swift|awp|colou?rbot|matcha|volt|lucid|lynx|real|madium|isaeva|athena|serotonin|severe|lumen|madius|axis|photon|executor|injector|loader|spoofer|aimbot|triggerbot)$'
+# The part of the strong list that is a debugger or network viewer: developers use these too, so an old record of one is not held against a player.
+$global:DevToolRx    = '(?i)^(processhacker|systeminformer|x64dbg|x32dbg|x96dbg|ida|ida64|ollydbg|dnspy.*|httpdebugger.*|fiddler.*|wireshark)$'
 $global:ToolCmdRx    = '(?i)(aimbot|triggerbot|wallhack|kdmapper|\bxenos\b|extreme ?injector|cheat ?engine|\bkrnl\b|\bsolara\b|\bfluxus\b|synapse ?[xz]|opiumware|dx9ware|matrix ?hub|\bvega ?x\b|colou?r ?bot|jjsploit|scriptware|sirhurt|macsploit)'
 $global:MacroRx      = '(?i)^(autohotkey.*|ahk.*|tinytask|jitbit.*|macro ?recorder|pulover.*|((op|gs|max|speed|fast|free|super|forge|murgee) ?)?auto[ \-]?clicker.*|mini ?mouse ?macro.*|macro ?gamer|lghub.*|ghub.*|rzsynapse|razer ?synapse.*|icue|steelseries.*|x-?mouse.*|xmbc|bloody.*|a4tech.*|ucore|rewasd.*|joytokey|interception.*|kmbox.*|makcu.*)$'
 $global:RemoteRx     = '(?i)^(anydesk.*|teamviewer.*|tv_w32|tv_x64|rustdesk.*|parsec.*|remoting_host|ultraviewer.*|ammyy.*|supremo.*|splashtop.*|logmein.*|screenconnect.*|radmin.*|winvnc|tvnserver|tightvnc|ultravnc|vncserver|nomachine|nxserver|moonlight|sunshine|tailscaled?|tailscale-ipn|zerotier.*|ngrok|cloudflared|playit.*|frpc|wireguard|openvpn.*|hamachi.*|synergy.*|barrier.*|inputdirector.*|sharemouse|mousewithoutborders|deskflow.*)$'
@@ -1438,6 +1440,31 @@ public static class RecForensic
     [DllImport("kernel32.dll", SetLastError = true)] static extern UIntPtr VirtualQueryEx(IntPtr h, IntPtr addr, out MBI64 mbi, UIntPtr len);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDevice(string dev, StringBuilder buf, uint max);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct TRUST_FILE { public uint cb; [MarshalAs(UnmanagedType.LPWStr)] public string path; public IntPtr hFile; public IntPtr subject; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TRUST_DATA { public uint cb; public IntPtr policy; public IntPtr sip; public uint ui; public uint revocation; public uint choice; public IntPtr file; public uint action; public IntPtr state; public IntPtr url; public uint flags; public uint context; public IntPtr settings; }
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode)] static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref TRUST_DATA data);
+
+    // What Windows says about the signature inside a file, with withdrawn certificates looked up on the internet: 0 = good, 0x800B010C = withdrawn.
+    // A signature made before the maker's certificate was withdrawn stays good, which the plain certificate check cannot tell.
+    public static int TrustCode(string path)
+    {
+        TRUST_FILE f = new TRUST_FILE(); f.cb = (uint)Marshal.SizeOf(typeof(TRUST_FILE)); f.path = path;
+        IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TRUST_FILE)));
+        try
+        {
+            Marshal.StructureToPtr(f, p, false);
+            TRUST_DATA d = new TRUST_DATA(); d.cb = (uint)Marshal.SizeOf(typeof(TRUST_DATA));
+            d.ui = 2; d.revocation = 1; d.choice = 1; d.file = p; d.action = 1; d.flags = 0x80;
+            Guid g = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            int r = WinVerifyTrust(new IntPtr(-1), ref g, ref d);
+            d.action = 2; WinVerifyTrust(new IntPtr(-1), ref g, ref d);
+            return r;
+        }
+        finally { Marshal.DestroyStructure(p, typeof(TRUST_FILE)); Marshal.FreeHGlobal(p); }
+    }
+
     delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -1581,7 +1608,8 @@ public static class RecForensic
     }
 
     // ------------------------------------------------------------------
-    // Returns "OK|privRwx|privRwxMB|mzPrivate|mzAddresses|imageState|diskCompare" or "BLOCKED|code".
+    // Returns "OK|privRwx|privRwxMB|mzPrivate|mzAddresses|imageState|diskCompare|mzRunnable|mzRunnableAddresses" or "BLOCKED|code".
+    //   mzRunnable : those of them that hold code Windows would run. The others are program files kept as plain data (installers and .NET programs do that).
     //   mzPrivate  : private (not file-backed) regions that START with a full PE header
     //   imageState : IMAGE / NOT_IMAGE(type) / UNKNOWN  (is the main program image file-backed?)
     //   diskCompare: MATCH / MISMATCH(...) / NA        (PE timestamp + size in memory vs the file on disk)
@@ -1642,8 +1670,8 @@ public static class RecForensic
                 else { imageState = imageState + ",no PE header at image base"; }
             }
 
-            long addr = 0; int rwx = 0; long rwxBytes = 0; int mz = 0;
-            List<string> mzAddr = new List<string>();
+            long addr = 0; int rwx = 0; long rwxBytes = 0; int mz = 0; int mzRun = 0; long mzBase = 0; bool mzRunSeen = false;
+            List<string> mzAddr = new List<string>(); List<string> mzRunAddr = new List<string>();
             MBI64 mbi;
             byte[] page = new byte[0x1000];
             while (addr < 0x7FFFFFFEFFFFL)
@@ -1658,16 +1686,22 @@ public static class RecForensic
                         IntPtr rd2;
                         if (ReadProcessMemory(h, mbi.BaseAddress, page, (IntPtr)page.Length, out rd2) && LooksLikePe(page, (int)rd2.ToInt64()))
                         {
-                            mz++;
+                            mz++; mzBase = mbi.AllocationBase.ToInt64(); mzRunSeen = false;
                             if (mzAddr.Count < 4) mzAddr.Add("0x" + mbi.BaseAddress.ToInt64().ToString("X"));
                         }
+                    }
+                    uint pb = mbi.Protect & 0xFF;
+                    if (mzBase != 0 && !mzRunSeen && mbi.AllocationBase.ToInt64() == mzBase && (pb == 0x10 || pb == 0x20 || pb == 0x40 || pb == 0x80))
+                    {
+                        mzRunSeen = true; mzRun++;
+                        if (mzRunAddr.Count < 4) mzRunAddr.Add("0x" + mzBase.ToString("X"));
                     }
                 }
                 long next = addr + size;
                 if (next <= addr) break;
                 addr = next;
             }
-            return "OK|" + rwx + "|" + Math.Round(rwxBytes / 1048576.0, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + mz + "|" + string.Join(",", mzAddr.ToArray()) + "|" + imageState + "|" + diskCmp;
+            return "OK|" + rwx + "|" + Math.Round(rwxBytes / 1048576.0, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + mz + "|" + string.Join(",", mzAddr.ToArray()) + "|" + imageState + "|" + diskCmp + "|" + mzRun + "|" + string.Join(",", mzRunAddr.ToArray());
         }
         catch (Exception ex) { return "ERR|" + ex.Message; }
         finally { CloseHandle(h); }
@@ -2046,6 +2080,16 @@ public static class RecMem
         return res.ToArray();
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    // True while Windows still knows this process number (also when it refuses to open it), false when there is no such program any more.
+    public static bool ProcessExists(int pid)
+    {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() != 87;
+        try { uint code; return !GetExitCodeProcess(h, out code) || code == 259; }
+        finally { CloseHandle(h); }
+    }
+
     // Last-write time of HKEY_LOCAL_MACHINE\<subKey> as local "yyyy-MM-dd HH:mm:ss", or "ERR|reason".
     public static string KeyLastWrite(string subKey)
     {
@@ -2148,6 +2192,15 @@ public static class RecIntegrity
         return o.ToArray();
     }
 
+    // The same lines, always taken from the memory map: the ordinary list leaves out most files of a 32-bit program.
+    public static string[] MappedFiles(int pid)
+    {
+        var o = new List<string>(); string err; IntPtr h = Open(pid, out err);
+        if (h == IntPtr.Zero) { o.Add("ERR|" + err); return o.ToArray(); }
+        try { Images(h, o); } catch (Exception ex) { o.Clear(); o.Add("ERR|" + ex.Message); } finally { CloseHandle(h); }
+        return o.ToArray();
+    }
+
     static void Images(IntPtr h, List<string> o)
     {
         var map = new List<string[]>();
@@ -2196,12 +2249,12 @@ public static class RecIntegrity
                 if (mbi.State == MEM_COMMIT && IsExec(mbi.Protect))
                 {
                     bool rwx = IsRwx(mbi.Protect);
-                    if (mbi.Type == MEM_IMAGE) { if (rwx) { rwxImg++; if (wRows++ < 40) o.Add("W|" + b.ToString("x") + "|" + sz + "|" + mbi.Protect.ToString("x") + "|IMAGE"); } }
+                    if (mbi.Type == MEM_IMAGE) { if (rwx) { rwxImg++; if (wRows++ < 1000) o.Add("W|" + b.ToString("x") + "|" + sz + "|" + mbi.Protect.ToString("x") + "|IMAGE"); } }
                     else
                     {
                         bool isMz = false; byte[] hd = Read(h, b, 2); if (hd == null || hd.Length < 2) unreadable++; if (hd != null && hd.Length == 2 && hd[0] == 0x4D && hd[1] == 0x5A) isMz = true;
                         if (mbi.Type == MEM_PRIVATE) { execPriv++; if (rwx) rwxPriv++; if (isMz) mz++; } else { execMap++; if (rwx) rwxMap++; }
-                        if (xRows++ < 200) o.Add("X|" + b.ToString("x") + "|" + sz + "|" + mbi.Protect.ToString("x") + "|" + TypeName(mbi.Type) + "|" + (isMz ? "MZ" : "-"));
+                        if (xRows++ < 3000 || isMz) o.Add("X|" + b.ToString("x") + "|" + sz + "|" + mbi.Protect.ToString("x") + "|" + TypeName(mbi.Type) + "|" + (isMz ? "MZ" : "-"));
                     }
                 }
                 long next = b + sz; if (next <= addr) break; addr = next;
@@ -2505,24 +2558,47 @@ function FTl([string]$src, [string]$msg, $when = $null) { FAdd 'TL' $src $msg ''
 
 $global:FUserRx = '(?i)(^[a-z]:\\users\\[^\\]+\\(downloads|desktop|documents|appdata\\local\\temp|appdata\\roaming|onedrive[^\\]*)\\|^[a-z]:\\users\\public\\|\\temp\\|\\\$recycle\.bin\\)'
 $global:FSigCache = @{}
+$global:FPsNames = @('PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider')
+$global:FWinDir = [Environment]::GetFolderPath('Windows'); if (-not $global:FWinDir) { $global:FWinDir = 'C:\Windows' }
+$global:FPfDir = [Environment]::GetFolderPath('ProgramFiles'); if (-not $global:FPfDir) { $global:FPfDir = 'C:\Program Files' }
+$global:FPf86Dir = [Environment]::GetFolderPath('ProgramFilesX86'); if (-not $global:FPf86Dir) { $global:FPf86Dir = 'C:\Program Files (x86)' }
 $global:FKnownGuids = @{
-    '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}' = 'C:\Windows\System32'
-    '{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}' = 'C:\Windows\SysWOW64'
-    '{6D809377-6AF0-444B-8957-A3773F02200E}' = 'C:\Program Files'
-    '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = 'C:\Program Files (x86)'
-    '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = 'C:\Windows'
+    '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}' = "$global:FWinDir\System32"
+    '{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}' = "$global:FWinDir\SysWOW64"
+    '{6D809377-6AF0-444B-8957-A3773F02200E}' = $global:FPfDir
+    '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = $global:FPf86Dir
+    '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = $global:FWinDir
 }
-# Subset of well-known vulnerable / abused kernel drivers (names without .sys). Several are also used by
-# legitimate tools (for example RTCore64 by MSI Afterburner, WinRing0 by hardware monitors, cpuz by CPU-Z),
-# so a hit is a fact for staff to weigh, not a verdict. Staff can extend the list.
-$global:FVulnDrivers = @('iqvw64e','iqvw64','capcom','gdrv','gdrv2','rtcore64','rtcore32','dbutil_2_3','dbutildrv2','asmmap','asmmap64','asmio64','asio64','asrdrv10','asrdrv101','asrdrv102','atillk64','atszio','cpuz141','cpuz_x64','ene','enetechio','glckio2','gmerdrv','hw','inpoutx64','kprocesshacker','kevp64','lha','lmdr','mhyprot','mhyprot2','mhyprot3','msio64','msio32','msrhook','ntiolib_x64','nvoclock','phymem','physmem','procexp152','rwdrv','speedfan','tvicport','viragt64','winio64','winio32','winring0x64','wnbios','wsftprm','zam64','zemana','bsmem','corsairllaccess64','netfilterdrv','dbk64','dbk32','pcileech','physmem64','amifldrv64','bs_def64','eneio64','fidpdrv64','nicm','piddrv','semav6msr64','vmdrv','directio64')
-$global:FVulnDrivers = @($global:FVulnDrivers) + @('winpmem','winpmem_64','winpmem_x64','dumpit')
+# Names of drivers that cheats misuse, and the ones among them that ordinary hardware tools install. Both lists are kept in the main script
+# ($global:AbusedDrivers, $global:ToolDrivers) and handed over when a background job starts.
+$global:FVulnDrivers = @(); $global:FToolDrivers = @()
 $global:FFpgaVendors = @{ '10EE' = 'Xilinx'; '1172' = 'Altera / Intel FPGA' }
 $global:FTestCertRx = '(?i)(WDKTestCert|DO[_ ]NOT[_ ]TRUST|Test ?Cert|Test ?Root|self-?signed|^CN=localhost)'
 
 function FExists([string]$p) { try { return [bool](Test-Path -LiteralPath $p -PathType Leaf -ErrorAction Stop) } catch { return $false } }
 # The player's own Desktop, Documents and Downloads folders, wherever Windows keeps them (OneDrive, another drive). The main script looks them up.
 function FUserFolders { $u = @($global:FCtx.UserFolders | Where-Object { $_ }); if ($u.Count -gt 0) { return $u }; return @("$env:USERPROFILE\Downloads", "$env:USERPROFILE\Desktop", "$env:USERPROFILE\Documents") }
+# Called once when a background job starts: takes over the main script's name lists and adds the player's moved folders (OneDrive, another drive) to the user-folder pattern.
+function FInit {
+    if ($global:FCtx.ToolStrongRx) { $global:ToolStrongRx = [string]$global:FCtx.ToolStrongRx }
+    if ($global:FCtx.DevToolRx) { $global:DevToolRx = [string]$global:FCtx.DevToolRx }
+    if ($global:FCtx.MacroRx) { $global:MacroRx = [string]$global:FCtx.MacroRx }
+    $global:FVulnDrivers = @(@($global:FCtx.AbusedDrivers) + @($global:FCtx.ExtraVuln) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
+    $global:FToolDrivers = @($global:FCtx.ToolDrivers | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
+    $own = @(FUserFolders | ForEach-Object { '^' + [regex]::Escape(([string]$_).TrimEnd('\')) + '\\' })
+    if ($own.Count -gt 0) { $global:FUserRx = '(?i)(?:' + ($global:FUserRx -replace '^\(\?i\)', '') + '|' + ($own -join '|') + ')' }
+}
+# What a program name says: 'cheat' (the name of a cheat, injector or game-memory tool), 'dev' (a debugger or network viewer that developers use too) or ''.
+function FToolName([string]$base) {
+    if (-not $base -or -not (Test-ToolName $base)) { return '' }
+    if ($global:DevToolRx -and ($base -match $global:DevToolRx -or (Get-NameCore $base) -match $global:DevToolRx)) { return 'dev' }
+    return 'cheat'
+}
+# The root folders of the disks that are connected now ("C:\", "D:\", ...). $kinds: Fixed, Removable.
+function FDriveRoots([string[]]$kinds) {
+    try { return @([System.IO.DriveInfo]::GetDrives() | Where-Object { [string]$_.DriveType -in $kinds -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName }) } catch { return @("$env:SystemDrive\") }
+}
+function FDeepScan([int]$procId, [string]$path) { try { return [string][RecForensic]::DeepScan($procId, $path) } catch { return "ERR|$($_.Exception.Message)" } }
 function FLeaf([string]$p) { if (-not $p) { return '' }; return (($p -split '[\\/]')[-1]) }
 function FBase([string]$p) { $l = FLeaf $p; if ($l -match '^(.*)\.[^.]*$') { return $matches[1] }; return $l }
 
@@ -2533,6 +2609,8 @@ function FYieldToRoblox([int]$PollSeconds = 5) {
     $now = [DateTime]::UtcNow
     if ($global:FYieldChecked -and ($now - $global:FYieldChecked).TotalSeconds -lt 2) { return }
     $sy = $global:FCtx.Sync
+    # the match is over and the player is waiting for the result, so what is left no longer runs at low priority
+    if ($sy -and $sy.Stop) { try { [System.Threading.Thread]::CurrentThread.Priority = 'Normal' } catch {} }
     if ($sy -and -not $sy.Stop -and -not $sy.Hard -and (FRobloxIsOpen)) {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         [void](FWaitForRobloxIdle $PollSeconds)
@@ -2543,32 +2621,68 @@ function FYieldToRoblox([int]$PollSeconds = 5) {
 function FBudgetUsed([datetime]$since, [double]$heldAtStart) { return (((Get-Date) - $since).TotalSeconds - ([double]$global:FHeldSeconds - $heldAtStart)) }
 # a check that stopped at its time limit did not look at everything
 function FPartial([string]$msg) { FNote $msg; FAdd 'COVER' '' ('time limit reached: ' + $msg) }
-function FSig([string]$path) {
-    $empty = [PSCustomObject]@{ Status = 'Missing'; Cn = $null; Self = $false; Thumb = $null; Subject = $null }
-    if (-not $path) { return $empty }
-    $k = $path.ToLower()
-    if ($global:FSigCache.ContainsKey($k)) { return $global:FSigCache[$k] }
-    FYieldToRoblox
-    $r = $empty
-    try {
-        if (FExists $path) {
-            $s = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
-            $cn = $null; $self = $false; $th = $null; $sub = $null
-            if ($s.SignerCertificate) {
-                $sub = [string]$s.SignerCertificate.Subject; $th = [string]$s.SignerCertificate.Thumbprint
-                if ($sub -match 'CN="?([^",]+)') { $cn = $matches[1].Trim() }
-                if ($s.SignerCertificate.Subject -eq $s.SignerCertificate.Issuer) { $self = $true }
+# something Windows always answers could not be read: the check did not look, so it must not count as "nothing found". $what starts with one plain word.
+function FGap([string]$what, [string]$why) { FNote "$what could not be read: $why"; FAdd 'COVER' '' ("{0} failed: {1}" -f $what, $why) }
+# a signature that is really missing or wrong (a file that is gone or cannot be opened says nothing about its signature)
+function FBad($s) { return [bool]($s -and [string]$s.Status -notin @('Valid', 'Missing', 'Unreadable')) }
+# files that are kept in the cloud only (OneDrive): reading one would download it
+function FCloudOnly($f) { try { return (([int]$f.Attributes -band 0x441000) -ne 0) } catch { return $false } }
+# the named values of an event record. The message text is in the language of Windows; these names are the same everywhere.
+function FEventData($e) {
+    $h = @{}
+    try { foreach ($n in @(([xml]$e.ToXml()).Event.EventData.Data)) { if ($n.Name) { $h[[string]$n.Name] = [string]$n.'#text' } } } catch {}
+    return $h
+}
+# Programs from the Microsoft Store carry no signature of their own, because Windows checks the package as a whole. Returns the maker of the package, and
+# only for packages that came from the Store or with Windows; anything else in such a folder counts as unsigned.
+function FPackageMaker([string]$p) {
+    if ($p -notmatch '(?i)\\(WindowsApps|SystemApps)\\') { return $null }
+    if ($null -eq $global:FPkgRoots) {
+        $global:FPkgRoots = @{}; $global:FPkgFamilies = @{}
+        try {
+            foreach ($a in @(Get-AppxPackage -ErrorAction Stop)) {
+                if (-not $a.InstallLocation -or [string]$a.SignatureKind -notin @('Store', 'System')) { continue }
+                $global:FPkgRoots[([string]$a.InstallLocation).TrimEnd('\').ToLower()] = [string]$a.Publisher
+                $global:FPkgFamilies[([string]$a.PackageFamilyName).ToLower()] = [string]$a.Publisher
             }
-            $r = [PSCustomObject]@{ Status = [string]$s.Status; Cn = $cn; Self = $self; Thumb = $th; Subject = $sub }
+        } catch {}
+    }
+    $d = $p.ToLower(); while ($d.Contains('\')) { $d = $d.Substring(0, $d.LastIndexOf('\')); if ($global:FPkgRoots.ContainsKey($d)) { return $global:FPkgRoots[$d] } }
+    if (-not $p.StartsWith($global:FPfDir + '\WindowsApps\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    # an app that was updated while it ran still runs from the folder of its older version
+    if ($p.Substring($global:FPfDir.Length + 13) -match '(?i)^([^\\_]+)_[\d.]+_[^\\_]*_[^\\_]*_([a-z0-9]+)\\') { $fam = ($matches[1] + '_' + $matches[2]).ToLower(); if ($global:FPkgFamilies.ContainsKey($fam)) { return $global:FPkgFamilies[$fam] } }
+    if ($global:FPkgRoots.Count -eq 0) { return 'CN=Store package (maker not read)' }   # no list: only Windows itself can write in this folder
+    return $null
+}
+function FSig([string]$path) {
+    $mk = { param($st, $cn, $self, $th, $sub, $pkg) [PSCustomObject]@{ Status = $st; Cn = $cn; Self = [bool]$self; Thumb = $th; Subject = $sub; Pkg = [bool]$pkg } }
+    if (-not $path) { return (& $mk 'Missing') }
+    $i = $null
+    try { if (-not (Test-Path -LiteralPath $path -PathType Leaf -ErrorAction Stop)) { return (& $mk 'Missing') }; $i = Get-Item -LiteralPath $path -Force -ErrorAction Stop } catch { return (& $mk 'Unreadable') }
+    if (FCloudOnly $i) { return (& $mk 'Unreadable') }
+    # an answer is kept for this exact version of the file and shared between the background jobs
+    $cache = $global:FSigCache; if ($global:FCtx -and $global:FCtx.SigCache) { $cache = $global:FCtx.SigCache }
+    $k = '{0}|{1}|{2}' -f $path.ToLower(), $i.Length, $i.LastWriteTimeUtc.Ticks
+    if ($cache.ContainsKey($k)) { return $cache[$k] }
+    FYieldToRoblox
+    try {
+        $s = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+        $cn = $null; $self = $false; $th = $null; $sub = $null; $st = [string]$s.Status; $pkg = $false
+        if ($s.SignerCertificate) {
+            $sub = [string]$s.SignerCertificate.Subject; $th = [string]$s.SignerCertificate.Thumbprint; $cn = Get-CertName $sub
+            $self = ($s.SignerCertificate.Subject -eq $s.SignerCertificate.Issuer)
+        } elseif ($st -eq 'NotSigned') {
+            $by = FPackageMaker $path; if ($by) { $st = 'Valid'; $sub = $by; $cn = Get-CertName $by; $pkg = $true }
         }
-    } catch { $r = [PSCustomObject]@{ Status = 'Unreadable'; Cn = $null; Self = $false; Thumb = $null; Subject = $null } }
-    $global:FSigCache[$k] = $r
+        $r = & $mk $st $cn $self $th $sub $pkg
+    } catch { return (& $mk 'Unreadable') }
+    $cache[$k] = $r
     return $r
 }
 
 function FSha([string]$p) {
     FYieldToRoblox
-    try { $i = Get-Item -LiteralPath $p -ErrorAction Stop; if ($i.Length -gt 200MB) { return 'file larger than 200 MB, not hashed' }; return (Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash } catch { return 'not readable' }
+    try { $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop; if (FCloudOnly $i) { return 'kept in the cloud only, not hashed' }; if ($i.Length -gt 200MB) { return 'file larger than 200 MB, not hashed' }; return (Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash } catch { return 'not readable' }
 }
 
 function FRot13([string]$s) {
@@ -2617,12 +2731,12 @@ function FReadBam($map) {
     $root = 'HKLM:\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings'
     if (-not (Test-Path $root)) { $root = 'HKLM:\SYSTEM\CurrentControlSet\Services\bam\UserSettings' }
     if (-not (Test-Path $root)) { return $out }
-    foreach ($k in @(Get-ChildItem $root -ErrorAction SilentlyContinue)) {
+    foreach ($k in @(Get-ChildItem $root -ErrorAction Stop)) {
         $sid = ($k.Name -split '\\')[-1]
-        $props = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
+        $props = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
         if (-not $props) { continue }
         foreach ($p in $props.PSObject.Properties) {
-            if ($p.Name -like 'PS*' -or $p.Name -in @('Version', 'SequenceNumber')) { continue }
+            if ($p.Name -in $global:FPsNames -or $p.Name -in @('Version', 'SequenceNumber')) { continue }
             $b = $p.Value
             if ($b -isnot [byte[]] -or $b.Length -lt 8) { continue }
             $out += [PSCustomObject]@{ Source = 'BAM'; Path = (FDosPath $p.Name $map); Time = (FFileTime $b 0); Detail = "user $sid" }
@@ -2635,16 +2749,17 @@ function FReadUserAssist {
     $out = @()
     $base = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist'
     if (-not (Test-Path $base)) { return $out }
-    foreach ($g in @(Get-ChildItem $base -ErrorAction SilentlyContinue)) {
+    foreach ($g in @(Get-ChildItem $base -ErrorAction Stop)) {
         $ck = $g.PSPath + '\Count'
-        if (-not (Test-Path $ck)) { continue }
-        $props = Get-ItemProperty -Path $ck -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $ck)) { continue }
+        $props = Get-ItemProperty -LiteralPath $ck -ErrorAction SilentlyContinue
         if (-not $props) { continue }
         foreach ($p in $props.PSObject.Properties) {
-            if ($p.Name -like 'PS*') { continue }
+            if ($p.Name -in $global:FPsNames) { continue }
             $b = $p.Value
             if ($b -isnot [byte[]] -or $b.Length -lt 68) { continue }
             $name = FRot13 $p.Name
+            if ($name -like 'UEME_*') { continue }   # Windows' own counters, not programs
             $runs = [BitConverter]::ToUInt32($b, 4)
             $out += [PSCustomObject]@{ Source = 'UserAssist'; Path = (FUaPath $name); Time = (FFileTime $b 60); Detail = "run count $runs" }
         }
@@ -2674,21 +2789,18 @@ function FParseShim([byte[]]$b) {
     return $out
 }
 function FReadShim {
-    try { $b = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache' -Name AppCompatCache -ErrorAction Stop).AppCompatCache } catch { return @() }
-    return (FParseShim $b)
+    $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache' -ErrorAction Stop
+    return (FParseShim ([byte[]]$key.GetValue('AppCompatCache', $null)))
 }
 
 function FReadMui {
     $out = @()
     $k = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache'
     if (-not (Test-Path $k)) { return $out }
-    $props = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
+    $props = Get-ItemProperty -LiteralPath $k -ErrorAction Stop
     if (-not $props) { return $out }
     foreach ($p in $props.PSObject.Properties) {
-        if ($p.Name -like 'PS*') { continue }
-        if ($p.Name -match '^(.*)\.(FriendlyAppName|ApplicationCompany)$' -and $matches[1] -match '^[A-Za-z]:\\') {
-            if ($matches[2] -eq 'FriendlyAppName') { $out += [PSCustomObject]@{ Source = 'MUICache'; Path = $matches[1]; Time = $null; Detail = "display name '$($p.Value)'" } }
-        }
+        if ($p.Name -match '^([A-Za-z]:\\.*)\.FriendlyAppName$') { $out += [PSCustomObject]@{ Source = 'MUICache'; Path = $matches[1]; Time = $null; Detail = "display name '$($p.Value)'" } }
     }
     return $out
 }
@@ -2725,58 +2837,59 @@ function FReadJumpLists {
 
 # ---------- analysis of the combined execution history ----------
 function FIsInstallerNoise([string]$p) {
-    return ($p -match '(?i)\\(Installer|Package Cache|WinSxS|WindowsApps|SoftwareDistribution|\$Recycle\.Bin)\\' -or (FLeaf $p) -match '(?i)^(setup|install|uninst|unins\d+|update|updater|maintenancetool|vc_redist|dxsetup|~|.*\.tmp$)' -or $p -match '(?i)\\Temp\\.*(_isdel|\.tmp|~nsu|\\nsx|\\is-)')
+    if ($p -match '(?i)\\Temp\\(.*\\)?Roblox(Player|Studio)(Installer|Launcher)[^\\]*\.exe$') { return $true }   # Roblox and this script both start it from there and remove it afterwards
+    return ($p -match '(?i)\\(Installer|Package Cache|WinSxS|WindowsApps|SoftwareDistribution|\$Recycle\.Bin)\\' -or (FBase $p) -match '(?i)^(setup|install|installer|uninst|uninstall|unins\d+|update|updater|maintenancetool|vc_?redist([._].*)?|dxsetup|~.*)$' -or $p -match '(?i)\.tmp$' -or $p -match '(?i)\\Temp\\.*(_isdel|\.tmp|~nsu|\\nsx|\\is-)')
 }
 
 function FAnalyzeExec($recs, $lookbackDays) {
     $now = Get-Date
     $cut = $now.AddDays(-$lookbackDays)
-    $strong = $global:FCtx.ToolStrongRx; $weak = $global:FCtx.ToolWeakRx
+    $weak = $global:FCtx.ToolWeakRx
     $groups = @{}
     foreach ($r in @($recs)) {
         if (-not $r.Path) { continue }
         $k = $r.Path.ToLower()
-        if (-not $groups.ContainsKey($k)) { $groups[$k] = [PSCustomObject]@{ Path = $r.Path; Sources = @(); Latest = $null; Details = @() } }
+        if (-not $groups.ContainsKey($k)) { $groups[$k] = [PSCustomObject]@{ Path = $r.Path; Sources = @(); Latest = $null; Ran = $false; Details = @() } }
         $g = $groups[$k]
         if ($g.Sources -notcontains $r.Source) { $g.Sources += $r.Source }
-        if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time }
+        # only BAM and UserAssist are written when a program runs. The times in the other lists belong to the file or to the list, not to a run.
+        if ($r.Source -in @('BAM', 'UserAssist')) { $g.Ran = $true; if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time } }
         if ($r.Detail -and $g.Details.Count -lt 3) { $g.Details += $r.Detail }
     }
-    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $sigChecks = 0; $hashes = 0
+    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $sigChecks = 0; $hashes = 0
     foreach ($g in $groups.Values) {
         $p = $g.Path; $base = FBase $p
-        $exists = FExists $p
+        $away = ($p -match '^\\Device\\HarddiskVolume\d+\\')      # a drive that has no letter now, for example a USB stick that was pulled out
+        $exists = $false; if (-not $away -and $p -notlike '\\*') { $exists = FExists $p }
         $isUser = ($p -match $global:FUserRx)
         $recent = ($g.Latest -and $g.Latest -ge $cut)
-        $ranSource = (@($g.Sources) -contains 'BAM' -or @($g.Sources) -contains 'UserAssist')
         $when = $g.Latest
         $src = ($g.Sources -join ', ')
-        $tm = ''
-        if ($base -match $strong) { $tm = 'strong' } elseif ($base -match $weak -and ($isUser -or -not $exists)) { $tm = 'weak' }
+        $tm = FToolName $base
+        if (-not $tm -and $base -match $weak -and ($isUser -or -not $exists)) { $tm = 'weak' }
         $sig = $null
         if ($exists -and ($isUser -or $tm) -and $sigChecks -lt 150 -and $p -match '(?i)\.(exe|dll|sys|scr)$') { $sig = FSig $p; $sigChecks++ }
         $sigTxt = if ($sig) { $sig.Status } elseif ($exists) { 'not checked' } else { 'n/a (file missing)' }
-        $rows += [PSCustomObject]@{ Path = $p; Sources = $src; LatestTime = $when; ExistsNow = $exists; UserFolder = $isUser; Signature = $sigTxt; Detail = ($g.Details -join '; ') }
-        $facts = "{0} | seen in {1} | {2} | file exists now: {3}" -f $p, $src, $(if ($when) { 'time ' + $when.ToString('yyyy-MM-dd HH:mm:ss') } else { 'no time recorded' }), $(if ($exists) { 'yes' } else { 'no' })
-        if ($tm -eq 'strong') { FCheck 'Software' 'Execution history names a program on the cheat/injector/debugger tool-name list' $facts $when }
-        elseif ($tm -eq 'weak') { FCheck 'Software' 'Execution history names a program matching a common cheat-tool word (file is missing or in a user folder)' $facts $when }
-        if ($ranSource -and -not $exists -and $isUser -and -not (FIsInstallerNoise $p) -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $gone += [PSCustomObject]@{ Time = $when; Text = $facts } }
-        if ($exists -and $isUser -and $recent -and $p -match '(?i)\.(exe|scr)$' -and -not (FIsInstallerNoise $p)) {
+        $rows += [PSCustomObject]@{ Path = $p; Sources = $src; LatestRun = $when; ExistsNow = $exists; UserFolder = $isUser; Signature = $sigTxt; Detail = ($g.Details -join '; ') }
+        $facts = "{0} | seen in {1} | {2} | file exists now: {3}" -f $p, $src, $(if ($when) { 'last run ' + $when.ToString('yyyy-MM-dd HH:mm:ss') } elseif ($g.Ran) { 'it ran, but no time is recorded' } else { 'these lists do not prove that it ran' }), $(if ($exists) { 'yes' } elseif ($away) { 'its drive is not connected' } else { 'no' })
+        if ($tm -eq 'cheat') { FCheck 'Software' $(if ($g.Ran) { 'Execution history names a program on the cheat/injector/debugger tool-name list' } else { 'A list kept by Windows names a file on the cheat/injector/debugger tool-name list (the list does not prove that it ran)' }) $facts $when }
+        elseif ($tm -eq 'dev') { if (-not $g.Ran -or $recent -or -not $when) { FCheck 'Software' 'Execution history names a debugger or network viewer (developers use these too)' $facts $when } }
+        elseif ($tm -eq 'weak') { FCheck 'Software' 'Execution history names a program with an ordinary word as its name that some cheat programs also use (weak match; its file is missing or in a user folder)' $facts $when }
+        if ($g.Ran -and $away -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $lost += [PSCustomObject]@{ Time = $when; Text = $facts } }
+        if ($g.Ran -and -not $exists -and -not $away -and $isUser -and -not (FIsInstallerNoise $p) -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $gone += [PSCustomObject]@{ Time = $when; Text = $facts } }
+        if ($g.Ran -and $exists -and $isUser -and $recent -and $p -match '(?i)\.(exe|scr)$' -and -not (FIsInstallerNoise $p)) {
             $userRecent += [PSCustomObject]@{ Time = $when; Text = $facts + ' | signature: ' + $sigTxt }
-            if ($sig -and ($sig.Status -ne 'Valid' -or $sig.Self)) { $unsigned += [PSCustomObject]@{ Time = $when; Path = $p; Sig = $sig; Facts = $facts } }
+            if ((FBad $sig) -or ($sig -and $sig.Self)) { $unsigned += [PSCustomObject]@{ Time = $when; Path = $p; Sig = $sig; Facts = $facts } }
         }
     }
     foreach ($u in @($unsigned | Sort-Object Time -Descending | Select-Object -First 15)) {
         $sha = if ($hashes -lt 15) { $hashes++; FSha $u.Path } else { 'not hashed' }
         FCheck 'Software' 'A program recently run from a user folder has no valid signature' ("{0} | signature {1}{2} | sha256 {3}" -f $u.Facts, $u.Sig.Status, $(if ($u.Sig.Self) { ' (self-signed certificate)' } else { '' }), $sha) $u.Time
     }
-    if ($gone.Count -gt 0) {
-        $top = @($gone | Sort-Object Time -Descending | Select-Object -First 20)
-        FCheck 'Software' 'Programs recorded as run from a user folder no longer exist on disk' ("{0} program(s). Newest: {1}" -f $gone.Count, (($top | ForEach-Object { $_.Text }) -join ' ;; ')) $top[0].Time
-    }
-    if ($userRecent.Count -gt 0) {
-        $top = @($userRecent | Sort-Object Time -Descending | Select-Object -First 20)
-        FAdd 'CHECK' 'Software' 'Programs recently run from Downloads/Desktop/Documents/Temp (execution history)' ("{0} program(s). Newest: {1}" -f $userRecent.Count, (($top | ForEach-Object { $_.Text }) -join ' ;; ')) $top[0].Time
+    foreach ($set in @(@($gone, 'Programs recorded as run from a user folder no longer exist on disk'), @($lost, 'Programs were run from a drive that is not connected now (for example a USB stick)'), @($userRecent, 'Programs recently run from Downloads/Desktop/Documents/Temp (execution history)'))) {
+        $list = @($set[0]); if ($list.Count -eq 0) { continue }
+        $top = @($list | Sort-Object Time -Descending | Select-Object -First 20)
+        FCheck 'Software' $set[1] ("{0} program(s). Newest: {1}" -f $list.Count, (($top | ForEach-Object { $_.Text }) -join ' ;; ')) $top[0].Time
     }
     FAdd 'DATA' '30_execution_history' '' '' $null $rows
     return $rows.Count
@@ -2790,7 +2903,7 @@ function FScanExecHistory {
             if ($s -eq 'FReadBam') { $r = @(FReadBam $map) } else { $r = @(& $s) }
             $all += $r
             FNote ("Execution history source {0}: {1} record(s) read." -f $s.Substring(5), $r.Count)
-        } catch { FNote ("Execution history source {0} failed: {1}" -f $s.Substring(5), $_.Exception.Message) }
+        } catch { FGap ("ExecHistory source {0}" -f $s.Substring(5)) $_.Exception.Message }
     }
     $ss = $global:FCtx.SessionStart
     foreach ($r in @($all | Where-Object { $_.Source -in @('BAM', 'UserAssist') -and $_.Time -and $ss -and $_.Time -ge $ss })) { FTl 'EXEC HISTORY' ("{0} records a run of {1} ({2})" -f $r.Source, $r.Path, $r.Detail) $r.Time }
@@ -2809,47 +2922,52 @@ function FParseDefenderMsg([string]$msg) {
 
 function FScanDefender {
     $mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch {}
+    # without administrator rights Windows answers "N/A: ..." instead of the list
+    if ($mp -and (@($mp.ExclusionPath) + @($mp.ExclusionProcess) + @($mp.ExclusionExtension) | Where-Object { $_ -like 'N/A*' })) { FNote 'Defender exclusions: Windows only shows them to an administrator, so the two lists were not compared.'; $mp = $null }
     $reg = @{}
     foreach ($sub in @('Paths', 'Processes', 'Extensions', 'IpAddresses')) {
         foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows Defender\Exclusions', 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions')) {
             $k = "$root\$sub"
-            if (Test-Path $k) { $pr = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue; if ($pr) { foreach ($p in $pr.PSObject.Properties) { if ($p.Name -notlike 'PS*') { $reg["$sub|$($p.Name)"] = $true } } } }
+            if (Test-Path $k) { $pr = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue; if ($pr) { foreach ($p in $pr.PSObject.Properties) { if ($p.Name -notin $global:FPsNames) { $reg["$sub|$($p.Name)"] = $true } } } }
         }
     }
-    $api = @{}
     if ($mp) {
-        foreach ($x in @($mp.ExclusionPath)) { if ($x) { $api["Paths|$x"] = $true } }
-        foreach ($x in @($mp.ExclusionProcess)) { if ($x) { $api["Processes|$x"] = $true } }
-        foreach ($x in @($mp.ExclusionExtension)) { if ($x) { $api["Extensions|$x"] = $true } }
-    }
-    foreach ($k in $reg.Keys) {
-        if (-not $api.ContainsKey($k)) { $pp = $k.Split('|', 2); FCheck 'Windows Defender' 'A Defender exclusion exists in the registry that Get-MpPreference did not list' ("{0}: {1}" -f $pp[0], $pp[1]) }
-    }
-    if ($mp) {
-        foreach ($a in @($mp.ControlledFolderAccessAllowedApplications)) { if ($a) { FCheck 'Windows Defender' 'Controlled Folder Access has an allowed application' ([string]$a) } }
+        $api = @{}
+        foreach ($pair in @(@('Paths', $mp.ExclusionPath), @('Processes', $mp.ExclusionProcess), @('Extensions', $mp.ExclusionExtension), @('IpAddresses', $mp.ExclusionIpAddress))) { foreach ($x in @($pair[1])) { if ($x) { $api[('{0}|{1}' -f $pair[0], ([string]$x).TrimStart('.'))] = $true } } }
+        foreach ($k in $reg.Keys) {
+            $pp = $k.Split('|', 2)
+            if (-not $api.ContainsKey(('{0}|{1}' -f $pp[0], $pp[1].TrimStart('.')))) { FCheck 'Windows Defender' 'A Defender exclusion exists in the registry that Get-MpPreference did not list' ("{0}: {1}" -f $pp[0], $pp[1]) }
+        }
+        foreach ($a in @($mp.ControlledFolderAccessAllowedApplications)) { if ($a -and $a -notlike 'N/A*') { FCheck 'Windows Defender' 'Controlled Folder Access has an allowed application' ([string]$a) } }
         if ($mp.EnableControlledFolderAccess -in 1, 2) { FTl 'DEFENDER' "Controlled Folder Access is on (mode $($mp.EnableControlledFolderAccess))" }
-        foreach ($asr in @($mp.AttackSurfaceReductionRules_Actions)) { }
-    }
-    $since = (Get-Date).AddDays(-30)
-    try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117, 1118, 1119, 1009, 1123, 1124; StartTime = $since } -MaxEvents 80 -ErrorAction Stop)) {
-            $m = FParseDefenderMsg ([string]$e.Message)
-            $d = "{0}; {1}{2}" -f $(if ($m.Name) { $m.Name } else { '(name not parsed)' }), $(if ($m.Path) { $m.Path } else { '(path not parsed)' }), $(if ($m.Severity) { '; severity ' + $m.Severity } else { '' })
-            switch ($e.Id) {
-                1116 { FCheck 'Windows Defender' 'Windows Defender detected a threat (event 1116)' $d $e.TimeCreated }
-                1117 { FCheck 'Windows Defender' 'Windows Defender took action on a threat (event 1117)' $d $e.TimeCreated }
-                1118 { FCheck 'Windows Defender' 'Windows Defender action on a threat is in progress or failed (event 1118/1119)' $d $e.TimeCreated }
-                1119 { FCheck 'Windows Defender' 'Windows Defender action on a threat is in progress or failed (event 1118/1119)' $d $e.TimeCreated }
-                1009 { FCheck 'Windows Defender' 'A quarantined threat was restored (event 1009)' $d $e.TimeCreated }
-                default { FCheck 'Windows Defender' "Controlled Folder Access blocked or audited a program (event $($e.Id))" $d $e.TimeCreated }
-            }
+    } elseif ($reg.Count -gt 0) { FNote ("Defender exclusions: {0} are stored in the registry. Defender did not answer (another antivirus may be in use), so the two lists were not compared." -f $reg.Count) }
+    $since = (Get-Date).AddDays(-30); $threats = @{}; $order = @(); $cfa = @{}
+    $evs = @(); try { $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117, 1118, 1119, 1009, 1123, 1124; StartTime = $since } -MaxEvents 200 -ErrorAction Stop) } catch { if ([string]$_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { FNote ('Defender history could not be read: ' + $_.Exception.Message) } }
+    foreach ($e in @($evs | Sort-Object TimeCreated)) {
+        $d = FEventData $e; $m = FParseDefenderMsg ([string]$e.Message)
+        $n = [string]$d['Threat Name']; if (-not $n) { $n = $m.Name }; $p = [string]$d['Path']; if (-not $p) { $p = $m.Path }; $sev = [string]$d['Severity Name']; if (-not $sev) { $sev = $m.Severity }
+        $p = $p -replace '^(file|containerfile|webfile):_?', ''
+        if ($e.Id -in 1123, 1124) {
+            $k = "$($d['Process Name'])|$p"; if ($cfa.ContainsKey($k)) { continue }; $cfa[$k] = 1
+            if ($cfa.Count -le 15) { FCheck 'Windows Defender' 'Controlled Folder Access kept a program out of a protected folder' ("{0} -> {1} (event {2})" -f $(if ($d['Process Name']) { $d['Process Name'] } else { '(program not named)' }), $p, $e.Id) $e.TimeCreated }
+            continue
         }
-    } catch { }
+        # Defender writes several records about one file (found, acted on, finished). They are one threat.
+        $k = "$n|$p".ToLower()
+        if (-not $threats.ContainsKey($k)) { $threats[$k] = [PSCustomObject]@{ Name = $n; Path = $p; Sev = $sev; Ids = @(); When = $e.TimeCreated }; $order += $k }
+        $threats[$k].Ids += ('{0} at {1}' -f $e.Id, $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'))
+    }
+    $names = @{}
+    foreach ($k in $order) {
+        $t = $threats[$k]; $names[$t.Name.ToLower()] = 1; $ids = $t.Ids -join ', '
+        $title = $(if ($ids -match '1009 at') { 'A quarantined threat was restored (event 1009)' } elseif ($t.Name -match '(?i)^(PUA|PUADl|PUABundler|Adware|App:)') { 'Windows Defender reported an unwanted program (advertising or bundled software, not a virus)' } elseif ($ids -match '1116 at') { 'Windows Defender detected a threat (event 1116)' } elseif ($ids -match '1117 at') { 'Windows Defender took action on a threat (event 1117)' } else { 'Windows Defender action on a threat is in progress or failed (event 1118/1119)' })
+        FCheck 'Windows Defender' $title ("{0}; {1}{2}; records: {3}" -f $(if ($t.Name) { $t.Name } else { '(name not recorded)' }), $(if ($t.Path) { $t.Path } else { '(path not recorded)' }), $(if ($t.Sev) { '; severity ' + $t.Sev } else { '' }), $ids) $t.When
+    }
     try {
         $tnames = @{}
         try { foreach ($th in @(Get-MpThreat -ErrorAction Stop)) { $tnames[[string]$th.ThreatID] = [string]$th.ThreatName } } catch {}
         foreach ($t in @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $since })) {
-            $tn = $tnames[[string]$t.ThreatID]
+            $tn = [string]$tnames[[string]$t.ThreatID]; if ($tn -and $names.ContainsKey($tn.ToLower())) { continue }   # already listed from the event log
             FCheck 'Windows Defender' 'Windows Defender threat-detection history entry' ("{0}{1}; {2}; process {3}" -f $t.ThreatID, $(if ($tn) { " (name: $tn)" } else { '' }), (@($t.Resources) -join ' | '), $t.ProcessName) $t.InitialDetectionTime
         }
     } catch { }
@@ -2871,13 +2989,16 @@ function FPosture {
         $av = @($dg.AvailableSecurityProperties)
         PR 'Kernel DMA protection' $(if ($av -contains 3) { 'available' } else { 'not reported by Windows' }) $(if ($av -contains 3) { 'OK' } else { 'INFO' }) 'Blocks many external DMA attacks'
     } else { PR 'VBS / Memory Integrity / DMA protection' 'state unavailable' 'INFO' 'Device Guard class could not be read' }
-    try { $bl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config' -Name VulnerableDriverBlocklistEnable -ErrorAction Stop).VulnerableDriverBlocklistEnable; PR 'Vulnerable-driver blocklist' $(if ($bl -eq 0) { 'switched OFF' } else { 'on' }) $(if ($bl -eq 0) { 'WARN' } else { 'OK' }) 'League rule' } catch { PR 'Vulnerable-driver blocklist' 'Windows default (on)' 'OK' '' }
+    try { $bl = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config' -Name VulnerableDriverBlocklistEnable -ErrorAction Stop).VulnerableDriverBlocklistEnable; PR 'Vulnerable-driver blocklist' $(if ($bl -eq 0) { 'switched OFF' } else { 'on' }) $(if ($bl -eq 0) { 'WARN' } else { 'OK' }) 'League rule' } catch { PR 'Vulnerable-driver blocklist' 'not set (Windows decides)' 'INFO' '' }
     try {
+        # the options this Windows was really started with; the boot settings (the next start) are read as well
+        $now = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SystemStartOptions -ErrorAction Stop).SystemStartOptions
         $bcd = (& bcdedit /enum '{current}' 2>&1 | Out-String)
-        $odd = @(); if ($bcd -match '(?i)testsigning\s+Yes') { $odd += 'testsigning' }; if ($bcd -match '(?i)nointegritychecks\s+Yes') { $odd += 'nointegritychecks' }; if ($bcd -match '(?im)^\s*debug\s+Yes') { $odd += 'debug' }
+        $odd = @(); foreach ($o in 'testsigning', 'nointegritychecks', 'debug') { if ($now -match "(?i)(^|\s)$o(\s|$)") { $odd += $o } elseif ($bcd -match "(?im)^\s*$o\s+Yes") { $odd += "$o (from the next start)" } }
         PR 'Boot options (test signing / debug)' $(if ($odd.Count) { $odd -join ', ' } else { 'default' }) $(if ($odd.Count) { 'WARN' } else { 'OK' }) ''
-    } catch {}
-    try { $st = Get-MpComputerStatus -ErrorAction Stop; PR 'Defender real-time protection' $(if ($st.RealTimeProtectionEnabled) { 'on' } else { 'OFF' }) $(if ($st.RealTimeProtectionEnabled) { 'OK' } else { 'WARN' }) ''; PR 'Defender tamper protection' $(if ($st.IsTamperProtected) { 'on' } else { 'off' }) 'INFO' ''; PR 'Defender signatures' ([string]$st.AntivirusSignatureLastUpdated) 'INFO' '' } catch { PR 'Defender status' 'could not be read' 'INFO' 'Another antivirus may be the active product' }
+    } catch { FGap 'Posture: boot options' $_.Exception.Message }
+    $otherAv = ''; try { $otherAv = (@(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | Where-Object { $_.displayName -and $_.displayName -notmatch '(?i)defender' } | ForEach-Object { [string]$_.displayName } | Select-Object -Unique) -join ', ') } catch {}
+    try { $st = Get-MpComputerStatus -ErrorAction Stop; $rt = [bool]$st.RealTimeProtectionEnabled; PR 'Defender real-time protection' $(if ($rt) { 'on' } elseif ($otherAv) { "off, another antivirus is installed ($otherAv)" } else { 'OFF' }) $(if ($rt) { 'OK' } elseif ($otherAv) { 'INFO' } else { 'WARN' }) ''; PR 'Defender tamper protection' $(if ($st.IsTamperProtected) { 'on' } else { 'off' }) 'INFO' ''; PR 'Defender signatures' ([string]$st.AntivirusSignatureLastUpdated) 'INFO' '' } catch { PR 'Defender status' 'could not be read' 'INFO' 'Another antivirus may be the active product' }
     try { $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop; PR 'UAC' ("EnableLUA={0}; ConsentPromptBehaviorAdmin={1}; PromptOnSecureDesktop={2}" -f $pol.EnableLUA, $pol.ConsentPromptBehaviorAdmin, $pol.PromptOnSecureDesktop) 'INFO' 'League step uses the second-lowest slider position' } catch {}
     try { $sac = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop).VerifiedAndReputablePolicyState; PR 'Smart App Control' $(switch ([int]$sac) { 1 { 'on (enforced)' } 2 { 'evaluation mode' } 0 { 'off' } default { "value $sac" } }) 'INFO' 'Information only: most gaming PCs have it off and it cannot be re-enabled without reinstalling Windows' } catch { PR 'Smart App Control' 'not reported' 'INFO' 'Registry value not present' }
     try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; PR 'Hypervisor present' ([string]$cs.HypervisorPresent) 'INFO' 'True is normal when VBS is on' } catch {}
@@ -2896,71 +3017,86 @@ function FScanPosture {
 function FDriverBase([string]$s) { $b = FBase $s; return $b.ToLower() }
 
 function FScanDrivers {
-    $names = @{}
     $svcRoot = 'HKLM:\SYSTEM\CurrentControlSet\Services'
-    $n = 0
-    foreach ($k in @(Get-ChildItem $svcRoot -ErrorAction SilentlyContinue)) {
-        $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
+    $n = 0; $keys = @()
+    try { $keys = @(Get-ChildItem $svcRoot -ErrorAction Stop) } catch { FGap 'Drivers in the registry' $_.Exception.Message }
+    foreach ($k in $keys) {
+        $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
         if (-not $p -or $p.Type -ne 1) { continue }
         $n++
         $img = [string]$p.ImagePath
         $svc = ($k.Name -split '\\')[-1]
         $leaf = FDriverBase $img; if (-not $leaf) { $leaf = $svc.ToLower() }
-        $win = $img -replace '^\\\?\?\\', '' -replace '^\\SystemRoot\\', "$env:WINDIR\" -replace '^(?i)system32\\', "$env:WINDIR\system32\"
+        $win = [string](Normalize-Path $img)
+        $there = ($win -match '^[A-Za-z]:\\' -and (FExists $win)); $inUser = ($win -match $global:FUserRx)
         if ($global:FVulnDrivers -contains $leaf -or $global:FVulnDrivers -contains $svc.ToLower()) {
-            $ex = if ($win -and (FExists $win)) { 'file exists' } else { 'file not on disk now' }
-            FCheck 'Drivers' 'A kernel driver service matches the vulnerable/abused-driver name list' ("service {0}; image {1}; start type {2}; {3}. (Some are also used by legitimate hardware tools.)" -f $svc, $img, $p.Start, $ex)
+            $sg = $null; if ($there) { $sg = FSig $win }
+            $facts = ("service {0}; image {1}; start type {2}; {3}" -f $svc, $img, $p.Start, $(if ($there) { "file exists, signature $($sg.Status), signer $($sg.Cn)" } else { 'file not on disk now' }))
+            # well-known hardware tools install these. With the maker's signature, or left behind after the tool was removed, that is all this shows.
+            $plain = ($global:FToolDrivers -contains $leaf -and -not $inUser -and (-not $there -or ($sg.Status -eq 'Valid' -and -not $sg.Self)))
+            if ($plain) { FCheck 'Drivers' 'A driver that comes with common hardware tools is installed (some cheats bring their own copy of it)' $facts }
+            else { FCheck 'Drivers' 'A kernel driver service matches the vulnerable/abused-driver name list' $facts }
         }
-        if ($win -match '^[A-Za-z]:\\' -and $win -notmatch '(?i)^[A-Za-z]:\\Windows\\' ) {
-            $inUser = ($win -match $global:FUserRx)
+        if ($win -match '^[A-Za-z]:\\' -and -not $win.StartsWith($global:FWinDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
             if ($inUser -or $win -notmatch '(?i)\\(Program Files|Program Files \(x86\)|ProgramData)\\') {
-                FCheck 'Drivers' 'A kernel driver service points to a file outside the Windows and Program Files folders' ("service {0}; image {1}; start type {2}; file exists: {3}" -f $svc, $img, $p.Start, $(if (FExists $win) { 'yes' } else { 'no' }))
+                FCheck 'Drivers' 'A kernel driver service points to a file outside the Windows and Program Files folders' ("service {0}; image {1}; start type {2}; file exists: {3}" -f $svc, $img, $p.Start, $(if ($there) { 'yes' } else { 'no' }))
             }
         }
     }
     FNote "Driver services read from the registry: $n kernel-driver entries."
-    $since = (Get-Date).AddDays(-14)
+    $since = (Get-Date).AddDays(-14); $normal = @(); $newest = $null
     try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = $since } -MaxEvents 80 -ErrorAction Stop)) {
+        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = $since } -MaxEvents 200 -ErrorAction Stop)) {
             $d = @(); try { $d = @($e.Properties | ForEach-Object { [string]$_.Value }) } catch {}
-            if ($d.Count -ge 3 -and ($d[2] -match '(?i)kernel' -or $d[1] -match '(?i)\.sys')) { FCheck 'Drivers' 'A kernel driver service was installed in the last 14 days (System event 7045)' ("name {0}; image {1}; type {2}; start {3}" -f $d[0], $d[1], $d[2], $d[3]) $e.TimeCreated }
+            if ($d.Count -lt 3 -or ($d[2] -notmatch '(?i)kernel' -and $d[1] -notmatch '(?i)\.sys')) { continue }
+            $facts = ("name {0}; image {1}; type {2}; start {3}" -f $d[0], $d[1], $d[2], $d[3]); $win = [string](Normalize-Path $d[1]); $sg = FSig $win
+            if ($sg.Status -eq 'Valid' -and -not $sg.Self -and $win -match '(?i)\\System32\\(drivers|DriverStore)\\|^[a-z]:\\windows\\system32\\[^\\]+$|\\Program Files( \(x86\))?\\|\\ProgramData\\') { $normal += ('{0} {1}, signed by {2}' -f $e.TimeCreated.ToString('yyyy-MM-dd HH:mm'), $facts, $sg.Cn); if (-not $newest) { $newest = $e.TimeCreated } }
+            elseif ($sg.Status -eq 'Missing' -and $win -match '(?i)\\System32\\DriverStore\\FileRepository\\') { $normal += ('{0} {1}, replaced by a newer version since' -f $e.TimeCreated.ToString('yyyy-MM-dd HH:mm'), $facts); if (-not $newest) { $newest = $e.TimeCreated } }   # only Windows itself can write in that folder
+            else { FCheck 'Drivers' 'A kernel driver service was installed in the last 14 days (System event 7045)' ($facts + $(if ($sg.Status -eq 'Missing') { '; its file is gone now' } else { '; signature ' + $sg.Status })) $e.TimeCreated }
         }
+        if ($normal.Count -gt 0) { FCheck 'Drivers' 'Drivers with a valid signature were installed in the last 14 days (driver updates do this)' ("{0} driver(s): {1}" -f $normal.Count, ((@($normal | Select-Object -First 20)) -join ' | ')) $newest }
+    } catch { if ([string]$_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { FGap 'Drivers installed recently' $_.Exception.Message } }
+    try {
+        # Windows writes one of these for every blocked file, also for harmless ones (a video-card file that a browser refuses), so they are listed together
+        $ci = @{}; $last = $null; $tot = 0
+        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3033, 3034, 3076, 3077; StartTime = $since } -MaxEvents 200 -ErrorAction Stop)) {
+            $tot++; if (-not $last) { $last = $e.TimeCreated }
+            $m = ('event {0}: {1}' -f $e.Id, (([string]$e.Message) -split "`r?`n")[0]); if ($m.Length -gt 260) { $m = $m.Substring(0, 260) }; $ci[$m] = 1 + [int]$ci[$m]
+        }
+        if ($tot -gt 0) { FCheck 'Drivers' 'Code Integrity blocked, or would block, files from loading in the last 14 days' ("{0} record(s), {1} different. {2}" -f $tot, $ci.Count, ((@($ci.Keys | Select-Object -First 8) | ForEach-Object { '{0} x {1}' -f $ci[$_], $_ }) -join ' ;; ')) $last }
     } catch {}
     try {
-        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3033, 3034, 3076, 3077; StartTime = $since } -MaxEvents 40 -ErrorAction Stop)) {
-            $m = (([string]$e.Message) -split "`r?`n")[0]; if ($m.Length -gt 240) { $m = $m.Substring(0, 240) }
-            FCheck 'Drivers' ("Code Integrity blocked, or would block, a file from loading (event $($e.Id))") $m $e.TimeCreated
-        }
-    } catch {}
-    try {
-        $drv = @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.State -eq 'Running' })
         $c = 0
-        foreach ($d in $drv) {
-            $p = [string]$d.PathName; $p = $p -replace '^\\\?\?\\', '' -replace '^\\SystemRoot\\', "$env:WINDIR\"
-            if ($p -match '^(?i)system32\\') { $p = "$env:WINDIR\$p" }
-            if ($p -notmatch '^[A-Za-z]:\\' -or $c -ge 250) { continue }
+        foreach ($d in @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.State -eq 'Running' })) {
+            $p = [string](Normalize-Path ([string]$d.PathName))
+            if ($p -notmatch '^[A-Za-z]:\\') { continue }
+            if ($c -ge 600) { FPartial 'Driver signatures: only the first 600 loaded drivers were checked.'; break }
             $c++
             $s = FSig $p
             if ($s.Self) { FCheck 'Drivers' 'A loaded driver is signed with a self-signed certificate' ("{0} {1}; signer {2}; thumbprint {3}; status {4}" -f $d.Name, $p, $s.Cn, $s.Thumb, $s.Status) }
+            elseif ($s.Status -in 'NotSigned', 'HashMismatch') { FCheck 'Drivers' 'A loaded driver has no valid signature' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
+            elseif (FBad $s) { FCheck 'Drivers' 'A loaded driver has a signature that this PC cannot confirm (an old or unknown maker certificate)' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
         }
-    } catch {}
+    } catch { FGap 'Drivers loaded now' $_.Exception.Message }
 }
 
 function FScanCerts {
-    $cut = (Get-Date).AddDays(-120)
+    $cut = (Get-Date).AddDays(-120); $seen = @{}   # the user's store also shows every certificate of the machine store
     foreach ($spec in @(@('Cert:\LocalMachine\Root', 'Machine root'), @('Cert:\CurrentUser\Root', 'User root'))) {
         try {
             foreach ($c in @(Get-ChildItem $spec[0] -ErrorAction Stop)) {
+                if ($seen.ContainsKey('r' + $c.Thumbprint)) { continue }; $seen['r' + $c.Thumbprint] = 1
                 $self = ($c.Subject -eq $c.Issuer)
                 if ($c.Subject -match $global:FTestCertRx -or ($self -and $c.NotBefore -gt $cut)) {
                     FCheck 'Certificates' ("A {0} certificate looks self-made or was created in the last 120 days" -f $spec[1]) ("{0}; valid from {1} to {2}; thumbprint {3}" -f $c.Subject, $c.NotBefore.ToString('yyyy-MM-dd'), $c.NotAfter.ToString('yyyy-MM-dd'), $c.Thumbprint)
                 }
             }
-        } catch {}
+        } catch { FGap ("Certificates ({0} store)" -f $spec[1]) $_.Exception.Message }
     }
     foreach ($spec in @(@('Cert:\LocalMachine\TrustedPublisher', 'Machine'), @('Cert:\CurrentUser\TrustedPublisher', 'User'))) {
         try {
             foreach ($c in @(Get-ChildItem $spec[0] -ErrorAction Stop)) {
+                if ($seen.ContainsKey('p' + $c.Thumbprint)) { continue }; $seen['p' + $c.Thumbprint] = 1
                 if ($c.Subject -eq $c.Issuer -or $c.Subject -match $global:FTestCertRx) {
                     FCheck 'Certificates' ("A self-signed certificate is in the {0} Trusted Publishers store" -f $spec[1]) ("{0}; valid from {1}; thumbprint {2}" -f $c.Subject, $c.NotBefore.ToString('yyyy-MM-dd'), $c.Thumbprint)
                 }
@@ -2971,9 +3107,11 @@ function FScanCerts {
 
 function FScanPersistence {
     $ifeo = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
-    foreach ($k in @(Get-ChildItem $ifeo -ErrorAction SilentlyContinue)) {
-        $p = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
-        if ($p -and $p.Debugger) { FCheck 'Startup' 'An Image File Execution Options debugger is set (it replaces what starts)' ("{0} -> {1}" -f ($k.Name -split '\\')[-1], $p.Debugger) }
+    foreach ($root in @($ifeo, 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options')) {
+        foreach ($k in @(Get-ChildItem $root -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+            if ($p -and $p.Debugger) { FCheckU 'Startup' 'An Image File Execution Options debugger is set (it replaces what starts)' ("{0} -> {1}" -f ($k.Name -split '\\')[-1], $p.Debugger) }
+        }
     }
     foreach ($w in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows', 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows')) {
         $p = Get-ItemProperty -Path $w -ErrorAction SilentlyContinue
@@ -2981,52 +3119,51 @@ function FScanPersistence {
     }
     $wl = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
     if ($wl) {
-        if ($wl.Shell -and ([string]$wl.Shell).Trim() -ne 'explorer.exe') { FCheck 'Startup' 'The Windows logon shell is not the default' ([string]$wl.Shell) }
-        if ($wl.Userinit -and ([string]$wl.Userinit).Trim().TrimEnd(',') -notmatch '(?i)^[A-Za-z]:\\Windows\\system32\\userinit\.exe$') { FCheck 'Startup' 'The Windows logon Userinit value is not the default' ([string]$wl.Userinit) }
-    }
+        if ($wl.Shell -and ([string]$wl.Shell).Trim() -notmatch '(?i)^([a-z]:\\windows\\)?explorer\.exe$') { FCheck 'Startup' 'The Windows logon shell is not the default' ([string]$wl.Shell) }
+        if ($wl.Userinit -and ([string]$wl.Userinit).Trim().TrimEnd(',') -notmatch '(?i)^([A-Za-z]:\\Windows\\system32\\)?userinit(\.exe)?$') { FCheck 'Startup' 'The Windows logon Userinit value is not the default' ([string]$wl.Userinit) }
+    } else { FGap 'Startup: Windows logon settings' 'the registry key did not answer' }
     $sm = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction SilentlyContinue
-    if ($sm -and $sm.BootExecute) { $be = (@($sm.BootExecute) -join ' ').Trim(); if ($be -notmatch '^(?i)autocheck autochk \*$') { FCheck 'Startup' 'BootExecute is not the default' $be } }
+    if ($sm -and $sm.BootExecute) { $be = (@($sm.BootExecute | Where-Object { $_ }) -join ' ').Trim(); if ($be -notmatch '^(?i)autocheck autochk( /\S+)* \*$') { FCheck 'Startup' 'BootExecute is not the default' $be } }
     foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run', 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows')) {
         if (-not (Test-Path $k)) { continue }
         $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        foreach ($pp in $p.PSObject.Properties) { if ($pp.Name -notlike 'PS*' -and ($k -match 'Policies' -or $pp.Name -in @('Load', 'Run')) -and $pp.Value) { FCheck 'Startup' 'A less common autorun location has an entry' ("{0}: {1} = {2}" -f $k, $pp.Name, $pp.Value) } }
+        foreach ($pp in $p.PSObject.Properties) { if ($pp.Name -notin $global:FPsNames -and ($k -match 'Policies' -or $pp.Name -in @('Load', 'Run')) -and $pp.Value) { FCheck 'Startup' 'A less common autorun location has an entry' ("{0}: {1} = {2}" -f $k, $pp.Name, $pp.Value) } }
     }
     try {
-        foreach ($ns in @('__EventFilter', 'CommandLineEventConsumer', 'ActiveScriptEventConsumer')) {
+        # only these two kinds can start something; the filters say when
+        foreach ($ns in @('CommandLineEventConsumer', 'ActiveScriptEventConsumer')) {
             foreach ($o in @(Get-CimInstance -Namespace root\subscription -ClassName $ns -ErrorAction Stop)) {
-                if ($o.Name -eq 'SCM Event Log Filter' -or $o.Name -eq 'SCM Event Log Consumer') { continue }
-                FCheck 'Startup' "A permanent WMI event subscription exists ($ns)" ("{0}{1}" -f $o.Name, $(if ($o.CommandLineTemplate) { ' -> ' + $o.CommandLineTemplate } elseif ($o.ScriptText) { ' (script)' } else { '' }))
+                FCheck 'Startup' "A permanent WMI event subscription can start a command or script ($ns)" ("{0}{1}" -f $o.Name, $(if ($o.CommandLineTemplate) { ' -> ' + $o.CommandLineTemplate } elseif ($o.ScriptFileName) { ' -> script ' + $o.ScriptFileName } elseif ($o.ScriptText) { ' (script)' } else { '' }))
             }
         }
-    } catch {}
+    } catch { FGap 'Startup: WMI subscriptions' $_.Exception.Message }
     # signatures of autorun targets
     $targets = @{}
-    foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')) {
+    foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')) {
         if (-not (Test-Path $k)) { continue }
         $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
         if (-not $p) { continue }
-        foreach ($pp in $p.PSObject.Properties) { if ($pp.Name -like 'PS*') { continue }; $v = [string]$pp.Value; $exe = $v; if ($v -match '^\s*"([^"]+)"') { $exe = $matches[1] } elseif ($v -match '^\s*(\S+\.exe)') { $exe = $matches[1] }; $exe = [Environment]::ExpandEnvironmentVariables($exe); if ($exe -match '^[A-Za-z]:\\') { $targets[$exe.ToLower()] = "Run key $($pp.Name)" } }
+        foreach ($pp in $p.PSObject.Properties) { if ($pp.Name -in $global:FPsNames) { continue }; $exe = Get-ProgramFromCommand ([string]$pp.Value); if ($exe -match '^[A-Za-z]:\\') { $targets[$exe.ToLower()] = "Run key $($pp.Name)" } }
     }
     try {
         foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName })) {
-            $exe = ''; if ($s.PathName -match '^"([^"]+)"') { $exe = $matches[1] } elseif ($s.PathName -match '^(\S+\.exe)') { $exe = $matches[1] }
-            if ($exe -match '^[A-Za-z]:\\' -and -not (FTrustedWin $exe)) { $targets[$exe.ToLower()] = "auto-start service $($s.Name)" }
+            $exe = Get-ProgramFromCommand ([string]$s.PathName)
+            if ($exe -match '^[A-Za-z]:\\' -and -not (FWindowsFile $exe)) { $targets[$exe.ToLower()] = "auto-start service $($s.Name)" }
         }
-    } catch {}
+    } catch { FGap 'Startup: services' $_.Exception.Message }
     $c = 0
     foreach ($t in $targets.Keys) {
-        if ($c -ge 120) { break }
+        if ($c -ge 300) { FPartial 'Autorun signatures: only the first 300 programs were checked.'; break }
         $c++
         $s = FSig $t
-        if ($s.Status -eq 'Missing') { continue }
-        if ($s.Status -ne 'Valid' -or $s.Self) { FCheck 'Startup' 'An autorun or auto-start service target has no valid signature' ("{0} ({1}); signature {2}{3}" -f $t, $targets[$t], $s.Status, $(if ($s.Self) { ', self-signed certificate' } else { '' })) }
+        if ((FBad $s) -or $s.Self) { FCheck 'Startup' 'An autorun or auto-start service target has no valid signature' ("{0} ({1}); signature {2}{3}" -f $t, $targets[$t], $s.Status, $(if ($s.Self) { ', self-signed certificate' } else { '' })) }
     }
 }
 
 function FScanDma {
     $present = @{}
-    try { foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $present[[string]$d.InstanceId] = $d } } catch {}
+    try { foreach ($d in @(Get-PnpDevice -PresentOnly -ErrorAction Stop)) { $present[[string]$d.InstanceId] = $d } } catch { FGap 'Devices connected now' $_.Exception.Message }
     $hits = @{}
     foreach ($id in $present.Keys) {
         if ($id -match '^PCI\\VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})') {
@@ -3053,50 +3190,75 @@ function FScanDma {
 
 function FScanProcessMemory {
     $self = $PID
-    $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -gt 4 -and $_.ProcessId -ne $self })
-    $done = 0; $blocked = 0; $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
+    $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -gt 4 -and $_.ProcessId -ne $self } | Sort-Object { $_.CreationDate } -Descending)
+    $done = 0; $blocked = 0; $ended = 0; $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     foreach ($p in $procs) {
         FYieldToRoblox
-        if ((FBudgetUsed $t0 $h0) -gt 150) { FPartial 'Process-memory sweep stopped after 150 seconds.'; break }
+        if ((FBudgetUsed $t0 $h0) -gt 300) { FPartial 'Process-memory sweep stopped after 300 seconds.'; break }
+        # the list can be minutes old, because this check waits while Roblox is open. Windows reuses process numbers, so make sure it is still the same program.
+        $gp = $null; try { $gp = Get-Process -Id ([int]$p.ProcessId) -ErrorAction Stop } catch {}
+        if (-not $gp) { $ended++; continue }
+        $st = $null; try { $st = $gp.StartTime } catch {}
+        if ($(if ($st -and $p.CreationDate) { [math]::Abs(($st - $p.CreationDate).TotalSeconds) -gt 2 } else { ($gp.Name + '.exe') -ne [string]$p.Name -and $gp.Name -ne [string]$p.Name })) { $ended++; continue }
         $path = [string]$p.ExecutablePath
         if (-not $path) { try { $path = [RecNative]::ImagePath([int]$p.ProcessId) } catch {} }
-        $res = $null; try { $res = [RecForensic]::DeepScan([int]$p.ProcessId, $path) } catch { $res = "ERR|$($_.Exception.Message)" }
-        if (-not $res -or $res -notlike 'OK|*') { $blocked++; continue }
+        $tag = "{0} (process number {1}) {2}" -f $p.Name, $p.ProcessId, $path
+        $res = FDeepScan ([int]$p.ProcessId) $path
+        if (-not $res -or $res -notlike 'OK|*') {
+            $blocked++
+            # Windows' own protected programs and antivirus programs refuse; an unsigned program that refuses an administrator is hiding
+            if ($res -like 'BLOCKED|*' -and $path -and -not (FWindowsFile $path) -and (FBad (FSig $path)) -and (Get-Process -Id ([int]$p.ProcessId) -ErrorAction SilentlyContinue)) { FCheckU 'Memory' 'A running program without a valid signature refuses to be examined, even by an administrator' ($tag + '; answer: ' + $res) }
+            continue
+        }
         $done++
         $f = $res.Split('|')
-        $tag = "{0} (process number {1}) {2}" -f $p.Name, $p.ProcessId, $path
-        if ([int]$f[3] -gt 0) { FCheck 'Memory' 'A process holds a Windows executable (PE) image in private memory that was not loaded from a file (manual-mapped or reflectively loaded module)' ("$tag; {0} region(s) at {1}" -f $f[3], $f[4]) }
-        if ($f[5] -like 'NOT_IMAGE*') { FCheck 'Memory' 'The main program image of a process is not file-backed memory (process hollowing indicator)' ("$tag; {0}" -f $f[5]) }
-        if ($f[6] -like 'MISMATCH*') { FCheck 'Memory' 'The program image in memory differs from its file on disk (process hollowing indicator)' ("$tag; {0}" -f $f[6]) }
-        if (-not (FTrustedWin $path)) {
+        # the text from the PC is never used as a format string: a folder name with { or } in it broke the check
+        if ([int]$f[7] -gt 0) { FCheck 'Memory' 'A process holds a Windows executable (PE) image in private memory that was not loaded from a file (manual-mapped or reflectively loaded module)' ($tag + ('; {0} region(s) with runnable code at {1}' -f $f[7], $f[8])) }
+        elseif ([int]$f[3] -gt 0 -and (FBad (FSig $path))) { FCheck 'Memory' 'An unsigned program keeps another program file in its memory as plain data (installers and .NET programs do this; loaders too)' ($tag + ('; {0} region(s) at {1}' -f $f[3], $f[4])) }
+        if ($f[5] -like 'NOT_IMAGE*') { FCheck 'Memory' 'The main program image of a process is not file-backed memory (process hollowing indicator)' ($tag + '; ' + $f[5]) }
+        if ($f[6] -like 'MISMATCH*') {
+            $newer = $false; try { $fi = Get-Item -LiteralPath $path -Force -ErrorAction Stop; $newer = ($st -and ($fi.CreationTime -gt $st -or $fi.LastWriteTime -gt $st)) } catch {}
+            if ($newer) { FCheck 'Memory' 'The program file was replaced while the program was running (updates do this)' ($tag + '; ' + $f[6]) }
+            else { FCheck 'Memory' 'The program image in memory differs from its file on disk (process hollowing indicator)' ($tag + '; ' + $f[6]) }
+        }
+        if (-not (FWindowsFile $path)) {
             $sg0 = FSig $path
             if (-not ($sg0.Status -eq 'Valid' -and [string]$sg0.Subject -match $global:FTrustedSignerRx)) { FMemDeep ([int]$p.ProcessId) ([string]$p.Name) $path }
         }
     }
-    FNote ("Process-memory sweep: {0} process(es) inspected, {1} not readable (protected or exited)." -f $done, $blocked)
+    if ($done -eq 0) { throw ("no program's memory could be read ({0} refused)" -f $blocked) }
+    FNote ("Process-memory sweep: {0} process(es) inspected, {1} not readable (protected by Windows or by their maker), {2} had ended." -f $done, $blocked, $ended)
 }
 
 function FScanRobloxInstall {
-    $roots = @("$env:LOCALAPPDATA\Roblox\Versions")
-    $bad = @(); $n = 0
+    $roots = @($global:FCtx.RobloxFolders | Where-Object { $_ }); if ($roots.Count -eq 0) { $roots = @("$env:LOCALAPPDATA\Roblox") }
+    $bad = @(); $n = 0; $unread = 0; $other = @(); $found = 0
     foreach ($r in $roots) {
-        if (-not (Test-Path $r)) { FNote 'Roblox install check: no Roblox Versions folder found.'; return }
-        foreach ($f in @(Get-ChildItem $r -Recurse -File -Include *.exe, *.dll -ErrorAction SilentlyContinue | Select-Object -First 400)) {
-            $n++
-            $s = FSig $f.FullName
-            if ($s.Status -ne 'Valid') { $bad += ("{0} (signature {1}; modified {2})" -f $f.FullName, $s.Status, $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) }
-            elseif ($s.Cn -and $s.Cn -ine 'Roblox Corporation' -and $s.Cn -notmatch '(?i)^Microsoft (Corporation|Windows)') { $bad += ("{0} (signed by {1})" -f $f.FullName, $s.Cn) }
+        $v = Join-Path $r 'Versions'; if (-not (Test-Path -LiteralPath $v)) { continue }
+        foreach ($dir in @(Get-ChildItem -LiteralPath $v -Directory -Force -ErrorAction SilentlyContinue)) {
+            # Roblox Studio lives in the same place and ships files from other makers; a folder without the game in it is only counted
+            if (-not (FExists (Join-Path $dir.FullName 'RobloxPlayerBeta.exe'))) { $other += $dir.Name; continue }
+            $found++
+            foreach ($f in @(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '(?i)^\.(exe|dll|sys|asi)$' })) {
+                $n++; if ($n -gt 2000) { FPartial 'Roblox install check: only the first 2000 program files were checked.'; break }
+                $s = FSig $f.FullName
+                if ($s.Status -in @('Missing', 'Unreadable')) { $unread++ }
+                elseif ($s.Status -ne 'Valid') { $bad += ("{0} (signature {1}; modified {2})" -f $f.FullName, $s.Status, $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) }
+                elseif ([string]$s.Cn -ine 'Roblox Corporation' -and [string]$s.Cn -notmatch '(?i)^Microsoft (Corporation|Windows)') { $bad += ("{0} (signed by {1})" -f $f.FullName, $s.Cn) }
+            }
         }
-        foreach ($cs in @(Get-ChildItem $r -Recurse -Directory -Filter ClientSettings -ErrorAction SilentlyContinue)) {
-            foreach ($j in @(Get-ChildItem $cs.FullName -File -ErrorAction SilentlyContinue)) {
+        foreach ($cs in @(Get-ChildItem -LiteralPath $v -Recurse -Directory -Force -Filter ClientSettings -ErrorAction SilentlyContinue)) {
+            foreach ($j in @(Get-ChildItem -LiteralPath $cs.FullName -File -Force -ErrorAction SilentlyContinue)) {
                 $txt = ''; try { $txt = (Get-Content -LiteralPath $j.FullName -TotalCount 12 -ErrorAction Stop) -join ' ' } catch {}
                 if ($txt.Length -gt 300) { $txt = $txt.Substring(0, 300) }
                 FCheck 'Roblox files' 'A Roblox ClientSettings file exists (it can override game flags)' ("{0} (modified {1}); starts with: {2}" -f $j.FullName, $j.LastWriteTime.ToString('yyyy-MM-dd HH:mm'), $txt)
             }
         }
     }
+    if ($found -eq 0 -or $n -eq 0) { throw 'no folder with the Roblox game program was found, so its files were not checked' }
+    if ($unread -gt 0) { FGap 'RobloxInstall' ("{0} of {1} program file(s) could not be opened" -f $unread, $n) }
     if ($bad.Count -gt 0) { FCheck 'Roblox files' 'Roblox program files with no valid Roblox/Microsoft signature' ("{0} of {1} file(s): {2}" -f $bad.Count, $n, (($bad | Select-Object -First 15) -join ' ;; ')) }
-    FNote ("Roblox install check: {0} program file(s) signature-checked.{1}" -f $n, $(if ($n -ge 400) { ' The 400 file limit was reached, so later files were not checked.' } else { '' }))
+    FNote ("Roblox install check: {0} program file(s) in {1} game folder(s) signature-checked.{2}" -f $n, $found, $(if ($other.Count) { ' Not checked, no game in it (for example Roblox Studio): ' + ($other -join ', ') + '.' } else { '' }))
 }
 
 
@@ -3110,13 +3272,13 @@ function FScanKnownHashes {
         foreach ($f in @(Get-ChildItem -LiteralPath $r -Recurse -Depth 3 -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '(?i)^\.(exe|dll|sys|scr|zip|rar|7z)$' -and $_.Length -lt 150MB } | Sort-Object LastWriteTime -Descending | Select-Object -First 300)) { $files[$f.FullName.ToLower()] = $f.FullName }
     }
     try { foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction Stop)) { if ($p.ExecutablePath -and -not (FTrustedWin $p.ExecutablePath)) { $files[$p.ExecutablePath.ToLower()] = $p.ExecutablePath } } } catch {}
-    $n = 0
+    $n = 0; $not = 0
     foreach ($f in $files.Values) {
-        $n++
-        $h = $null; try { $h = [string](FSha $f); if ($h -notmatch '^[0-9A-Fa-f]{64}$') { continue }; $h = $h.ToUpper() } catch { continue }   # V12.3.2: FSha (this library's own helper) refuses files over 200 MB; the main script's hash routine is not available in this runspace
+        $h = [string](FSha $f); if ($h -notmatch '^[0-9A-Fa-f]{64}$') { $not++; continue }   # too large, unreadable, or kept in the cloud only
+        $n++; $h = $h.ToUpper()
         if ($kb.ContainsKey($h)) { FCheck 'Software' 'A file matches a staff-supplied known-cheat SHA-256 hash' ("{0}; sha256 {1}; staff label: {2}" -f $f, $h, $kb[$h]) }
     }
-    FNote ("Known-hash check: {0} file(s) hashed against {1} staff-supplied hash(es)." -f $n, $kb.Count)
+    FNote ("Known-hash check: {0} file(s) hashed against {1} staff-supplied hash(es); {2} could not be hashed (too large, in use, or kept in the cloud only)." -f $n, $kb.Count, $not)
 }
 
 # =====================================================================================================
@@ -3133,24 +3295,42 @@ $global:FTrustedSignerRx = '(?i)(Microsoft|Google|Mozilla|NVIDIA|Intel|Advanced 
 $global:FMcuVid = @{ '2341' = 'Arduino'; '2A03' = 'Arduino'; '1B4F' = 'SparkFun'; '16C0' = 'Teensy / PJRC'; '239A' = 'Adafruit'; '2E8A' = 'Raspberry Pi RP2040'; '303A' = 'Espressif ESP32'; '1A86' = 'WCH CH34x (clone boards)' }
 
 # Running programs outside the Windows folder: { Pid, Name, Path }
-function FTrustedWin([string]$p) { return [bool]($p -match '(?i)^[a-z]:\\windows\\' -and $p -notmatch '\\\.\.\\' -and $p -notmatch '(?i)^[a-z]:\\windows\\(temp|tasks|debug|tracing|system32\\(spool\\drivers|tasks|config\\systemprofile|catroot2)|syswow64\\tasks)\\') }
+function FTrustedWin([string]$p) {
+    $w = [string]$global:FWinDir; if (-not $w) { $w = 'C:\Windows' }
+    if (-not $p -or $p -match '\\\.\.?\\' -or -not $p.StartsWith($w + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $r = $p.Substring($w.Length + 1)
+    if ($r -notmatch '\\') { return $true }
+    # only the folders that hold Windows' own programs: a new folder inside C:\Windows is not one of them
+    return [bool]($r -match '(?i)^(system32|syswow64|winsxs|systemapps|immersivecontrolpanel|servicing|microsoft\.net|uus|printdialog|sysarm32|shellexperiences|shellcomponents|helppane)\\' -and $r -notmatch '(?i)^(system32|syswow64)\\(spool\\(drivers\\color|printers|servers)|tasks|config\\systemprofile|catroot2|fxstmp|com\\dmp|microsoft\\crypto)\\')
+}
+# A program in the Windows folder is left out of the checks below only when the file really belongs to Windows (owner TrustedInstaller):
+# with administrator rights anyone can copy a program there.
+$global:FWinOwned = @{}
+function FWindowsFile([string]$p) {
+    if (-not (FTrustedWin $p)) { return $false }
+    $k = $p.ToLower(); if ($global:FWinOwned.ContainsKey($k)) { return $global:FWinOwned[$k] }
+    $r = $true
+    if (FExists $p) { $r = $false; try { $r = ((Get-Acl -LiteralPath $p -ErrorAction Stop).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') } catch {} }
+    $global:FWinOwned[$k] = $r
+    return $r
+}
 function FProcs {
-    $o = @()
-    try {
-        foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
-            if ($p.ProcessId -le 4 -or $p.ProcessId -eq $PID) { continue }
-            $path = [string]$p.ExecutablePath
-            if (-not $path -or (FTrustedWin $path)) { continue }
-            $o += [PSCustomObject]@{ Pid = [int]$p.ProcessId; Name = [string]$p.Name; Path = $path }
-        }
-    } catch {}
+    $o = @(); $all = @()
+    try { $all = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { FGap 'Programs running now' $_.Exception.Message; return $o }
+    # Roblox and the programs started last come first, so a limit further down never leaves those out
+    foreach ($p in @($all | Sort-Object @{ Expression = { $_.Name -like 'Roblox*' }; Descending = $true }, @{ Expression = { $_.CreationDate }; Descending = $true })) {
+        if ($p.ProcessId -le 4 -or $p.ProcessId -eq $PID) { continue }
+        $path = [string]$p.ExecutablePath
+        if (-not $path -or (FWindowsFile $path)) { continue }
+        $o += [PSCustomObject]@{ Pid = [int]$p.ProcessId; Name = [string]$p.Name; Path = $path }
+    }
     return $o
 }
 
 # ---- 4. USB history: hobby microcontroller boards (used to fake mouse input), even if unplugged ----
 function FScanUsbVendors {
     $root = $null; try { $root = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Enum\USB') } catch {}
-    if (-not $root) { return }
+    if (-not $root) { FGap 'Devices: USB history' 'the registry key did not answer'; return }
     $n = 0
     foreach ($dn in $root.GetSubKeyNames()) {
         if ($dn -notmatch '^VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})') { continue }
@@ -3161,11 +3341,10 @@ function FScanUsbVendors {
             $ik = $dk.OpenSubKey($inst); if (-not $ik) { continue }
             $desc = ([string]$ik.GetValue('DeviceDesc') -split ';')[-1]
             $arr = $null; $rem = $null
+            # Windows closes this part of the registry even to administrators; it answers through the device commands
             try {
-                $pk = $ik.OpenSubKey('Properties\{83da6326-97a6-4088-9453-a1923f573b29}')
-                if ($pk) {
-                    $sk = $pk.OpenSubKey('0066'); if ($sk) { $arr = FFileTime ([byte[]]$sk.GetValue('')) 0 }
-                    $sk = $pk.OpenSubKey('0067'); if ($sk) { $rem = FFileTime ([byte[]]$sk.GetValue('')) 0 }
+                foreach ($pp in @(Get-PnpDeviceProperty -InstanceId ("USB\{0}\{1}" -f $dn, $inst) -KeyName 'DEVPKEY_Device_LastArrivalDate', 'DEVPKEY_Device_LastRemovalDate' -ErrorAction Stop)) {
+                    if ($pp.Data -is [datetime]) { if ([string]$pp.KeyName -like '*Arrival*') { $arr = $pp.Data } else { $rem = $pp.Data } }
                 }
             } catch {}
             FCheckU 'Hardware' 'A USB device from a Microcontroller / hobby-board vendor is in the device history (such boards can fake mouse or keyboard input)' ("{0} [{1}\{2}]; vendor {3}; last connected {4}; last removed {5}" -f $desc, $dn, $inst, $global:FMcuVid[$vid], $(if ($arr) { $arr.ToString('yyyy-MM-dd HH:mm') } else { 'unknown' }), $(if ($rem) { $rem.ToString('yyyy-MM-dd HH:mm') } else { 'unknown' })) $arr
@@ -3176,24 +3355,30 @@ function FScanUsbVendors {
 
 # ---- 6. renamed / disguised programs: built-in name and publisher versus file name and signer ----
 function FScanVersionInfo {
-    $claims = '(?i)(microsoft|nvidia|intel|advanced micro devices|realtek|google|valve|discord|roblox)'
-    $strong = $global:FCtx.ToolStrongRx; $weak = $global:FCtx.ToolWeakRx; $n = 0
+    $claims = '(?i)\b(microsoft|nvidia|intel|advanced micro devices|realtek|google|valve|discord|roblox)\b'
+    $weak = [string]$global:FCtx.ToolWeakRx; $n = 0; $seen = @{}
     foreach ($p in @(FProcs)) {
+        $k = $p.Path.ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
+        if (FShouldStop) { break }
         $vi = $null; try { $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($p.Path) } catch { continue }
         $n++
         $leaf = (FBase $p.Path).ToLower()
         $orig = ''; if ($vi.OriginalFilename) { $orig = (FBase ([string]$vi.OriginalFilename)).ToLower() }
-        $prod = [string]$vi.ProductName
+        $prod = ([string]$vi.ProductName).Trim()
         $int = ''; if ($vi.InternalName) { $int = (FBase ([string]$vi.InternalName)).ToLower() }
-        if ($strong -and (($orig -and $orig -ne $leaf -and ($orig -match $strong -or $orig -match $weak)) -or ($int -and $int -ne $leaf -and $int -match $strong) -or ($prod -and $prod -match $strong -and $leaf -notmatch $strong))) {
-            FCheckU 'Software' 'A program was renamed: its built-in original name or product name is on the cheat/tool-name list but its file name is not' ("{0} (process number {1}) {2}; file name '{3}', built-in original name '{4}', product '{5}'" -f $p.Name, $p.Pid, $p.Path, $leaf, $orig, $prod)
+        $facts = ("{0} (process number {1}) {2}; file name '{3}', built-in original name '{4}', product '{5}'" -f $p.Name, $p.Pid, $p.Path, $leaf, $orig, $prod)
+        $sig = FSig $p.Path
+        if (-not (FToolName $leaf) -and (($orig -and $orig -ne $leaf -and (FToolName $orig)) -or ($int -and $int -ne $leaf -and (FToolName $int)) -or ($prod -and (FToolName $prod)))) {
+            FCheckU 'Software' 'A program was renamed: its built-in original name or product name is on the cheat/tool-name list but its file name is not' $facts
+        } elseif ($weak -and $orig -and $orig -ne $leaf -and $orig -match $weak -and (FBad $sig)) {
+            FCheckU 'Software' 'A running program with no valid signature has an ordinary word as its built-in name that some cheat programs also use (weak match, often unrelated)' ($facts + '; signature ' + $sig.Status)
         }
         $m = [regex]::Match([string]$vi.CompanyName, $claims)
-        if ($m.Success) {
-            $sig = FSig $p.Path
-            if ($sig.Status -ne 'Valid') { FCheckU 'Software' 'A program claims a well-known publisher in its file properties but has no valid signature (disguised program indicator)' ("{0} (process number {1}) {2}; claims '{3}'; signature {4}" -f $p.Name, $p.Pid, $p.Path, $vi.CompanyName, $sig.Status) }
-            elseif ($sig.Subject -notmatch [regex]::Escape($m.Value)) { FCheckU 'Software' 'A program claims a well-known publisher in its file properties but is signed by someone else (disguised program indicator)' ("{0} (process number {1}) {2}; claims '{3}'; signed by '{4}'" -f $p.Name, $p.Pid, $p.Path, $vi.CompanyName, $sig.Cn) }
+        if ($m.Success -and -not $sig.Pkg) {
+            if (FBad $sig) { FCheckU 'Software' 'A program claims a well-known publisher in its file properties but has no valid signature (disguised program indicator)' ("{0} (process number {1}) {2}; claims '{3}'; signature {4}" -f $p.Name, $p.Pid, $p.Path, $vi.CompanyName, $sig.Status) }
+            elseif ($sig.Status -eq 'Valid' -and $sig.Subject -notmatch [regex]::Escape($m.Value) -and [string]$sig.Cn -notmatch '(?i)^Microsoft Windows') { FCheckU 'Software' 'A program claims a well-known publisher in its file properties but is signed by someone else (disguised program indicator)' ("{0} (process number {1}) {2}; claims '{3}'; signed by '{4}'" -f $p.Name, $p.Pid, $p.Path, $vi.CompanyName, $sig.Cn) }
         }
+        if ($sig.Status -eq 'Unreadable') { FCheckU 'Software' 'The file of a running program could not be opened, so nobody can say who made it' ("{0} (process number {1}) {2}" -f $p.Name, $p.Pid, $p.Path) }
     }
     FNote ("Disguise check: file properties of {0} running program(s) compared with their file names and signers." -f $n)
 }
@@ -3248,10 +3433,10 @@ function FPeImports([string]$path) {
 }
 
 function FScanImports {
-    $seen = @{}; $n = 0
+    $seen = @{}; $n = 0; $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     foreach ($p in @(FProcs)) {
         $k = $p.Path.ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
-        if ($n -ge 70) { break }
+        if ((FBudgetUsed $t0 $h0) -gt 90) { FPartial 'Capability check stopped after 90 seconds.'; break }
         $sig = FSig $p.Path
         if ($sig.Status -eq 'Valid' -and $sig.Subject -match $global:FTrustedSignerRx) { continue }
         $imp = @(FPeImports $p.Path); if ($imp.Count -eq 0) { continue }
@@ -3270,41 +3455,54 @@ function FScanImports {
 
 # ---- 8. unsigned DLL from a user-writable folder inside a validly signed program ----
 function FScanSideload {
-    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date; $n = 0
-    foreach ($p in @(FProcs | Select-Object -First 80)) {
-        if ((FBudgetUsed $t0 $h0) -gt 90) { FPartial 'DLL sideload sweep stopped after 90 seconds.'; break }
+    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date; $n = 0; $no = 0; $seen = @{}
+    foreach ($p in @(FProcs)) {
+        if ((FBudgetUsed $t0 $h0) -gt 120) { FPartial 'DLL sideload sweep stopped after 120 seconds.'; break }
         if (FShouldStop) { break }
         $ps = FSig $p.Path; if ($ps.Status -ne 'Valid') { continue }
-        $mods = @(); try { $mods = @((Get-Process -Id $p.Pid -ErrorAction Stop).Modules) } catch { continue }
+        # read from the program's memory map: the ordinary list leaves out every library of a 32-bit program
+        $mods = @(); try { $mods = @([RecIntegrity]::MappedFiles($p.Pid) | Where-Object { $_ -like 'M|*' } | ForEach-Object { ($_ -split '\|', 5)[4] }) } catch {}
+        if ($mods.Count -eq 0) { try { $mods = @((Get-Process -Id $p.Pid -ErrorAction Stop).Modules | ForEach-Object { [string]$_.FileName }) } catch {} }
+        if ($mods.Count -eq 0) { if (Get-Process -Id $p.Pid -ErrorAction SilentlyContinue) { $no++ }; continue }
         $n++; $hits = 0
-        foreach ($m in $mods) {
-            $mp = [string]$m.FileName
+        foreach ($mp in $mods) {
             if (($mp -notmatch $global:FUserRx -and $mp -notmatch '(?i)^[a-z]:\\programdata\\') -or $mp -match '(?i)\.node$') { continue }
+            $k = ($p.Path + '|' + $mp).ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
             $ms = FSig $mp
-            if ($ms.Status -ne 'Valid' -and $hits -lt 3) { $hits++; FCheckU 'Software' 'An unsigned DLL from a user-writable folder is loaded inside a validly signed program (DLL sideloading indicator)' ("{0} (process number {1}, signed by {2}) loads {3}; DLL signature {4}" -f $p.Name, $p.Pid, $ps.Cn, $mp, $ms.Status) }
+            if (FBad $ms) { $hits++; if ($hits -le 3) { FCheckU 'Software' 'An unsigned DLL from a user-writable folder is loaded inside a validly signed program (DLL sideloading indicator)' ("{0} (process number {1}, signed by {2}) loads {3}; DLL signature {4}" -f $p.Name, $p.Pid, $ps.Cn, $mp, $ms.Status) } }
         }
+        if ($hits -gt 3) { FNote ("Sideload check: {0} loads {1} more unsigned file(s) from user folders." -f $p.Name, ($hits - 3)) }
     }
-    FNote ("Sideload check: modules of {0} signed program(s) inspected." -f $n)
+    FNote ("Sideload check: files loaded by {0} signed program(s) inspected; {1} program(s) did not allow it." -f $n, $no)
 }
 
 # ---- 9. certificate quality of running signed programs (revocation, brand-new certificates) ----
 function FScanCertQuality {
-    $seen = @{}; $n = 0
+    $seen = @{}; $n = 0; $unk = 0; $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     foreach ($p in @(FProcs)) {
         $k = $p.Path.ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
-        if ($n -ge 30 -or (FShouldStop)) { break }
+        if (FShouldStop) { break }
+        if ((FBudgetUsed $t0 $h0) -gt 60) { FNote 'Certificate check: stopped after 60 seconds (the certificate companies answered slowly), so not every signed program was looked up.'; break }
         $s = $null; try { $s = Get-AuthenticodeSignature -LiteralPath $p.Path -ErrorAction Stop } catch { continue }
         if (-not $s.SignerCertificate -or [string]$s.Status -ne 'Valid') { continue }
-        $n++; $c = $s.SignerCertificate; $who = ($c.Subject -split ',')[0]
+        $c = $s.SignerCertificate; $th = [string]$c.Thumbprint; $who = [string](Get-CertName $c.Subject)
         if ($c.NotBefore -gt (Get-Date).AddDays(-30)) { FCheckU 'Software' 'A running program is signed with a recently issued certificate (issued in the last 30 days)' ("{0} (process number {1}) {2}; {3}; certificate issued {4}" -f $p.Name, $p.Pid, $p.Path, $who, $c.NotBefore.ToString('yyyy-MM-dd')) }
-        try {
-            $ch = New-Object System.Security.Cryptography.X509Certificates.X509Chain
-            $ch.ChainPolicy.RevocationMode = 'Online'; $ch.ChainPolicy.RevocationFlag = 'ExcludeRoot'; $ch.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(4)
-            [void]$ch.Build($c)
-            if (@($ch.ChainStatus | Where-Object { [string]$_.Status -match 'Revoked' }).Count -gt 0) { FCheckU 'Software' 'A running program is signed with a REVOKED certificate' ("{0} (process number {1}) {2}; {3}" -f $p.Name, $p.Pid, $p.Path, $who) }
-        } catch {}
+        if (-not $seen.ContainsKey('c' + $th)) {
+            $n++; $seen['c' + $th] = 'ok'
+            try {
+                $ch = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+                $ch.ChainPolicy.RevocationMode = 'Online'; $ch.ChainPolicy.RevocationFlag = 'ExcludeRoot'; $ch.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(4)
+                [void]$ch.Build($c); $cs = @($ch.ChainStatus | ForEach-Object { [string]$_.Status }) -join ','
+                if ($cs -match 'Revoked') { $seen['c' + $th] = 'revoked' } elseif ($cs -match 'RevocationStatusUnknown|OfflineRevocation') { $unk++ }
+            } catch { $unk++ }
+        }
+        # A company can withdraw a certificate later without the programs it signed before that becoming bad. Windows compares the two dates.
+        if ($seen['c' + $th] -eq 'revoked') {
+            $code = 0; try { $code = [RecForensic]::TrustCode($p.Path) } catch {}
+            if ($code -eq -2146762484) { FCheckU 'Software' 'A running program is signed with a REVOKED certificate' ("{0} (process number {1}) {2}; {3}" -f $p.Name, $p.Pid, $p.Path, $who) }
+        }
     }
-    FNote ("Certificate check: {0} signed program(s) checked for revocation and certificate age (needs internet for revocation)." -f $n)
+    FNote ("Certificate check: {0} maker certificate(s) of running programs looked up; {1} could not be looked up (needs internet)." -f $n, $unk)
 }
 
 # ---- 10. remote-control tools ----
@@ -3317,16 +3515,17 @@ function FScanRemoteTools {
 
 # ---- 13. connections to other devices on the local network ----
 function FScanLanFeed {
-    $conns = @(); try { $conns = @(Get-NetTCPConnection -State Established -ErrorAction Stop) } catch { return }
-    $priv = '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)'
+    $conns = @(); try { $conns = @(Get-NetTCPConnection -State Established -ErrorAction Stop) } catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { FGap 'Network connections' $_.Exception.Message }; return }
+    $priv = '(?i)^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^f(e[89ab]|[cd])[0-9a-f]{0,2}:'
     $seen = @{}
     foreach ($c in $conns) {
         if ([string]$c.RemoteAddress -notmatch $priv) { continue }
-        if ($c.RemotePort -lt 1024 -and $c.RemotePort -ne 3389) { continue }
         $p = $null; try { $p = Get-Process -Id $c.OwningProcess -ErrorAction Stop } catch { continue }
         $path = ''; try { $path = [string]$p.Path } catch {}
-        if (FTrustedWin $path) { continue }
-        if ($path) { $sig = FSig $path; if ($sig.Status -eq 'Valid' -and $sig.Subject -match $global:FTrustedSignerRx) { continue } }
+        if (FWindowsFile $path) { continue }
+        $sig = $null; if ($path) { $sig = FSig $path; if ($sig.Status -eq 'Valid' -and $sig.Subject -match $global:FTrustedSignerRx) { continue } }
+        # low port numbers are printers, routers and file shares; that is only taken for granted when the program is validly signed
+        if ($c.RemotePort -lt 1024 -and $c.RemotePort -ne 3389 -and $sig -and $sig.Status -eq 'Valid') { continue }
         $k = "$($p.Name)|$($c.RemoteAddress)|$($c.RemotePort)"; if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
         FCheckU 'Network' 'A program has a connection to another device on the local network (possible second-PC or phone feed)' ("{0} (process number {1}) {2} -> {3}:{4}" -f $p.Name, $p.Id, $path, $c.RemoteAddress, $c.RemotePort)
     }
@@ -3342,11 +3541,14 @@ function FScanVirtualization {
 # ---- 15. Defender protection switched off or changed since the script started ----
 function FScanDefenderChanges {
     $ss = $global:FCtx.SessionStart; if (-not $ss) { return }
-    $ev = @(); try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 5001, 5004, 5007, 5010, 5012, 5013; StartTime = $ss } -MaxEvents 80 -ErrorAction Stop) } catch {}
+    $ev = @(); try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 5001, 5004, 5007, 5010, 5012, 5013; StartTime = $ss } -MaxEvents 200 -ErrorAction Stop) } catch {}
     foreach ($e in $ev) {
-        $msg = (([string]$e.Message -split "`r?`n") | Select-Object -First 4) -join ' / '
-        if ($e.Id -in 5001, 5010, 5012, 5013) { FCheckU 'Windows Defender' 'A Defender protection was switched off since the script started' ("event {0}: {1}" -f $e.Id, $msg) $e.TimeCreated }
-        elseif ($msg -match '(?i)(exclusion|DisableRealtime|DisableAntiSpyware|Tamper|ControlledFolder|PUAProtection|SpynetReporting|DisableBehavior|DisableIOAV|DisableScan)') { FCheckU 'Windows Defender' 'A Defender protection setting changed since the script started' ("event {0}: {1}" -f $e.Id, $msg) $e.TimeCreated }
+        $d = FEventData $e
+        $msg = (@('Old Value', 'New Value', 'Changed Type', 'Value' | ForEach-Object { if ($d[$_]) { '{0}: {1}' -f $_, $d[$_] } }) -join ' / '); if (-not $msg) { $msg = (([string]$e.Message -split "`r?`n") | Select-Object -First 4) -join ' / ' }
+        if ($e.Id -eq 5013) { FCheckU 'Windows Defender' 'Tamper protection stopped an attempt to change a Defender setting' ("event {0}: {1}" -f $e.Id, $msg) $e.TimeCreated }
+        elseif ($e.Id -in 5001, 5010, 5012) { FCheckU 'Windows Defender' 'A Defender protection was switched off since the script started' ("event {0}: {1}" -f $e.Id, $msg) $e.TimeCreated }
+        # Microsoft changes many internal settings by itself; only exclusions and the switches of the protections matter here
+        elseif ($msg -match '(?i)(\\Exclusions\\(Paths|Extensions|Processes|IpAddresses|TemporaryPaths)\\|\\Disable\w+|\\Real-Time Protection\\|\\Controlled Folder Access\\|\\(PUAProtection|SpynetReporting|SubmitSamplesConsent|TamperProtection)\b)' -and $msg -notmatch '(?i)\\Features\\(?!TamperProtection\b)') { FCheckU 'Windows Defender' 'A Defender protection setting changed since the script started' ("event {0}: {1}" -f $e.Id, $msg) $e.TimeCreated }
     }
 }
 
@@ -3354,7 +3556,7 @@ function FScanDefenderChanges {
 function FScanClockPower {
     $ss = $global:FCtx.SessionStart; if (-not $ss) { return }
     # clock changes are judged by the main script (Get-TimeChangeFacts): Windows itself writes these records for corrections of a few milliseconds and after every sleep
-    try { foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Power-Troubleshooter'; Id = 1; StartTime = $ss } -MaxEvents 10 -ErrorAction Stop)) { FCheckU 'Monitoring' 'The PC went to sleep and resumed since the script started (monitoring was interrupted)' (([string]$e.Message -split "`r?`n") | Select-Object -First 2) -join ' ' $e.TimeCreated } } catch {}
+    try { foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Power-Troubleshooter'; Id = 1; StartTime = $ss } -MaxEvents 10 -ErrorAction Stop)) { FCheckU 'Monitoring' 'The PC went to sleep and resumed since the script started (monitoring was interrupted)' ((([string]$e.Message -split "`r?`n") | Select-Object -First 2) -join ' ') $e.TimeCreated } } catch {}
     try { $b = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime; $mins = [int]($ss - $b).TotalMinutes; FNote ("Uptime: the PC had been running {0} minute(s) when the script started (boot {1})." -f $mins, $b.ToString('yyyy-MM-dd HH:mm')); if ($mins -lt 15) { FCheckU 'System state' 'The PC was restarted within 15 minutes before the script started (memory and some traces are cleared by a restart)' ("boot {0}" -f $b.ToString('yyyy-MM-dd HH:mm')) $b } } catch {}
 }
 
@@ -3363,20 +3565,31 @@ function FProtState {
     $o = [ordered]@{}
     try { $o['Memory integrity (HVCI) setting'] = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction Stop).Enabled } catch { $o['Memory integrity (HVCI) setting'] = 'n/a' }
     try { $o['Device Guard services running'] = ((Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop).SecurityServicesRunning -join ',') } catch { $o['Device Guard services running'] = 'n/a' }
+    $o['Defender real-time protection'] = 'no answer'; $o['Defender tamper protection'] = 'no answer'
     try { $mp = Get-MpComputerStatus -ErrorAction Stop; $o['Defender real-time protection'] = [string]$mp.RealTimeProtectionEnabled; $o['Defender tamper protection'] = [string]$mp.IsTamperProtected } catch {}
-    try { $pr = Get-MpPreference -ErrorAction Stop; $o['Defender exclusions (paths/extensions/processes)'] = ("{0}/{1}/{2}" -f @($pr.ExclusionPath).Count, @($pr.ExclusionExtension).Count, @($pr.ExclusionProcess).Count) } catch {}
+    # compared by content: swapping one exclusion for another leaves the number the same
+    try { $pr = Get-MpPreference -ErrorAction Stop; $all = @(@($pr.ExclusionPath) + @($pr.ExclusionExtension) + @($pr.ExclusionProcess) + @($pr.ExclusionIpAddress) | Where-Object { $_ } | Sort-Object); $o['Defender exclusions'] = ("{0} set{1}" -f $all.Count, $(if ($all.Count) { ': ' + ($all -join ' | ') } else { '' })) } catch { $o['Defender exclusions'] = 'no answer' }
     return $o
+}
+
+# Did a protection only become stricter (switched on, or an exclusion taken away)? Still worth a line, because it can hide what was allowed before.
+function FStricter([string]$what, [string]$was, [string]$now) {
+    if ($what -like 'Defender exclusions*') {
+        $a = @(($was -replace '^\d+ set(: )?', '') -split ' \| ' | Where-Object { $_ }); $b = @(($now -replace '^\d+ set(: )?', '') -split ' \| ' | Where-Object { $_ })
+        return ($b.Count -lt $a.Count -and @($b | Where-Object { $a -notcontains $_ }).Count -eq 0)
+    }
+    return (($was -eq 'False' -and $now -eq 'True') -or ($was -in '0', 'n/a', '' -and $now -eq '1'))
 }
 
 function FGpuSample {
     $r = @{}
+    # the counter names are translated on Windows in other languages; this list has the same names everywhere
     try {
-        $cs = Get-Counter -Counter '\GPU Engine(*)\Utilization Percentage' -ErrorAction Stop
-        foreach ($s in $cs.CounterSamples) {
-            if ($s.CookedValue -le 0) { continue }
-            if ($s.InstanceName -match 'pid_(\d+)_.*engtype_(.+)$') { $k = "$($matches[1])|$($matches[2])"; $r[$k] = [double]$r[$k] + [double]$s.CookedValue }
+        foreach ($s in @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop)) {
+            $v = [double]$s.UtilizationPercentage; if ($v -le 0) { continue }
+            if ([string]$s.Name -match 'pid_(\d+)_.*engtype_(.+)$') { $k = "$($matches[1])|$($matches[2])"; $r[$k] = [double]$r[$k] + $v }
         }
-    } catch {}
+    } catch { if (-not $global:FGpuNoted) { $global:FGpuNoted = $true; FNote ('Graphics-card use per program could not be read on this PC: ' + $_.Exception.Message) } }
     return $r
 }
 
@@ -3416,12 +3629,12 @@ function FRunSampler {
     $heavyFiles = @('FScanVersionInfo', 'FScanImports', 'FScanSideload', 'FScanCertQuality', 'FScanDefenderChanges')
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $info = @{}; $last = @{}; $total = @{}; $rates = @{}; $gpu = @{}
-    $removable = $sync.Removable; $remNow = @{}; $remEver = @{}; $startRem = $null
+    $removable = $sync.Removable; $remNow = @{}; $remEver = @{}; $startRem = $null; $usbLast = @{}
     $capture = New-Object System.Collections.ArrayList; $evLast = Get-Date
-    $logCount = @{}; $protBase = $null; $bamBase = $null; $tzBase = $null
+    $logCount = @{}; $protBase = $null; $protGone = @{}; $bamBase = $null; $tzBase = $null
     $lastWall = [DateTime]::UtcNow; $lastMono = 0.0; $lastTick = 0.0
     $heavyDue = 30.0; $matchSeen = $null; $lastGpu = -99.0; $lastProt = -99.0; $lastEv = -99.0; $lastX = -99.0; $ticks = 0
-    $cores = [Environment]::ProcessorCount; $allMask = [int64]([math]::Pow(2, [math]::Min($cores, 62)) - 1)
+    $cores = [Environment]::ProcessorCount; $allMask = $(if ($cores -ge 64) { [int64]-1 } else { ([int64]1 -shl $cores) - 1 })
     $heavy = @('FScanUsbVendors', 'FScanVersionInfo', 'FScanImports', 'FScanSideload', 'FScanCertQuality', 'FScanRemoteTools', 'FScanLanFeed', 'FScanVirtualization', 'FScanDefenderChanges')
     try { [TimeZoneInfo]::ClearCachedData(); $tzBase = [TimeZoneInfo]::Local.Id } catch {}
     try { $map = @([RecForensic]::DeviceMap()); $bamBase = @{}; foreach ($r in @(FReadBam $map)) { if ($r.Path -match $global:FUserRx) { $bamBase[$r.Path.ToLower()] = $r.Path } } } catch { $bamBase = $null }
@@ -3434,13 +3647,20 @@ function FRunSampler {
         # clock steadiness and sleep (11, 12)
         $wall = [DateTime]::UtcNow; $dw = ($wall - $lastWall).TotalSeconds; $dm = $now - $lastMono
         if ($dm -gt 60) { FCheckU 'Monitoring' 'The live sampler was paused or the PC slept for a while' ("{0:N0} s gap at {1}" -f $dm, (Get-Date).ToString('HH:mm:ss')) }
-        elseif ([math]::Abs($dw - $dm) -gt 3) { FCheckU 'Tampering evidence' 'The system clock jumped relative to a steady timer (possible time tampering)' ("clock moved {0:N1} s while a steady timer measured {1:N1} s, at {2}" -f $dw, $dm, (Get-Date).ToString('HH:mm:ss')) }
+        elseif ([math]::Abs($dw - $dm) -gt 3) {
+            $jd = ("clock moved {0:N1} s while a steady timer measured {1:N1} s, at {2}" -f $dw, $dm, (Get-Date).ToString('HH:mm:ss'))
+            # Windows writes down every change of its clock and who made it; the main script reads and judges those records. Only a large change without a record is odd.
+            $rec = $false; try { foreach ($tw in @((Get-Date).AddMinutes(-5), (Get-Date).AddSeconds(-$dw).AddMinutes(-5))) { if (@(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-General'; Id = 1; StartTime = $tw } -MaxEvents 1 -ErrorAction Stop).Count) { $rec = $true; break } } } catch {}
+            if ($rec -or [math]::Abs($dw - $dm) -lt 60) { FNote ('The PC clock was adjusted: ' + $jd) }
+            else { FCheckU 'Tampering evidence' 'The system clock jumped relative to a steady timer (possible time tampering)' ($jd + '; Windows has no record of who changed it') }
+        }
         $lastWall = $wall; $lastMono = $now
         try { [TimeZoneInfo]::ClearCachedData(); if ($tzBase -and [TimeZoneInfo]::Local.Id -ne $tzBase) { FCheckU 'Tampering evidence' 'The Windows time zone changed during the session' ("{0} -> {1}" -f $tzBase, [TimeZoneInfo]::Local.Id); $tzBase = [TimeZoneInfo]::Local.Id } } catch {}
 
         # removable drives (3)
         $cur = FRemovableLetters
-        if ($ticks % 3 -eq 1) { $u = FUsbDiskLetters; foreach ($k in $u.Keys) { $cur[$k] = $u[$k] } }
+        if ($ticks % 3 -eq 1) { $usbLast = FUsbDiskLetters }   # a USB hard disk is not in the quick list, so without this it looked removed two times out of three
+        foreach ($k in $usbLast.Keys) { if (Test-Path -LiteralPath "$($k):\") { $cur[$k] = $usbLast[$k] } }
         if ($null -eq $startRem) { $startRem = @{}; foreach ($k in $cur.Keys) { $startRem[$k] = 1 } }
         foreach ($k in $cur.Keys) {
             if (-not $remNow.ContainsKey($k)) {
@@ -3483,7 +3703,14 @@ function FRunSampler {
         if (($now - $lastProt) -ge 60) {
             $lastProt = $now; $ps = FProtState
             if ($null -eq $protBase) { $protBase = $ps }
-            else { foreach ($k in $ps.Keys) { if ($protBase.Contains($k) -and $protBase[$k] -ne $ps[$k]) { FCheckU 'Windows Defender' 'A protection setting changed during the session' ("{0}: {1} -> {2} (seen at {3})" -f $k, $protBase[$k], $ps[$k], (Get-Date).ToString('HH:mm:ss')) } } }
+            else {
+                foreach ($k in @($ps.Keys)) {
+                    if ($protBase[$k] -eq $ps[$k]) { continue }
+                    if ($ps[$k] -eq 'no answer') { if (-not $protGone[$k]) { $protGone[$k] = $true; FCheckU 'Windows Defender' 'A protection stopped answering during the session, so changes to it cannot be seen' ("{0}: {1} -> no answer (seen at {2})" -f $k, $protBase[$k], (Get-Date).ToString('HH:mm:ss')) }; continue }
+                    if ($protBase[$k] -ne 'no answer') { FCheckU 'Windows Defender' $(if (FStricter $k $protBase[$k] $ps[$k]) { 'A protection became stricter during the session (switched on, or an exclusion was taken away)' } else { 'A protection setting changed during the session' }) ("{0}: {1} -> {2} (seen at {3})" -f $k, $protBase[$k], $ps[$k], (Get-Date).ToString('HH:mm:ss')) }
+                    $protBase[$k] = $ps[$k]
+                }
+            }
         }
 
         # live event capture and event-log health (1, 2)
@@ -3492,10 +3719,10 @@ function FRunSampler {
             foreach ($sp in (FEvSpecs)) {
                 $evs = @(); try { $evs = @(Get-WinEvent -FilterHashtable @{ LogName = $sp.L; Id = $sp.Ids; StartTime = $since } -MaxEvents 300 -ErrorAction Stop) } catch {}
                 foreach ($e in $evs) {
-                    $txt = ([string]$e.Message -split "`r?`n")[0]
-                    if ($e.Id -eq 4688) { $m4 = [regex]::Match([string]$e.Message, 'New Process Name:\s+(.+)'); if ($m4.Success) { $txt = $m4.Groups[1].Value.Trim() } else { continue }; if (FTrustedWin $txt) { continue } }
+                    if ($e.Id -eq 4688) { $txt = ''; try { $txt = [string]$e.Properties[5].Value } catch {}; if (-not $txt) { $txt = '(program name not recorded)' } elseif (FWindowsFile $txt) { continue } }
+                    else { $txt = ([string]$e.Message -split "`r?`n")[0] }
                     if ($capture.Count -lt 3000) { [void]$capture.Add([PSCustomObject]@{ Time = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'); Log = $sp.Tag; Id = $e.Id; Provider = [string]$e.ProviderName; Text = $(if ($txt.Length -gt 220) { $txt.Substring(0, 220) } else { $txt }) }) }
-                    if ($e.Id -in 1102, 104) { FCheckU 'Tampering evidence' 'An event log was cleared (captured live, so the evidence survives the wipe)' ("{0} log, event {1} at {2}: {3}" -f $sp.Tag, $e.Id, $e.TimeCreated.ToString('HH:mm:ss'), $txt) $e.TimeCreated }
+                    if ($e.Id -in 1102, 104 -and [string]$e.ProviderName -eq 'Microsoft-Windows-Eventlog') { FCheckU 'Tampering evidence' 'An event log was cleared (captured live, so the evidence survives the wipe)' ("{0} log, event {1} at {2}: {3}" -f $sp.Tag, $e.Id, $e.TimeCreated.ToString('HH:mm:ss'), $txt) $e.TimeCreated }
                 }
                 try {
                     $ll = Get-WinEvent -ListLog $sp.L -ErrorAction Stop; $cnt = [int64]$ll.RecordCount
@@ -3516,7 +3743,7 @@ function FRunSampler {
             if ($sus.Count -gt 0) {
                 Start-Sleep -Milliseconds 1500
                 $again = @{}; foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) { $again[[int]$p.Id] = 1 }
-                foreach ($o in $sus.Keys) { if (-not $again.ContainsKey($o)) { try { $chk = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $o) -ErrorAction Stop } catch { $chk = $null }; if ($chk -or $sus[$o] -like '*endpoint') { FCheckU 'Software' 'A process ID appears in network or WMI listings but is missing from the normal process list (hidden-process indicator)' ("process number {0} {1}{2}" -f $o, $sus[$o], $(if ($chk) { "; WMI name " + $chk.Name } else { '' })) } } }
+                foreach ($o in $sus.Keys) { if (-not $again.ContainsKey($o)) { $alive = $true; try { $alive = [RecMem]::ProcessExists([int]$o) } catch {}; if (-not $alive) { continue }; try { $chk = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $o) -ErrorAction Stop } catch { $chk = $null }; if ($chk -or $sus[$o] -like '*endpoint') { FCheckU 'Software' 'A process ID appears in network or WMI listings but is missing from the normal process list (hidden-process indicator)' ("process number {0} {1}{2}" -f $o, $sus[$o], $(if ($chk) { "; WMI name " + $chk.Name } else { '' })) } } }
             }
         }
 
@@ -3533,6 +3760,7 @@ function FRunSampler {
                 try { & $h } catch { FAdd 'COVER' '' ("{0} failed: {1}" -f $h, $_.Exception.Message) }
                 if ($deferred.Contains($h)) { $deferred.Remove($h) }
             }
+            $lastWall = [DateTime]::UtcNow; $lastMono = $sw.Elapsed.TotalSeconds
         }
         # V12.1: sample every 10 s while a match runs, every 15 s while idle (about a third fewer wake-ups outside the match)
         $tickNow = $tick; if (-not $active) { $tickNow = 15 }
@@ -3541,7 +3769,8 @@ function FRunSampler {
 
     # ---- wrap-up ----
     foreach ($k in $remEver.Keys) { $sync.Removable[$k] = @{ First = $remEver[$k]; Label = '' } }
-    try { FScanDefenderChanges; FScanClockPower } catch {}
+    # the Recycle Bin is looked at again: what the player deleted during the match was not in it at the start
+    foreach ($h in 'FScanDefenderChanges', 'FScanClockPower', 'FScanRecycleBin') { if ($sync.Hard) { break }; try { if ($h -eq 'FScanRecycleBin') { FScanRecycleBin -OnlyNew } else { & $h } } catch { FAdd 'COVER' '' ("{0} failed: {1}" -f $h.Substring(1), $_.Exception.Message) } }
     try {
         if ($bamBase) { $map = @([RecForensic]::DeviceMap()); $now2 = @{}; foreach ($r in @(FReadBam $map)) { $now2[$r.Path.ToLower()] = 1 }; $gone = @($bamBase.Keys | Where-Object { -not $now2.ContainsKey($_) }); if ($gone.Count -gt 0) { FCheckU 'Tampering evidence' 'Execution-history (BAM) entries for programs in user folders that existed when the script started are gone' ("{0} entr(ies) removed; first: {1}" -f $gone.Count, (($gone | Select-Object -First 5 | ForEach-Object { $bamBase[$_] }) -join ' | ')) } }
     } catch {}
@@ -3565,7 +3794,7 @@ function FRunSampler {
             FCheckU 'Software' $(if ($unsig) { 'An unsigned program used a steady, regular amount of CPU every few seconds (pattern match, low confidence)' } else { 'A program used a steady, regular amount of CPU every few seconds (pattern match, low confidence)' }) ("{0} (process number {1}) {2}; average {3:P1} of one core, variation {4:P0}, active in {5:P0} of {6} samples" -f $t.Name, $t.Id, $t.Path, $t.Mean, $t.Cv, $t.Frac, $t.N)
         }
         if ($t.Prio -in 'High', 'RealTime' -and $s.Status -ne 'Valid' -and $t.Name -notmatch '(?i)^roblox') { FCheckU 'Software' 'An unsigned program runs at High or Realtime priority (informational)' ("{0} (process number {1}) {2}; priority {3}" -f $t.Name, $t.Id, $t.Path, $t.Prio) }
-        if ($t.Aff -gt 0 -and $t.Aff -ne $allMask -and $s.Status -ne 'Valid' -and $t.Name -notmatch '(?i)^roblox') { FCheckU 'Software' 'An unsigned program is pinned to specific CPU cores (informational)' ("{0} (process number {1}) {2}; affinity mask {3} of {4} cores" -f $t.Name, $t.Id, $t.Path, $t.Aff, $cores) }
+        if ($t.Aff -ne 0 -and $t.Aff -ne $allMask -and $s.Status -ne 'Valid' -and $t.Name -notmatch '(?i)^roblox') { FCheckU 'Software' 'An unsigned program is pinned to specific CPU cores (informational)' ("{0} (process number {1}) {2}; affinity mask {3} of {4} cores" -f $t.Name, $t.Id, $t.Path, $t.Aff, $cores) }
     }
     # GPU table
     $grows = @(); $byPid = @{}
@@ -3597,6 +3826,7 @@ function FMemDeep([int]$procId, [string]$name, [string]$path) {
     if (-not ('RecMem' -as [type])) { return }
     $tag = "{0} (process number {1}) {2}" -f $name, $procId, $path
     $mm = @(); try { $mm = @([RecMem]::HiddenModules($procId)) } catch { return }
+    if (@($mm | Where-Object { $_ -like 'ERR|*' }).Count -gt 0) { FNote ("Loaded files of {0} could not be compared: {1}" -f $name, (@($mm)[0])) }
     foreach ($ln in @($mm | Where-Object { $_ -like 'U|*' })) {
         $f = $ln.Split('|', 3); $mp = [string]$f[2]
         if ($mp -eq '(no file name)') {
@@ -3604,7 +3834,7 @@ function FMemDeep([int]$procId, [string]$name, [string]$path) {
             continue
         }
         $sg = FSig $mp
-        if ($sg.Status -eq 'Valid') { continue }
+        if (-not (FBad $sg) -and $sg.Status -ne 'Missing') { continue }
         FCheckU 'Memory' 'A process has a file-backed DLL mapped in memory that is missing from its module list and has no valid signature (hidden or unlinked module; some .NET programs map assemblies this way)' ("{0}; {1}; signature {2}" -f $tag, $mp, $sg.Status)
     }
     $tt = @(); try { $tt = @([RecMem]::ThreadStarts($procId)) } catch { return }
@@ -3619,12 +3849,46 @@ function FMemDeep([int]$procId, [string]$name, [string]$path) {
 # ORIGINS (added): where programs came from and what was deleted. Read-only. Only matches are recorded;
 # the full browser history is never copied into the package.
 # =====================================================================================================
-$global:FCheatNameRx = '(?i)(krnl|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse ?x|kdmapper|cheat ?engine|aimbot|trigger ?bot|wall ?hack|spoofer|injector|executor|undetected|hwid ?spoof|dma ?(cheat|fuser|firmware)|extreme ?injector|xenos|wearedevs|v3rmillion|unknowncheats)'
+# Names of real cheats and cheat tools inside a file name, and (second list) ordinary words that cheats like to use but other programs use as well.
+$global:FCheatNameRx = '(?i)(?<![a-z])(krnl|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse ?[xz]|opiumware|dx9ware|matrix ?hub|vega ?x|kdmapper|cheat ?engine|extreme ?injector|xenos(64)?|wearedevs|v3rmillion|unknowncheats|aim ?bot|trigger ?bot|wall ?hacks?|hwid ?(spoof(er)?|changer)|dma ?(cheat|fuser|firmware)|arceus ?x)(?![a-z])|roblox[ _.\-]*(executor|exploit|cheat|hack|injector|aim ?bot|esp)(?![a-z])|(?<![a-z])(wave|xeno|swift|zenith|volt|potassium|seliware|velocity|bunni|ronix|delta|codex|hydrogen|evon|cryptic|volcano|awp|zorara|nezur|lucid)[ _.\-]*(executor|exploit|injector)(?![a-z])'
+$global:FCheatWordRx = '(?i)(?<![a-z])(spoofer|injector|executor|undetected|cheats?|exploit)(?![a-z])'
 $global:FCheatSiteRx = '(?i)(^|\.)(wearedevs\.net|v3rmillion\.net|scriptblox\.com|rscripts\.net|unknowncheats\.me|cheatengine\.org|mpgh\.net)$'
-$global:FCheatUrlRx  = '(?i)(wearedevs|v3rmillion|scriptblox|rscripts\.net|unknowncheats|cheatengine\.org|mpgh\.net|roblox(?:[-_+ ]|%20)*(executor|exploit)|(executor|exploit)(?:[-_+ ]|%20)*roblox|krnl|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse(?:[-_+ ]|%20)*x|wave(?:[-_+ ]|%20)*executor|xeno(?:[-_+ ]|%20)*executor|aimbot|triggerbot|wallhack|hwid(?:[-_+ ]|%20)*spoof|dma(?:[-_+ ]|%20)*(cheat|card|fuser|firmware)|undetected(?:[-_+ ]|%20)*(cheat|exploit|executor))'
+$global:FCheatUrlRx  = '(?i)(wearedevs|v3rmillion|scriptblox|rscripts\.net|unknowncheats|cheatengine\.org|mpgh\.net|roblox(?:[-_+ ]|%20)*(executor|exploit)|(executor|exploit)(?:[-_+ ]|%20)*roblox|(?<![a-z0-9])krnl(?![a-z0-9])|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse(?:[-_+ ]|%20)*x(?![a-z0-9])|(?<![a-z0-9])(wave|xeno|swift|zenith|volt|potassium|seliware|velocity|bunni|ronix|delta|codex|hydrogen|evon|cryptic|volcano|awp|zorara|nezur)(?:[-_+ ]|%20)*(executor|exploit|injector)|aimbot|triggerbot|wallhack|hwid(?:[-_+ ]|%20)*spoof|(?<![a-z0-9])dma(?:[-_+ ]|%20)*(cheat|card|fuser|firmware)|undetected(?:[-_+ ]|%20)*(cheat|exploit|executor))'
 $global:FProgExtRx   = '(?i)\.(exe|dll|sys|scr|bat|cmd|ps1|vbs|msi|jar|lua|luau|rbxm|rbxl|zip|rar|7z|iso)$'
 $global:FExeOnlyRx   = '(?i)\.(exe|dll|sys|scr|bat|cmd|ps1|vbs|msi|jar)$'
 
+# What a file or folder name says: 'cheat' = the name of a known cheat or cheat tool, 'word' = an ordinary word that some cheats use too, '' = nothing.
+function FNameSays([string]$leaf) {
+    $b = FBase $leaf
+    if ($leaf -match $global:FCheatNameRx -or (FToolName $b) -eq 'cheat') { return 'cheat' }
+    if ($leaf -match $global:FCheatWordRx -or $b -match [string]$global:FCtx.ToolWeakRx) { return 'word' }
+    return ''
+}
+# Every file in the folders where downloads and small programs usually end up: @{ Files; Complete }. Listed once and used by the two checks below.
+# Links to other folders are not followed. The newest files come first; a copied file keeps its old change date, so the later of both dates counts.
+function FUserFiles {
+    if ($global:FUserFileList) { return $global:FUserFileList }
+    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
+    $own = @(FUserFolders); $seen = @{}; $all = New-Object System.Collections.ArrayList; $full = $true
+    foreach ($r in ($own + @("$env:LOCALAPPDATA\Temp", $env:PUBLIC | Where-Object { $_ }) + @(FExtraAppRoots))) {
+        if (-not $full) { break }
+        $most = $(if ($own -contains $r) { 5 } else { 3 })
+        $todo = New-Object System.Collections.Stack; $todo.Push(@([string]$r, 0))
+        while ($todo.Count -gt 0) {
+            if ((FBudgetUsed $t0 $h0) -gt 150) { $full = $false; break }
+            FYieldToRoblox
+            $x = $todo.Pop(); $k = ([string]$x[0]).TrimEnd('\').ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
+            $items = @(); try { $items = ([System.IO.DirectoryInfo][string]$x[0]).GetFileSystemInfos() } catch { continue }
+            foreach ($i in $items) {
+                if ($i -isnot [System.IO.DirectoryInfo]) { [void]$all.Add($i) }
+                elseif ($x[1] -lt $most -and -not (([int]$i.Attributes -band 0x400) -and $i.LinkType)) { $todo.Push(@($i.FullName, ($x[1] + 1))) }
+            }
+        }
+    }
+    $sorted = @($all | Sort-Object -Property @{ Expression = { [math]::Max($_.CreationTimeUtc.Ticks, $_.LastWriteTimeUtc.Ticks) } } -Descending)
+    $global:FUserFileList = @{ Files = $sorted; Complete = $full; Folders = $seen.Count }
+    return $global:FUserFileList
+}
 function FShortUrl([string]$u) { if (-not $u) { return '' }; if ($u.Length -gt 120) { return $u.Substring(0, 120) + '...' }; return $u }
 function FUrlHost([string]$u) { if ($u -match '^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^/@?#]*@)?([^/:?#]+)') { return $matches[1].ToLower() }; return '' }
 
@@ -3643,186 +3907,203 @@ function FZoneInfo([string]$file) {
 }
 
 # Extra scan roots: the program folders inside AppData and LocalAppData (cheats are often installed there).
-# Top-level folders of well-known apps with huge caches are skipped; the 40 most recently changed folders are used.
+# Top-level folders of well-known apps with huge caches are skipped; the most recently changed folders come first.
 function FExtraAppRoots {
     $skip = '(?i)^(Microsoft|Packages|Google|Mozilla|BraveSoftware|Temp|Discord|discord|Spotify|Steam|NVIDIA.*|CrashDumps|D3DSCache|Adobe|Apple Computer|ConnectedDevicesPlatform|PackageManagement|Comms|Roblox|pip|npm|npm-cache|Programs|Opera Software|Slack|Zoom|Teams|Code|Packages)$'
     $out = @()
     foreach ($b in @($env:LOCALAPPDATA, $env:APPDATA)) {
         if (-not $b -or -not (Test-Path -LiteralPath $b)) { continue }
-        foreach ($d in @(Get-ChildItem -LiteralPath $b -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $skip } | Sort-Object LastWriteTime -Descending | Select-Object -First 40)) { $out += $d.FullName }
+        foreach ($d in @(Get-ChildItem -LiteralPath $b -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $skip } | Sort-Object LastWriteTime -Descending | Select-Object -First 200)) { $out += $d.FullName }
     }
     $pr = "$env:LOCALAPPDATA\Programs"
-    if (Test-Path -LiteralPath $pr) { foreach ($d in @(Get-ChildItem -LiteralPath $pr -Directory -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 25)) { $out += $d.FullName } }
+    if (Test-Path -LiteralPath $pr) { foreach ($d in @(Get-ChildItem -LiteralPath $pr -Directory -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 100)) { $out += $d.FullName } }
     return @($out)
 }
 function FScanOriginFiles {
     $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
-    $strong = [string]$global:FCtx.ToolStrongRx; $weak = [string]$global:FCtx.ToolWeakRx
-    $roots = @(FUserFolders) + @("$env:LOCALAPPDATA\Temp", $env:PUBLIC | Where-Object { $_ }) + @(FExtraAppRoots)
-    $files = @{}
-    foreach ($r in $roots) {
-        if (-not (Test-Path -LiteralPath $r)) { continue }
-        if ((FBudgetUsed $t0 $h0) -gt 80) { FPartial 'Download-folder sweep stopped after 80 seconds.'; break }
-        foreach ($f in @(Get-ChildItem -LiteralPath $r -Recurse -Depth 3 -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $global:FProgExtRx } | Select-Object -First 1500)) { $files[$f.FullName.ToLower()] = $f }
-    }
-    $list = @($files.Values | Sort-Object LastWriteTime -Descending | Select-Object -First 700)
-    $rows = @(); $sigChecks = 0; $unsigned = @(); $cut14 = (Get-Date).AddDays(-14); $cut60 = (Get-Date).AddDays(-60)
+    $uf = FUserFiles
+    if (-not $uf.Complete) { FPartial 'Download-folder sweep: listing the user folders took longer than 150 seconds, so not every folder was listed.' }
+    $list = @($uf.Files | Where-Object { $_.Name -match $global:FProgExtRx })
+    $rows = @(); $sigChecks = 0; $unsigned = @(); $words = @(); $n = 0; $cut14 = (Get-Date).AddDays(-14); $cut60 = (Get-Date).AddDays(-60)
     foreach ($f in $list) {
-        if ((FBudgetUsed $t0 $h0) -gt 140) { FPartial 'Download-folder analysis stopped after 140 seconds.'; break }
-        $base = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-        $zi = FZoneInfo $f.FullName
+        # the name of every program and archive is looked at; reading download records and signatures takes time, so that is done for the newest ones
+        $says = FNameSays $f.Name; $new = ($n -lt 700); $n++
+        if (-not $new -and $says -ne 'cheat') { continue }
+        if ((FBudgetUsed $t0 $h0) -gt 200) { FPartial ('Download-folder analysis stopped after 200 seconds ({0} of {1} programs and archives done).' -f $n, $list.Count); break }
+        $far = FCloudOnly $f
+        $zi = $null; if (-not $far) { $zi = FZoneInfo $f.FullName }
         $hostTxt = ''
         if ($zi) { $hostTxt = (FUrlHost $zi.HostUrl); if (-not $hostTxt) { $hostTxt = (FUrlHost $zi.Referrer) } }
-        $nameHit = ($f.Name -match $global:FCheatNameRx) -or ($base -match $strong)
-        $weakHit = ($base -match $weak)
-        $sig = $null
-        if ($f.Name -match $global:FExeOnlyRx -and ($nameHit -or $weakHit -or ($f.CreationTime -ge $cut14 -and $sigChecks -lt 60))) { $sig = FSig $f.FullName; $sigChecks++ }
-        if ($weakHit -and -not $nameHit -and $sig -and $sig.Status -ne 'Valid') { $nameHit = $true }
-        $sigTxt = $(if ($sig) { [string]$sig.Status } else { 'not checked' })
-        if ($zi -and $f.CreationTime -ge $cut60 -and $rows.Count -lt 150) {
+        $sig = $null; $recent = ($f.CreationTime -ge $cut14 -or $f.LastWriteTime -ge $cut14)
+        if ($f.Name -match $global:FExeOnlyRx -and ($says -or ($recent -and $sigChecks -lt 150))) { $sig = FSig $f.FullName; $sigChecks++ }
+        $sigTxt = $(if ($far) { 'not checked (kept in the cloud only)' } elseif ($sig) { [string]$sig.Status } else { 'not checked' })
+        $dates = ("created {0}; modified {1}" -f $f.CreationTime.ToString('yyyy-MM-dd HH:mm'), $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+        if ($zi -and $f.CreationTime -ge $cut60 -and $rows.Count -lt 400) {
             $rows += [PSCustomObject]@{ File = $f.FullName; Created = $f.CreationTime.ToString('yyyy-MM-dd HH:mm'); Modified = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'); SizeKB = [math]::Round($f.Length / 1KB); Zone = $zi.Zone; HostUrl = (FShortUrl $zi.HostUrl); Referrer = (FShortUrl $zi.Referrer); Signature = $sigTxt }
         }
         $from = $(if ($hostTxt) { "; downloaded from {0}" -f $hostTxt } else { '' })
-        if ($nameHit) { FCheckU 'Downloads' 'A file in a user download or work folder has a name linked to cheat, injector or spoofer tools' ("{0}; created {1}; modified {2}; signature {3}{4}" -f $f.FullName, $f.CreationTime.ToString('yyyy-MM-dd HH:mm'), $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'), $sigTxt, $from) $f.CreationTime }
+        if ($says -eq 'cheat') { FCheckU 'Downloads' 'A file in a user download or work folder has a name linked to cheat, injector or spoofer tools' ("{0}; {1}; signature {2}{3}" -f $f.FullName, $dates, $sigTxt, $from) $f.CreationTime }
+        elseif ($says -eq 'word' -and (-not $sig -or (FBad $sig))) { $words += ("{0} ({1}; signature {2}{3})" -f $f.FullName, $dates, $sigTxt, $from) }
         if ($zi) {
             $hs = @((FUrlHost $zi.HostUrl), (FUrlHost $zi.Referrer)) | Where-Object { $_ }
             if (@($hs | Where-Object { $_ -match $global:FCheatSiteRx }).Count -gt 0) { FCheckU 'Downloads' 'A downloaded file came from (or was referred by) a known cheat website' ("{0}; host {1}; created {2}" -f $f.FullName, (@($hs | Select-Object -Unique) -join ', '), $f.CreationTime.ToString('yyyy-MM-dd HH:mm')) $f.CreationTime }
             elseif (("{0} {1}" -f $zi.HostUrl, $zi.Referrer) -match $global:FCheatUrlRx) { FCheckU 'Downloads' 'A downloaded file has a web address containing cheat-related words' ("{0}; address {1}; created {2}" -f $f.FullName, (FShortUrl $(if ($zi.HostUrl) { $zi.HostUrl } else { $zi.Referrer })), $f.CreationTime.ToString('yyyy-MM-dd HH:mm')) $f.CreationTime }
         }
-        if ($sig -and $f.CreationTime -ge $cut14 -and $sig.Status -ne 'Valid' -and $sig.Status -ne 'Missing' -and $unsigned.Count -lt 12) { $unsigned += ("{0} (created {1}; {2})" -f $f.FullName, $f.CreationTime.ToString('yyyy-MM-dd'), $sig.Status) }
+        if ($sig -and $recent -and (FBad $sig)) { $unsigned += ("{0} (created {1}; {2})" -f $f.FullName, $f.CreationTime.ToString('yyyy-MM-dd'), $sig.Status) }
     }
     if ($rows.Count -gt 0) { FAdd 'DATA' '34_download_origins' '' '' $null @($rows) }
-    if ($unsigned.Count -gt 0) { FCheckU 'Downloads' 'Unsigned programs or DLLs were created in user folders in the last 14 days (list for staff to eyeball)' ("{0} shown; {1}" -f $unsigned.Count, ($unsigned -join ' | ')) }
+    if ($words.Count -gt 0) { FCheckU 'Downloads' 'Files in user folders have an ordinary word in their name that some cheat programs use too (weak match, often unrelated)' ("{0} file(s). {1}" -f $words.Count, ((@($words | Select-Object -First 15)) -join ' | ')) }
+    if ($unsigned.Count -gt 0) { FCheckU 'Downloads' 'Unsigned programs or DLLs were created in user folders in the last 14 days (list for staff to eyeball)' ("{0} file(s){1}; {2}" -f $unsigned.Count, $(if ($unsigned.Count -gt 25) { ', the newest 25 are shown' } else { '' }), ((@($unsigned | Select-Object -First 25)) -join ' | ')) }
     # folders named after cheat tools (cheats often install to a folder named after themselves)
-    $dirRoots = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData) + @(FUserFolders) + @("$env:SystemDrive\")
+    $dirRoots = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData, $global:FPfDir, $global:FPf86Dir) + @(FUserFolders)
+    $dirRoots += @(FDriveRoots 'Fixed')
     $nd = 0
     foreach ($r in $dirRoots) {
         if (-not $r -or -not (Test-Path -LiteralPath $r)) { continue }
         foreach ($d in @(Get-ChildItem -LiteralPath $r -Directory -Force -ErrorAction SilentlyContinue)) {
-            $nd++
-            if ($d.Name -match $global:FCheatNameRx -or $d.Name -match $strong) { FCheckU 'Downloads' 'A folder has a name linked to cheat, injector or spoofer tools' ("{0}; created {1}; modified {2}" -f $d.FullName, $d.CreationTime.ToString('yyyy-MM-dd HH:mm'), $d.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) $d.CreationTime }
-            elseif ($d.Name -match $weak) { FCheckU 'Downloads' 'A folder is named like an ordinary word that some cheat programs use as their name (weak match, often unrelated)' ("{0}; created {1}; modified {2}" -f $d.FullName, $d.CreationTime.ToString('yyyy-MM-dd HH:mm'), $d.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) $d.CreationTime }
+            $nd++; $says = FNameSays $d.Name
+            $facts = ("{0}; created {1}; modified {2}" -f $d.FullName, $d.CreationTime.ToString('yyyy-MM-dd HH:mm'), $d.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+            if ($says -eq 'cheat') { FCheckU 'Downloads' 'A folder has a name linked to cheat, injector or spoofer tools' $facts $d.CreationTime }
+            elseif ($says -eq 'word') { FCheckU 'Downloads' 'A folder is named like an ordinary word that some cheat programs use as their name (weak match, often unrelated)' $facts $d.CreationTime }
         }
     }
-    FNote ("Origins: {0} program/archive file(s) examined in user folders ({1} with a download record), {2} top-level folder(s) name-checked, {3} signature(s) read." -f $list.Count, $rows.Count, $nd, $sigChecks)
+    FNote ("Origins: {0} file(s) listed in {1} folder(s); the names of {2} program(s) and archive(s) were compared, download records and signatures were read for the newest 700 ({3} with a download record, {4} signature(s)); {5} top-level folder(s) name-checked." -f $uf.Files.Count, $uf.Folders, $list.Count, $rows.Count, $sigChecks, $nd)
 }
 
 # Names in Windows' Recent list also survive after the file itself is deleted.
 function FScanRecentLinks {
-    $strong = [string]$global:FCtx.ToolStrongRx
     $n = 0
     foreach ($d in @("$env:APPDATA\Microsoft\Windows\Recent")) {
         if (-not (Test-Path -LiteralPath $d)) { continue }
         foreach ($l in @(Get-ChildItem -LiteralPath $d -Filter *.lnk -File -Force -ErrorAction SilentlyContinue)) {
             $n++
             $nm = [IO.Path]::GetFileNameWithoutExtension($l.Name)
-            $b = [IO.Path]::GetFileNameWithoutExtension($nm)
-            if ($nm -match $global:FCheatNameRx -or $b -match $strong) { FCheckU 'Recent files' 'The Windows Recent list has an entry with a name linked to cheat, injector or spoofer tools (the file may be deleted now)' ("{0}; last opened {1}" -f $nm, $l.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) $l.LastWriteTime }
+            if ((FNameSays $nm) -eq 'cheat') { FCheckU 'Recent files' 'The Windows Recent list has an entry with a name linked to cheat, injector or spoofer tools (the file may be deleted now)' ("{0}; last opened {1}" -f $nm, $l.LastWriteTime.ToString('yyyy-MM-dd HH:mm')) $l.LastWriteTime }
         }
     }
     FNote ("Recent-files check: {0} shortcut(s) name-checked." -f $n)
 }
 
 # $I files in the Recycle Bin keep the original path and the deletion time of every deleted file.
-function FScanRecycleBin {
-    $root = Join-Path $env:SystemDrive '$Recycle.Bin'
-    if (-not (Test-Path -LiteralPath $root)) { FNote 'Recycle Bin check: no Recycle Bin folder found.'; return }
-    $strong = [string]$global:FCtx.ToolStrongRx
-    $ss = $global:FCtx.SessionStart; $since = (Get-Date).AddDays(-14); $n = 0; $shown = 0
-    foreach ($sd in @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue)) {
-        foreach ($i in @(Get-ChildItem -LiteralPath $sd.FullName -Filter '$I*' -File -Force -ErrorAction SilentlyContinue)) {
-            $b = $null; try { $b = [System.IO.File]::ReadAllBytes($i.FullName) } catch { continue }
-            if ($null -eq $b -or $b.Length -lt 30) { continue }
-            $n++
-            $ver = [BitConverter]::ToInt64($b, 0)
-            $del = FFileTime $b 16
-            $p = ''
-            try {
-                if ($ver -eq 2) { $len = [BitConverter]::ToInt32($b, 24); if ($len -gt 1 -and $b.Length -ge (28 + ($len - 1) * 2)) { $p = [System.Text.Encoding]::Unicode.GetString($b, 28, ($len - 1) * 2) } }
-                elseif ($ver -eq 1) { $p = [System.Text.Encoding]::Unicode.GetString($b, 24, [math]::Min(520, $b.Length - 24)).Split([char]0)[0] }
-            } catch { continue }
-            if (-not $p) { continue }
-            $leaf = FLeaf $p; $base = FBase $p
-            $when = $(if ($del) { $del.ToString('yyyy-MM-dd HH:mm') } else { 'time unknown' })
-            $isProg = ($leaf -match $global:FProgExtRx)
-            if ($leaf -match $global:FCheatNameRx -or $base -match $strong) { FCheckU 'Recycle Bin' 'A file with a cheat-linked name was deleted to the Recycle Bin' ("{0}; deleted {1}" -f $p, $when) $del }
-            elseif ($isProg -and $del -and $ss -and $del -ge $ss) { FCheckU 'Recycle Bin' 'A program or archive was deleted to the Recycle Bin after the script started' ("{0}; deleted {1}" -f $p, $when) $del }
-            elseif ($isProg -and $del -and $del -ge $since -and $shown -lt 20) { $shown++; FCheckU 'Recycle Bin' 'Programs or archives were deleted to the Recycle Bin in the last 14 days' ("{0}; deleted {1}" -f $p, $when) $del }
+function FScanRecycleBin([switch]$OnlyNew) {
+    $ss = $global:FCtx.SessionStart; $since = (Get-Date).AddDays(-14); $n = 0; $bins = 0; $old = @()
+    foreach ($dr in @(FDriveRoots 'Fixed', 'Removable')) {
+        $root = Join-Path $dr '$Recycle.Bin'; if (-not (Test-Path -LiteralPath $root)) { continue }; $bins++
+        foreach ($sd in @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue)) {
+            foreach ($i in @(Get-ChildItem -LiteralPath $sd.FullName -Filter '$I*' -File -Force -ErrorAction SilentlyContinue)) {
+                if ($OnlyNew -and $ss -and $i.CreationTime -lt $ss) { continue }
+                $b = $null; try { $b = [System.IO.File]::ReadAllBytes($i.FullName) } catch { continue }
+                if ($null -eq $b -or $b.Length -lt 30) { continue }
+                $n++
+                $ver = [BitConverter]::ToInt64($b, 0)
+                $del = FFileTime $b 16
+                $p = ''
+                try {
+                    if ($ver -eq 2) { $len = [BitConverter]::ToInt32($b, 24); if ($len -gt 1 -and $b.Length -ge (28 + ($len - 1) * 2)) { $p = [System.Text.Encoding]::Unicode.GetString($b, 28, ($len - 1) * 2) } }
+                    elseif ($ver -eq 1) { $p = [System.Text.Encoding]::Unicode.GetString($b, 24, [math]::Min(520, $b.Length - 24)).Split([char]0)[0] }
+                } catch { continue }
+                if (-not $p) { continue }
+                $leaf = FLeaf $p; $facts = ("{0}; deleted {1}" -f $p, $(if ($del) { $del.ToString('yyyy-MM-dd HH:mm') } else { 'time unknown' }))
+                $isProg = ($leaf -match $global:FProgExtRx); $isDir = ($leaf -notmatch '\.[A-Za-z0-9]{1,5}$'); $inRun = ($del -and $ss -and $del -ge $ss)
+                if ((FNameSays $leaf) -eq 'cheat') {
+                    if ($isProg -or $isDir) { FCheckU 'Recycle Bin' 'A file with a cheat-linked name was deleted to the Recycle Bin' $facts $del }
+                    else { FCheckU 'Recycle Bin' 'A deleted picture, video or document names a cheat in its file name' $facts $del }
+                }
+                elseif ($isProg -and $inRun) { FCheckU 'Recycle Bin' 'A program or archive was deleted to the Recycle Bin after the script started' $facts $del }
+                elseif ($isProg -and $del -and $del -ge $since) { $old += [PSCustomObject]@{ T = $del; X = $facts } }
+            }
         }
     }
-    FNote ("Recycle Bin check: {0} deleted-item record(s) read. Shift-delete and an emptied bin leave no record here." -f $n)
+    if (-not $OnlyNew -and $old.Count -gt 0) {
+        $top = @($old | Sort-Object T -Descending | Select-Object -First 25)
+        FCheckU 'Recycle Bin' 'Programs or archives were deleted to the Recycle Bin in the last 14 days' ("{0} file(s). Newest: {1}" -f $old.Count, ((@($top | ForEach-Object { $_.X })) -join ' | ')) $top[0].T
+    }
+    FNote ("Recycle Bin check{0}: {1} deleted-item record(s) read on {2} drive(s). Shift-delete and an emptied bin leave no record here." -f $(if ($OnlyNew) { ' (repeated after the match, new entries only)' } else { '' }), $n, $bins)
 }
 
-# Browser history files are SQLite databases. Instead of parsing them, the printable web addresses and
-# download paths are read straight from the file (works while the browser is open, also finds deleted rows).
-function FRawStrings([string]$path, [string]$rxText, [int]$maxMB = 150, [int]$maxHits = 4000) {
+# Browser history files are SQLite databases. Instead of parsing them, cheat-related words and download paths are looked up straight in
+# the file (works while the browser is open, also finds deleted rows). Only text around a match is kept: @{ Hits; Paths; Complete }.
+function FRawStrings([string]$path, [long]$maxBytes = 600MB) {
     FYieldToRoblox
-    $set = New-Object 'System.Collections.Generic.HashSet[string]'
-    $fs = $null
+    $hits = New-Object 'System.Collections.Generic.HashSet[string]'; $paths = New-Object 'System.Collections.Generic.HashSet[string]'
+    $r = @{ Hits = @(); Paths = @(); Complete = $false; Why = '' }; $fs = $null
     try {
         $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]7)
-        $enc = [System.Text.Encoding]::GetEncoding(28591)
-        $rx = New-Object System.Text.RegularExpressions.Regex($rxText)
-        $buf = New-Object byte[] (4 * 1024 * 1024); $carry = ''; $total = [long]0; $limit = [long]$maxMB * 1024 * 1024
-        while ($total -lt $limit) {
+        $enc = [System.Text.Encoding]::GetEncoding(28591); $utf = [System.Text.Encoding]::UTF8   # one character per byte while searching; names in other alphabets are put together afterwards
+        $rxWord = New-Object System.Text.RegularExpressions.Regex($global:FCheatUrlRx, 'Compiled')
+        $rxPath = New-Object System.Text.RegularExpressions.Regex('(?:file:///)?[A-Za-z]:[\\/][\x20-\x39\x3b-\x7e\x80-\xff]{3,240}?\.(?:exe|dll|zip|rar|7z|msi|bat|cmd|ps1|lua|luau|iso|scr|jar)(?![A-Za-z0-9])|(?:file:///)?[A-Za-z]:[\\/][\x20-\x39\x3b-\x7e\x80-\xff]{3,240}?\.(?:exe|dll|zip|rar|7z|msi|bat|ps1|lua|iso|scr)(?=[A-Za-z]:[\\/])', 'Compiled, IgnoreCase')
+        $buf = New-Object byte[] (4 * 1024 * 1024); $carry = ''; $total = [long]0; $r.Complete = $true
+        while ($true) {
+            if ($total -ge $maxBytes) { $r.Complete = $false; $r.Why = 'the file is larger than 600 MB'; break }
             $n = $fs.Read($buf, 0, $buf.Length); if ($n -le 0) { break }
             $total += $n
             $txt = $carry + $enc.GetString($buf, 0, $n)
-            foreach ($m in $rx.Matches($txt)) { [void]$set.Add($m.Value); if ($set.Count -ge $maxHits) { break } }
-            if ($set.Count -ge $maxHits) { break }
-            if ($txt.Length -gt 400) { $carry = $txt.Substring($txt.Length - 400) } else { $carry = $txt }
+            $files = @($rxPath.Matches($txt)); $k = 0
+            foreach ($m in $rxWord.Matches($txt)) {
+                if ($hits.Count -ge 2000) { break }
+                while ($k -lt $files.Count -and ($files[$k].Index + $files[$k].Length) -le $m.Index) { $k++ }
+                if ($k -lt $files.Count -and $files[$k].Index -le $m.Index) { continue }   # the word is part of the name of a downloaded file, which is judged below
+                # the web address the word belongs to starts at the last "http" before it, with nothing but readable text in between
+                $from = $m.Index; $a = $txt.LastIndexOf('http', $m.Index, [math]::Min($m.Index + 1, 400), [StringComparison]::OrdinalIgnoreCase)
+                if ($a -ge 0 -and $txt.Substring($a, $m.Index - $a) -notmatch '[\x00-\x1f]') { $from = $a }
+                $to = $m.Index + $m.Length; $lim = [math]::Min($txt.Length, $m.Index + 200); while ($to -lt $lim -and $txt[$to] -gt ' ') { $to++ }
+                [void]$hits.Add($utf.GetString($enc.GetBytes($txt.Substring($from, $to - $from))))
+            }
+            foreach ($m in $files) {
+                if ($paths.Count -ge 3000) { break }
+                $v = $utf.GetString($enc.GetBytes($m.Value)); if ($v -like 'file:///*') { try { $v = [Uri]::UnescapeDataString($v.Substring(8)) } catch { continue } }
+                [void]$paths.Add($v.Replace('/', '\'))
+            }
+            if ($txt.Length -gt 600) { $carry = $txt.Substring($txt.Length - 600) } else { $carry = $txt }
         }
-    } catch {} finally { if ($fs) { $fs.Dispose() } }
-    return @($set)
+    } catch { $r.Complete = $false; $r.Why = $_.Exception.Message } finally { if ($fs) { $fs.Dispose() } }
+    $r.Hits = @($hits); $r.Paths = @($paths)
+    return $r
 }
 
 function FBrowserFiles {
-    $out = @()
-    $chrome = @{ 'Chrome' = "$env:LOCALAPPDATA\Google\Chrome\User Data"; 'Edge' = "$env:LOCALAPPDATA\Microsoft\Edge\User Data"; 'Brave' = "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data"; 'Vivaldi' = "$env:LOCALAPPDATA\Vivaldi\User Data"; 'Chromium' = "$env:LOCALAPPDATA\Chromium\User Data" }
-    foreach ($b in $chrome.Keys) {
-        $root = $chrome[$b]; if (-not (Test-Path -LiteralPath $root)) { continue }
-        foreach ($pf in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -match '^Profile \d+$' })) {
-            $h = Join-Path $pf.FullName 'History'; if (Test-Path -LiteralPath $h) { $out += [PSCustomObject]@{ Browser = "$b ($($pf.Name))"; Path = $h } }
+    $out = @(); $roots = [ordered]@{ 'Chrome' = "$env:LOCALAPPDATA\Google\Chrome\User Data"; 'Edge' = "$env:LOCALAPPDATA\Microsoft\Edge\User Data"; 'Brave' = "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data"; 'Vivaldi' = "$env:LOCALAPPDATA\Vivaldi\User Data"; 'Chromium' = "$env:LOCALAPPDATA\Chromium\User Data"; 'Opera' = "$env:APPDATA\Opera Software\Opera Stable"; 'Opera GX' = "$env:APPDATA\Opera Software\Opera GX Stable" }
+    # every other browser built on Chromium keeps the same folder layout (Yandex, Thorium, Arc, beta versions of the ones above, ...)
+    foreach ($g in @("$env:LOCALAPPDATA\*\User Data", "$env:LOCALAPPDATA\*\*\User Data", "$env:LOCALAPPDATA\Packages\*\LocalCache\Local\*\User Data")) {
+        foreach ($d in @(Get-Item -Path $g -Force -ErrorAction SilentlyContinue)) { if ($d.PSIsContainer -and @($roots.Values) -notcontains $d.FullName) { $roots[(($d.FullName.Substring($env:LOCALAPPDATA.Length + 1)) -replace '\\User Data$', '')] = $d.FullName } }
+    }
+    foreach ($b in @($roots.Keys)) {
+        $root = [string]$roots[$b]; if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($pf in @($root) + @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(Default|Guest Profile|Profile \d+)$' } | ForEach-Object { $_.FullName })) {
+            foreach ($nm in 'History', 'History-journal', 'History-wal') { $h = Join-Path $pf $nm; if (Test-Path -LiteralPath $h -PathType Leaf) { $out += [PSCustomObject]@{ Browser = $(if ($pf -eq $root) { $b } else { "$b ($(FLeaf $pf))" }); Path = $h } } }
         }
     }
-    foreach ($o in @(@('Opera', "$env:APPDATA\Opera Software\Opera Stable"), @('Opera GX', "$env:APPDATA\Opera Software\Opera GX Stable"))) {
-        $h = Join-Path $o[1] 'History'; if (Test-Path -LiteralPath $h) { $out += [PSCustomObject]@{ Browser = $o[0]; Path = $h } }
+    foreach ($f in @(@('Firefox', "$env:APPDATA\Mozilla\Firefox\Profiles"), @('LibreWolf', "$env:APPDATA\librewolf\Profiles"), @('Waterfox', "$env:APPDATA\Waterfox\Profiles"), @('Zen', "$env:APPDATA\zen\Profiles"), @('Floorp', "$env:APPDATA\Floorp\Profiles"))) {
+        if (-not (Test-Path -LiteralPath $f[1])) { continue }
+        foreach ($pf in @(Get-ChildItem -LiteralPath $f[1] -Directory -Force -ErrorAction SilentlyContinue)) { foreach ($nm in 'places.sqlite', 'places.sqlite-wal') { $h = Join-Path $pf.FullName $nm; if (Test-Path -LiteralPath $h -PathType Leaf) { $out += [PSCustomObject]@{ Browser = "$($f[0]) ($($pf.Name))"; Path = $h } } } }
     }
-    $ff = "$env:APPDATA\Mozilla\Firefox\Profiles"
-    if (Test-Path -LiteralPath $ff) { foreach ($pf in @(Get-ChildItem -LiteralPath $ff -Directory -ErrorAction SilentlyContinue)) { $h = Join-Path $pf.FullName 'places.sqlite'; if (Test-Path -LiteralPath $h) { $out += [PSCustomObject]@{ Browser = "Firefox ($($pf.Name))"; Path = $h } } } }
     return $out
 }
 
 function FScanBrowserHistory {
-    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date; $strong = [string]$global:FCtx.ToolStrongRx
+    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     $bf = @(FBrowserFiles)
-    if ($bf.Count -eq 0) { FNote 'Browser history: no Chrome, Edge, Brave, Opera, Vivaldi or Firefox history file was found.'; return }
-    $nf = 0
+    if ($bf.Count -eq 0) { FNote 'Browser history: no history file of a known browser was found.'; return }
+    $nf = 0; $by = [ordered]@{}
     foreach ($b in $bf) {
-        if ((FBudgetUsed $t0 $h0) -gt 120) { FPartial 'Browser-history sweep stopped after 120 seconds.'; break }
-        $nf++
-        $urls = @(FRawStrings $b.Path 'https?://[\x21-\x7e]{6,300}')
-        $site = @(); $words = @()
-        foreach ($u in $urls) {
-            $h = FUrlHost $u; if (-not $h) { continue }
-            if ($h -match $global:FCheatSiteRx) { $site += $u }
-            elseif ($u -match $global:FCheatUrlRx) { $words += $u }
+        if ((FBudgetUsed $t0 $h0) -gt 180) { FPartial 'Browser-history sweep stopped after 180 seconds.'; break }
+        if (-not $by.Contains($b.Browser)) { $by[$b.Browser] = @{ Site = @(); Words = @(); Hit = @(); Gone = @() } }
+        $x = $by[$b.Browser]; $r = FRawStrings $b.Path
+        if ($r.Complete) { $nf++ } else { FGap 'BrowserHistory' ('{0}: {1}' -f $b.Browser, $r.Why) }
+        foreach ($u in $r.Hits) { if ((FUrlHost $u) -match $global:FCheatSiteRx) { $x.Site += $u } else { $x.Words += $u } }
+        foreach ($p in $r.Paths) {
+            if ((FNameSays (FLeaf $p)) -eq 'cheat') { $x.Hit += $p }
+            if (-not (FExists $p)) { $x.Gone += $p }
         }
-        $site = @($site | Select-Object -Unique); $words = @($words | Select-Object -Unique)
-        if ($site.Count -gt 0) { FCheckU 'Browser' 'A browser history file contains addresses of known cheat websites' ("{0}; {1} address(es); examples: {2}" -f $b.Browser, $site.Count, ((@($site | Select-Object -First 4) | ForEach-Object { FShortUrl $_ }) -join ' | ')) }
-        if ($words.Count -gt 0) { FCheckU 'Browser' 'A browser history file contains web addresses or searches with cheat-related words (read the examples; the words can also appear in news or security pages)' ("{0}; {1} address(es); examples: {2}" -f $b.Browser, $words.Count, ((@($words | Select-Object -First 4) | ForEach-Object { FShortUrl $_ }) -join ' | ')) }
-        # download targets recorded by Chromium-based browsers
-        $dl = @(FRawStrings $b.Path '[A-Za-z]:\\Users\\[\x20-\x7e]{3,200}?\.(?:exe|dll|zip|rar|7z|msi|bat|ps1|lua|iso|scr)' 5 600)
-        $gone = @(); $hit = @()
-        foreach ($p in $dl) {
-            $leaf = FLeaf $p
-            if ($leaf -match $global:FCheatNameRx -or (FBase $p) -match $strong) { $hit += $p }
-            if (-not (FExists $p) -and $gone.Count -lt 40) { $gone += $p }
-        }
-        if ($hit.Count -gt 0) { FCheckU 'Browser' 'A browser download record has a file name linked to cheat, injector or spoofer tools' ("{0}; {1}" -f $b.Browser, ((@($hit | Select-Object -Unique -First 5)) -join ' | ')) }
-        if ($gone.Count -gt 0) { FCheckU 'Browser' 'Programs or archives recorded as downloaded by a browser no longer exist on disk (installers are often deleted; look at the names)' ("{0}; {1} no longer present; first: {2}" -f $b.Browser, $gone.Count, ((@($gone | Select-Object -Unique -First 6)) -join ' | ')) }
     }
-    FNote ("Browser history: {0} history file(s) read as raw text; only matches are recorded." -f $nf)
+    foreach ($bn in @($by.Keys)) {
+        $x = $by[$bn]; $site = @($x.Site | Select-Object -Unique); $words = @($x.Words | Select-Object -Unique); $hit = @($x.Hit | Select-Object -Unique); $gone = @($x.Gone | Select-Object -Unique)
+        if ($site.Count -gt 0) { FCheckU 'Browser' 'A browser history file contains addresses of known cheat websites' ("{0}; {1} address(es); examples: {2}" -f $bn, $site.Count, ((@($site | Select-Object -First 6) | ForEach-Object { FShortUrl $_ }) -join ' | ')) }
+        if ($words.Count -gt 0) { FCheckU 'Browser' 'A browser history file contains web addresses or searches with cheat-related words (read the examples; the words can also appear in news or security pages)' ("{0}; {1} address(es); examples: {2}" -f $bn, $words.Count, ((@($words | Select-Object -First 6) | ForEach-Object { FShortUrl $_ }) -join ' | ')) }
+        if ($hit.Count -gt 0) { FCheckU 'Browser' 'A browser download record has a file name linked to cheat, injector or spoofer tools' ("{0}; {1}" -f $bn, ((@($hit | Select-Object -First 8)) -join ' | ')) }
+        if ($gone.Count -gt 0) { FCheckU 'Browser' 'Programs or archives recorded as downloaded by a browser no longer exist on disk (installers are often deleted; look at the names)' ("{0}; {1} no longer present; first: {2}" -f $bn, $gone.Count, ((@($gone | Select-Object -First 15)) -join ' | ')) }
+    }
+    FNote ("Browser history: {0} of {1} history file(s) searched completely for cheat-related words and downloaded programs; only matches are recorded. Private windows and cleared history leave nothing here." -f $nf, $bf.Count)
 }
 
 # =====================================================================================================
@@ -3861,7 +4142,8 @@ function FSameText([string]$a, [string]$b) {
 function FIsPlaceholder([string]$s) {
     $t = ([string]$s).Trim()
     if (-not $t) { return $true }
-    if ($t -match '(?i)^(to be filled.*|default string|none|n/?a|not applicable|not specified|system serial number|base board serial number|chassis serial number|o\.e\.m\.?|unknown|serial ?number|0+|1234567890?|123456789|0123456789|x+|\.+|-+)$') { return $true }
+    if ($t -match '(?i)^(to be filled.*|\$?\(?default[ _]string\)?|none|null|empty|invalid|n/?a|not (applicable|specified|available|provided|present)|system (serial number|product name|manufacturer|version)|base ?board serial number|(type\d+ - )?(board|chassis) serial number|(mb|bss|cs)-0?1?23456789\w*|o\.?e\.?m\.?|unknown|standard|serial( ?number)?|sku|0+|0?123456789(0|abcdef)?|x+|\.+|-+)$') { return $true }
+    if ($t -match '(?i)^03000200-0400-0500-0006-000700080009$') { return $true }   # the UUID of many boards whose maker never set one
     $n = FNorm $t
     if ($n.Length -ge 6 -and ($n.ToCharArray() | Select-Object -Unique).Count -eq 1) { return $true }
     if ($t -match '^[0F-]+$' -and $t.Length -ge 16) { return $true }
@@ -3876,6 +4158,8 @@ function FScanHwid {
     try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1 } catch {}
     try { $csp = Get-CimInstance Win32_ComputerSystemProduct -ErrorAction Stop | Select-Object -First 1 } catch {}
     try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop | Select-Object -First 1 } catch {}
+
+    if (-not $bb -and -not $bios -and -not $csp) { FGap 'Hwid: motherboard and BIOS data' 'Windows (WMI) did not answer' }
 
     # 1. SMBIOS values: live WMI answer versus the copy Windows wrote to the registry at boot
     $rb = $null; try { $rb = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction Stop } catch {}
@@ -3934,7 +4218,7 @@ function FScanHwid {
     }
 
     # 4. disks: WMI disk drive versus the Storage API versus the boot-time SCSI registry copy
-    $dd = @(); try { $dd = @(Get-CimInstance Win32_DiskDrive -ErrorAction Stop) } catch {}
+    $dd = @(); try { $dd = @(Get-CimInstance Win32_DiskDrive -ErrorAction Stop) } catch { FGap 'Hwid: disk drives' $_.Exception.Message }
     $gd = @(); try { $gd = @(Get-Disk -ErrorAction Stop) } catch {}
     $pdk = @(); try { $pdk = @(Get-PhysicalDisk -ErrorAction Stop) } catch {}
     $scsi = @()
@@ -3977,7 +4261,14 @@ function FScanHwid {
         FCheckU 'Hardware identity' 'A physical network adapter has a hand-set MAC address (NetworkAddress override in the registry; used by MAC spoofers; some people set it for privacy or ISP reasons)' ("{0}; address {1}" -f $desc, $na)
     }
     try {
-        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })) { $fp += [PSCustomObject]@{ Component = ("MAC {0}" -f $a.Name); Hash16 = (FHash16 (FNorm ([string]$a.MacAddress))); Note = '' } }
+        foreach ($a in @(Get-NetAdapter -Physical -ErrorAction Stop)) {
+            $mac = FNorm ([string]$a.MacAddress); $built = FNorm ([string]$a.PermanentAddress)
+            if ($a.Status -eq 'Up') { $fp += [PSCustomObject]@{ Component = ("MAC {0}" -f $a.Name); Hash16 = (FHash16 $(if ($built) { $built } else { $mac })); Note = '' } }
+            if (-not $mac -or -not $built -or $mac -eq $built -or $built -match '^0+$' -or [string]$a.InterfaceDescription -match '(?i)(virtual|bridge|team|vpn|hyper-v|vmware|virtualbox|bluetooth)') { continue }
+            # Windows can give a wireless card a random address by itself (a privacy setting), so there it is only written down
+            if ([string]$a.PhysicalMediaType -match '802\.11|wireless|wwan') { FNote ("Hardware identity: the wireless adapter {0} uses a different address than the one built into it. Windows does this when 'random hardware addresses' is on." -f $a.InterfaceDescription) }
+            else { FCheckU 'Hardware identity' 'A wired network adapter runs with a hand-set MAC address (it differs from the address built into the card; used by MAC spoofers, sometimes also set for an internet provider)' ("{0}" -f $a.InterfaceDescription) }
+        }
     } catch {}
 
     # 6. machine IDs rewritten after Windows was installed (registry key last-write time)
@@ -4004,27 +4295,23 @@ function FScanHwid {
 # Input hardware: one USB device that offers both a serial (COM) port and a mouse or keyboard is how Arduino-style
 # and KMBox-style input emulators present themselves. Some gaming peripherals do this too.
 function FScanInputHardware {
-    $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     $devs = @()
-    try { $devs = @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { [string]$_.Class -in @('Ports', 'Mouse', 'Keyboard') -or [string]$_.InstanceId -like 'HID\VID_*' }) } catch { return }
-    $rows = @(); $groups = @{}; $n = 0
+    try { $devs = @(Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { [string]$_.Class -in @('Ports', 'Mouse', 'Keyboard') -or [string]$_.InstanceId -like 'HID\VID_*' }) } catch { FGap 'InputHardware: connected devices' $_.Exception.Message; return }
+    $rows = @(); $groups = @{}
     foreach ($d in $devs) {
-        if ($n -ge 160) { break }
-        FYieldToRoblox
-        if ((FBudgetUsed $t0 $h0) -gt 45) { FPartial 'Input-device sweep stopped after 45 seconds.'; break }
-        $n++
-        $cid = ''
-        try { $cid = [string](Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_ContainerId' -ErrorAction Stop).Data } catch {}
+        # Windows gives everything that belongs to one physical device the same container number; it is stored with the device
+        $cid = ''; try { $cid = [string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Enum\' + $d.InstanceId) -Name ContainerID -ErrorAction Stop).ContainerID } catch {}
         $vp = ''; if ([string]$d.InstanceId -match 'VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})') { $vp = ("{0}:{1}" -f $matches[1].ToUpper(), $matches[2].ToUpper()) }
         $rows += [PSCustomObject]@{ Name = [string]$d.FriendlyName; Class = [string]$d.Class; VidPid = $vp; Status = [string]$d.Status; Container = $cid }
-        if (-not $cid -or $cid -match '^\{?0{8}-0{4}-0{4}-0{4}-0{12}\}?$') { continue }
+        # all zeros = not known; the one ending in FFFF = built into the PC itself
+        if (-not $cid -or $cid -match '^\{?0{8}-0{4}-0{4}-(0{4}-0{12}|ffff-f{12})\}?$') { continue }
         if (-not $groups.ContainsKey($cid)) { $groups[$cid] = @() }
         $groups[$cid] += $rows[-1]
     }
     foreach ($cid in $groups.Keys) {
         $g = @($groups[$cid])
         $com = @($g | Where-Object { $_.Class -eq 'Ports' }); $inp = @($g | Where-Object { $_.Class -in @('Mouse', 'Keyboard') })
-        if ($com.Count -gt 0 -and $inp.Count -gt 0) {
+        if ($com.Count -gt 0 -and $inp.Count -gt 0 -and @($g | Where-Object { $_.VidPid }).Count -gt 0) {
             FCheckU 'Input hardware' 'One USB device offers both a serial (COM) port and a mouse or keyboard (how Arduino-style and KMBox-style input emulators appear; some gaming peripherals do this too)' ("{0}" -f ((@($g | ForEach-Object { "{0} [{1}] {2}" -f $_.Name, $_.Class, $_.VidPid }) | Select-Object -First 6) -join ' | '))
         }
     }
@@ -4034,62 +4321,73 @@ function FScanInputHardware {
 
 # =====================================================================================================
 # RENAMED / DISGUISED FILES ON DISK (added): complements the running-program check (FScanVersionInfo),
-# which only sees programs that are running at that moment. Read-only; the first 2 bytes of a file are read.
+# which only sees programs that are running at that moment. Read-only; only the start of a file is read.
 # =====================================================================================================
+# Is this file really a Windows program, whatever its name says? Looks for both parts of the program header ("MZ", and "PE" where the first part points to).
+function FIsProgram([string]$path) {
+    $fs = $null
+    try {
+        $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]7)
+        $b = New-Object byte[] 64; if ($fs.Read($b, 0, 64) -lt 64 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { return $false }
+        $at = [BitConverter]::ToInt32($b, 60); if ($at -lt 4 -or $at -gt ($fs.Length - 4)) { return $false }
+        $fs.Position = $at; if ($fs.Read($b, 0, 4) -lt 4) { return $false }
+        return ($b[0] -eq 0x50 -and $b[1] -eq 0x45 -and $b[2] -eq 0 -and $b[3] -eq 0)
+    } catch { return $false } finally { if ($fs) { $fs.Dispose() } }
+}
 function FScanRenamedFiles {
     $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
-    $strong = [string]$global:FCtx.ToolStrongRx
     $sysRx   = '(?i)^(svchost|csrss|lsass|winlogon|services|smss|wininit|explorer|conhost|dwm|audiodg|spoolsv|taskhostw?|runtimebroker|searchhost|searchindexer|msmpeng|ctfmon|sihost|fontdrvhost|dllhost|lsm)$'
     $brandRx = '(?i)^(msi ?afterburner|afterburner|rtss|rivatuner.*|obs(64|32)?|obs-?studio.*|nvidia.*|nvcontainer|geforce.*|discord(ptb|canary)?|roblox.*|chrome|msedge|firefox|steam(webhelper)?|spotify|malwarebytes.*|mbam|windows ?defender.*|razer.*|lghub.*|icue|hwinfo.*|cpu-?z|gpu-?z|winrar)$'
     $picRx = '(?i)\.(png|jpe?g|gif|bmp|ico|txt|pdf|docx?|xlsx?|mp3|mp4|wav|log|json|xml|ini|csv)$'
     $dblRx = '(?i)\.(png|jpe?g|gif|bmp|pdf|txt|docx?|xlsx?|mp3|mp4|zip|rar)\.(exe|scr|bat|cmd|com|ps1|vbs|msi)$'
-    $roots = @(FUserFolders) + @("$env:LOCALAPPDATA\Temp", $env:PUBLIC | Where-Object { $_ }) + @(FExtraAppRoots)
-    $files = @{}
-    foreach ($r in $roots) {
-        if (-not (Test-Path -LiteralPath $r)) { continue }
-        if ((FBudgetUsed $t0 $h0) -gt 70) { FPartial 'Renamed-file sweep stopped listing folders after 70 seconds.'; break }
-        foreach ($f in @(Get-ChildItem -LiteralPath $r -Recurse -Depth 3 -File -Force -ErrorAction SilentlyContinue | Select-Object -First 3000)) { $files[$f.FullName.ToLower()] = $f }
-    }
-    $list = @($files.Values | Sort-Object LastWriteTime -Descending | Select-Object -First 2500)
-    $nProg = 0; $nPe = 0; $sigChecks = 0
-    foreach ($f in $list) {
-        if ((FBudgetUsed $t0 $h0) -gt 150) { FPartial 'Renamed-file analysis stopped after 150 seconds.'; break }
-        $name = $f.Name; $base = [IO.Path]::GetFileNameWithoutExtension($name); $leaf = $base.ToLower()
-        $made = $f.CreationTime.ToString('yyyy-MM-dd HH:mm')
-        if ($name -match $dblRx) { FCheckU 'Disguised files' 'A file has a double extension that ends in a program type (for example photo.png.exe)' ("{0}; created {1}" -f $f.FullName, $made) $f.CreationTime }
-        if ($name -match '(?i)\.(exe|dll|scr|sys)$') {
+    $uf = FUserFiles; $nProg = 0; $nPe = 0; $i = 0; $far = 0; $older = 0; $n = 0; $cut = (Get-Date).AddDays(-90)
+    foreach ($f in $uf.Files) {
+        $i++
+        $name = $f.Name; $isExe = ($name -match '(?i)\.(exe|dll|scr|sys)$'); $dbl = ($name -match $dblRx)
+        if (-not $isExe -and -not $dbl) {
+            if ($name -notmatch $picRx -or $f.Length -lt 1024) { continue }
+            # opening tens of thousands of old pictures would take minutes: every file of the last 90 days is opened, and older ones up to 5000 in all
+            if ($nPe -ge 5000 -and $f.LastWriteTime -lt $cut -and $f.CreationTime -lt $cut) { $older++; continue }
+        }
+        $n++
+        if (($n % 20) -eq 0) { FYieldToRoblox; if ((FBudgetUsed $t0 $h0) -gt 240) { FPartial ('Renamed-file analysis stopped after 240 seconds; the newest {0} of {1} files were done.' -f $i, $uf.Files.Count); break } }
+        if (FCloudOnly $f) { $far++; continue }
+        $base = [IO.Path]::GetFileNameWithoutExtension($name); $leaf = $base.ToLower(); $made = $f.CreationTime.ToString('yyyy-MM-dd HH:mm')
+        if ($dbl) { $sg = FSig $f.FullName; if ($sg.Status -ne 'Valid' -or $sg.Self) { FCheckU 'Disguised files' 'A file has a double extension that ends in a program type (for example photo.png.exe)' ("{0}; signature {1}; created {2}" -f $f.FullName, $sg.Status, $made) $f.CreationTime } }
+        if ($isExe) {
             $nProg++
             $vi = $null; try { $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($f.FullName) } catch {}
-            if ($vi -and $leaf -notmatch $strong -and $leaf -notmatch $global:FCheatNameRx) {
-                $fields = @(@('original name', [string]$vi.OriginalFilename), @('internal name', [string]$vi.InternalName), @('product name', [string]$vi.ProductName), @('description', [string]$vi.FileDescription))
-                foreach ($pair in $fields) {
+            if ($vi -and (FNameSays $name) -ne 'cheat') {
+                foreach ($pair in @(@('original name', [string]$vi.OriginalFilename), @('internal name', [string]$vi.InternalName), @('product name', [string]$vi.ProductName), @('description', [string]$vi.FileDescription))) {
                     $v = ([string]$pair[1]).Trim(); if (-not $v) { continue }
                     if ($pair[0] -in @('original name', 'internal name')) { $v = FBase $v }
-                    if ($v.ToLower() -ne $leaf -and ($v -match $strong -or $v -match $global:FCheatNameRx)) {
+                    if ($v.ToLower() -ne $leaf -and (FNameSays $v) -eq 'cheat') {
                         FCheckU 'Software' 'A program file on disk was renamed: a built-in name in its file properties is on the cheat/tool-name list but its file name is not' ("{0}; file name '{1}', built-in {2} '{3}'; created {4}" -f $f.FullName, $base, $pair[0], $v, $made) $f.CreationTime
                         break
                     }
                 }
             }
-            if ($leaf -match $sysRx) {
-                $sg = FSig $f.FullName; $sigChecks++
-                FCheckU 'Disguised files' 'A file is named like a Windows system program but sits in a user folder (the real one lives in the Windows folder)' ("{0}; signature {1}; created {2}" -f $f.FullName, $sg.Status, $made) $f.CreationTime
+            if ($name -match '(?i)\.(exe|scr)$' -and $leaf -match $sysRx) {
+                # a real copy of the Windows file is only an odd place for it; the name on something else is a disguise
+                $sg = FSig $f.FullName
+                if (FBad $sg) { FCheckU 'Disguised files' 'A file without a valid signature is named like a Windows system program but sits in a user folder (the real one lives in the Windows folder)' ("{0}; signature {1}; created {2}" -f $f.FullName, $sg.Status, $made) $f.CreationTime }
+                elseif ([string]$sg.Cn -notmatch '(?i)^Microsoft ') { FCheckU 'Disguised files' 'A signed program from another maker uses the name of a program that belongs to Windows' ("{0}; signed by {1}; created {2}" -f $f.FullName, $sg.Cn, $made) $f.CreationTime }
             }
-            elseif ($leaf -match $brandRx -and $sigChecks -lt 80) {
-                $sg = FSig $f.FullName; $sigChecks++
-                if ($sg.Status -ne 'Valid') { FCheckU 'Disguised files' 'A file is named like a well-known program but has no valid signature and sits in a user folder' ("{0}; signature {1}; created {2}" -f $f.FullName, $sg.Status, $made) $f.CreationTime }
+            elseif ($name -match '(?i)\.(exe|scr)$' -and $leaf -match $brandRx) {
+                $sg = FSig $f.FullName
+                if (FBad $sg) { FCheckU 'Disguised files' 'A file is named like a well-known program but has no valid signature and sits in a user folder' ("{0}; signature {1}; created {2}" -f $f.FullName, $sg.Status, $made) $f.CreationTime }
             }
         }
-        elseif ($name -match $picRx -and $f.Length -ge 4096) {
-            $fs = $null
-            try {
-                $fs = New-Object System.IO.FileStream($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]7)
-                $b = New-Object byte[] 2; $got = $fs.Read($b, 0, 2); $nPe++
-                if ($got -eq 2 -and $b[0] -eq 0x4D -and $b[1] -eq 0x5A) { FCheckU 'Disguised files' 'A file with a picture, document or data extension is really a Windows program (it starts with a program header), so its name hides what it is' ("{0}; size {1} KB; created {2}" -f $f.FullName, [math]::Round($f.Length / 1KB), $made) $f.CreationTime }
-            } catch {} finally { if ($fs) { $fs.Dispose() } }
+        elseif (-not $dbl) {
+            $nPe++
+            if (FIsProgram $f.FullName) {
+                $sg = FSig $f.FullName; $facts = ("{0}; size {1} KB; signature {2}{3}; created {4}" -f $f.FullName, [math]::Round($f.Length / 1KB), $sg.Status, $(if ($sg.Cn) { " ($($sg.Cn))" } else { '' }), $made)
+                if ($sg.Status -eq 'Valid' -and -not $sg.Self) { FCheckU 'Disguised files' 'A signed program file is stored under a picture, document or data name (some updaters do this)' $facts $f.CreationTime }
+                else { FCheckU 'Disguised files' 'A file with a picture, document or data extension is really a Windows program (it starts with a program header), so its name hides what it is' $facts $f.CreationTime }
+            }
         }
     }
-    FNote ("Renamed-file check: {0} program file(s) compared with their built-in names, {1} non-program file(s) checked for a hidden program header. A renamed file that never runs is also caught by the staff known-hash list, which ignores names." -f $nProg, $nPe)
+    FNote ("Renamed-file check: {0} program file(s) compared with their built-in names, {1} non-program file(s) checked for a hidden program header{2}. A renamed file that never runs is also caught by the staff known-hash list, which ignores names." -f $nProg, $nPe, $(if ($far -or $older) { " ($older older file(s) and $far file(s) kept in the cloud only were not opened)" } else { '' }))
 }
 
 # =====================================================================================================
@@ -4099,10 +4397,10 @@ function FScanRenamedFiles {
 function FScanVisualAssist {
     $mode = [string]$global:FCtx.ScanMode
     if ($mode -ne 'Deep') { FNote ("Visual-assistance check skipped: it runs in Deep scan mode only (current mode: {0})." -f $mode); return }
-    $seen = @{}; $n = 0
+    $seen = @{}; $n = 0; $h0 = [double]$global:FHeldSeconds; $t0 = Get-Date
     foreach ($p in @(FProcs)) {
         $k = $p.Path.ToLower(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = 1
-        if ($n -ge 60) { break }
+        if ((FBudgetUsed $t0 $h0) -gt 90) { FPartial 'Visual-assistance check stopped after 90 seconds.'; break }
         $sig = FSig $p.Path
         if ($sig.Status -eq 'Valid' -and $sig.Subject -match $global:FTrustedSignerRx) { continue }
         $imp = @(FPeImports $p.Path); if ($imp.Count -eq 0) { continue }
@@ -4116,7 +4414,7 @@ function FScanVisualAssist {
         }
     }
     $roots = @(FUserFolders) + @("$env:APPDATA")
-    $pxRx = '(?i)(PixelSearch|PixelGetColor|ImageSearch|GetPixel|ImageGrab|pyautogui\.(pixel|screenshot|locateOnScreen)|cv2\.|mss\.)'
+    $pxRx = '(?i)\b(PixelSearch|PixelGetColor|ImageSearch|GetPixel|ImageGrab|pyautogui\.(pixel|screenshot|locateOnScreen)|cv2\.(inRange|matchTemplate|findContours|VideoCapture)|mss\.mss|dxcam|bettercam)\b'
     $inRx = '(?i)(\bClick\b|MouseClick|MouseMove|SendInput|mouse_event|pyautogui\.(click|moveTo|press)|mouse\.(click|move))'
     $trRx = '(?i)(trigger|tolerance|shade|0x[0-9A-Fa-f]{6}|colou?r)'
     $files = @(); $scanned = 0
@@ -4155,7 +4453,7 @@ function FWaitForRobloxIdle([int]$PollSeconds = 5) {
 
 function FRun([string]$which) {
     try { [System.Threading.Thread]::CurrentThread.Priority = 'BelowNormal' } catch {}
-    if ($global:FCtx.ExtraVuln) { $global:FVulnDrivers = @($global:FVulnDrivers) + @($global:FCtx.ExtraVuln | ForEach-Object { ([string]$_).ToLower() }) }
+    FInit
     $steps = @()
     if ($which -eq 'artifacts') { $steps = @('FScanPosture', 'FScanDefender', 'FScanExecHistory', 'FScanKnownHashes', 'FScanDrivers', 'FScanPersistence', 'FScanCerts', 'FScanDma', 'FScanProcessMemory', 'FScanVisualAssist') }
     elseif ($which -eq 'roblox') { $steps = @('FScanRobloxInstall') }
@@ -4311,16 +4609,24 @@ function Test-RemovableRuns {
     }
 }
 
+# Small functions of this script that the background scans use too. A background scan starts empty, so their text is sent along.
+$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName')
+function Get-SharedFunctionText { return ((@($global:SharedFunctions | ForEach-Object { 'function ' + $_ + ' {' + (Get-Item ('Function:\' + $_) -ErrorAction Stop).Definition + '}' }) -join "`r`n") + "`r`n") }
 function Start-BgForensic([string]$name, [string]$entry) {
     if (-not $global:EnableForensics -or -not $global:FullChecks) { return }
     try {
         $bag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
-        $ctx = @{ ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes; ExtraVuln = @($global:ExtraVuln); UserFolders = @(Get-UserFolders); Sync = $global:SamplerCtx; ScanMode = (Get-EffectiveScanMode) }
+        if ($null -eq $global:BgSigCache) { $global:BgSigCache = [hashtable]::Synchronized(@{}) }   # one list of signature answers for all background scans
+        $ctx = @{
+            ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; DevToolRx = $global:DevToolRx; MacroRx = $global:MacroRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes
+            AbusedDrivers = @($global:AbusedDrivers); ToolDrivers = @($global:ToolDrivers); ExtraVuln = @($global:ExtraVuln)
+            UserFolders = @(Get-UserFolders); RobloxFolders = @(Get-RobloxInstallFolders); SigCache = $global:BgSigCache; Sync = $global:SamplerCtx; ScanMode = (Get-EffectiveScanMode)
+        }
         $rs.SessionStateProxy.SetVariable('FBag', $bag)
         $rs.SessionStateProxy.SetVariable('FCtx', $ctx)
         $ps = [powershell]::Create(); $ps.Runspace = $rs
-        [void]$ps.AddScript($global:ForensicLib + "`r`nFRun '" + $entry + "'")
+        [void]$ps.AddScript((Get-SharedFunctionText) + $global:ForensicLib + "`r`nFRun '" + $entry + "'")
         $async = $ps.BeginInvoke()
         $global:BgJobs += [PSCustomObject]@{ Name = $name; PS = $ps; RS = $rs; Async = $async; Bag = $bag; Next = 0; Done = $false }
         $global:BgLedger.Started++
@@ -4328,39 +4634,48 @@ function Start-BgForensic([string]$name, [string]$entry) {
     } catch { Add-Note "Background scan '$name' could not start: $($_.Exception.Message)"; Set-Collector ('Background scan: ' + $name) 'Failed' $_.Exception.Message }
 }
 
+# Takes over what one background scan has written since the last time.
+function Read-ForensicBag($j) {
+    $n = $j.Bag.Count
+    for ($i = $j.Next; $i -lt $n; $i++) {
+        $it = $j.Bag[$i]
+        switch ($it.Kind) {
+            'CHECK'   { Add-Finding 'CHECK' $it.Area $it.Title $it.Detail $it.When }
+            'NOTE'    { Add-Note $it.Title }
+            'TL'      { Add-TL $it.Area $it.Title $it.When }
+            'COVER'   {
+                [void]$global:ForensicCover.Add($it.Title)
+                if ([string]$it.Title -match '(?i)(FAILED after| failed: )') { Set-Collector ('Background check: ' + (([string]$it.Title -split '[: ]')[0])) 'Failed' ([string]$it.Title) }
+                elseif ([string]$it.Title -match '^(?i)(time limit reached|delayed into the match): (.+)$') { Set-Collector ('Background check: ' + $matches[2]) 'Partially Completed' ([string]$it.Title) }
+            }
+            'DATA'    { $global:ForensicData[$it.Area] = $it.Extra }
+            'POSTURE' { $global:Posture += [PSCustomObject]@{ Name = $it.Area; Value = $it.Title; Note = $it.Detail; Status = $it.Extra } }
+        }
+    }
+    $j.Next = $n
+}
 # Pulls finished results into the findings. -Wait gives running jobs up to TimeoutSec to finish.
 function Merge-ForensicResults([switch]$Wait, [int]$TimeoutSec = 120) {
+    # the scans run side by side, so they share one deadline
+    $until = (Get-Date).AddSeconds($TimeoutSec); $dot = Get-Date
     foreach ($j in @($global:BgJobs)) {
         if ($j.Done) { continue }
-        if ($Wait -and -not $j.Async.IsCompleted) {
-            $t0 = Get-Date
-            while (-not $j.Async.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt $TimeoutSec) { Start-Sleep -Milliseconds 300 }
+        while ($Wait -and -not $j.Async.IsCompleted -and (Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 300
+            if (((Get-Date) - $dot).TotalSeconds -ge 20) { $dot = Get-Date; Write-Host ('  Still checking: {0} (at most {1} more minute(s))' -f $j.Name, [math]::Max(1, [math]::Ceiling(($until - (Get-Date)).TotalMinutes))) -ForegroundColor DarkGray }
         }
-        $n = $j.Bag.Count
-        for ($i = $j.Next; $i -lt $n; $i++) {
-            $it = $j.Bag[$i]
-            switch ($it.Kind) {
-                'CHECK'   { Add-Finding 'CHECK' $it.Area $it.Title $it.Detail $it.When }
-                'NOTE'    { Add-Note $it.Title }
-                'TL'      { Add-TL $it.Area $it.Title $it.When }
-                'COVER'   {
-                    [void]$global:ForensicCover.Add($it.Title)
-                    if ([string]$it.Title -match '(?i)(FAILED after| failed: )') { Set-Collector ('Background check: ' + (([string]$it.Title -split '[: ]')[0])) 'Failed' ([string]$it.Title) }
-                    elseif ([string]$it.Title -match '^(?i)(time limit reached|delayed into the match): (.+)$') { Set-Collector ('Background check: ' + $matches[2]) 'Partially Completed' ([string]$it.Title) }
-                }
-                'DATA'    { $global:ForensicData[$it.Area] = $it.Extra }
-                'POSTURE' { $global:Posture += [PSCustomObject]@{ Name = $it.Area; Value = $it.Title; Note = $it.Detail; Status = $it.Extra } }
-            }
-        }
-        $j.Next = $n
-        if ($j.Async.IsCompleted) {
+        # ask first whether it is finished, then read: results written in between belong to this round, not to nobody
+        $over = $j.Async.IsCompleted
+        Read-ForensicBag $j
+        if ($over) {
             $j.Done = $true; $global:BgLedger.Finished++
             try { [void]$j.PS.EndInvoke($j.Async) } catch { Add-Note "Background scan '$($j.Name)' ended with an error: $($_.Exception.Message)"; Set-Collector ('Background scan: ' + $j.Name) 'Failed' $_.Exception.Message }
             try { $j.PS.Dispose(); $j.RS.Close(); $j.RS.Dispose() } catch {}
         } elseif ($Wait) {
-            # a scan that overran is stopped (not left running), what it had produced so far was already merged above, and the note says so
+            # a scan that overran is stopped (not left running), what it had produced so far is kept, and the note says so
             $j.Done = $true; $global:BgLedger.StoppedOnTimeout++
             Stop-BackgroundJob $j
+            Read-ForensicBag $j
             Add-Note "Background scan '$($j.Name)' had not finished after $TimeoutSec s. It was stopped, and only the results it had produced by then were used."
             Set-Collector ('Background scan: ' + $j.Name) 'Partially Completed' ("stopped after $TimeoutSec s before it finished")
         }
@@ -4532,10 +4847,19 @@ function Scan-Localhost([string]$label = 'SCAN') {
         $pm = @{}; foreach ($p in (Get-ProcTable)) { $pm[[int]$p.PID] = $p }
         foreach ($c in (Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalAddress -in @('127.0.0.1', '::1') })) {
             $p = $pm[[int]$c.OwningProcess]
-            if (-not $p) { Add-Finding 'CHECK' 'Localhost' 'A localhost port is listening but its owning process cannot be found (process hidden or just exited)' ("{0}:{1} owner process number {2}" -f $c.LocalAddress, $c.LocalPort, $c.OwningProcess); continue }
+            if (-not $p) {
+                $facts = ("{0}:{1} owner process number {2}" -f $c.LocalAddress, $c.LocalPort, $c.OwningProcess)
+                # it may have started after the program list was read; or it closed and left the port to a program it had started
+                $q = Get-Process -Id ([int]$c.OwningProcess) -ErrorAction SilentlyContinue
+                if ($q) { $qp = ''; try { $qp = [string]$q.Path } catch {}; Report-ListenEntry $c.LocalAddress ([int]$c.LocalPort) ([int]$q.Id) ($q.Name + '.exe') $qp; continue }
+                $there = $true; try { $there = [RecMem]::ProcessExists([int]$c.OwningProcess) } catch {}
+                if ($there) { Add-Finding 'CHECK' 'Localhost' 'A localhost port is listening but its owning process cannot be found (process hidden or just exited)' $facts }
+                else { Add-Finding 'CHECK' 'Localhost' 'A localhost port is still open although the program that opened it has closed (a program it started can keep the port)' $facts }
+                continue
+            }
             Report-ListenEntry $c.LocalAddress ([int]$c.LocalPort) ([int]$p.PID) $p.Name $p.Path
         }
-    } catch { Add-Note "Localhost listener scan ($label) failed: $($_.Exception.Message)" }
+    } catch { Add-Note "Localhost listener scan ($label) failed: $($_.Exception.Message)"; Add-StepLimit 'access' ('the list of local servers could not be read: ' + $_.Exception.Message) }
 }
 
 function Scan-Overlays([string]$label = 'SCAN') {
@@ -5433,96 +5757,104 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
-    @{ Rx = 'Software \|.*file was replaced after the program ran'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The program file on disk is not the same file that ran during the check: its signature is different now. Programs that update themselves do this. Swapping a cheat for a harmless file would look the same.'; Look = 'Compare both signers and the start time; ask the player what updated it.' }
+    @{ Rx = 'Software \|[^|]*weak match';                      Cat = 'Cheat or tool software'; Pri = 3; Meaning = 'A program has an ordinary word as its name that some cheat programs also use (for example Wave, Delta or Loader). Usually unrelated.'; Look = 'Only look if nobody knows the program.' }
+    @{ Rx = 'Software \|[^|]*debugger or network viewer';      Cat = 'Cheat or tool software'; Pri = 2; Meaning = 'A tool that shows what programs do on the inside (a debugger or network viewer) was used on this PC. Developers use these tools too.'; Look = 'Check the time of the last run; ask the player what it was used for.' }
+    @{ Rx = 'Software \|[^|]*drive that is not connected';     Cat = 'USB / removable drives'; Pri = 2; Meaning = 'Windows remembers programs that were started from a drive that is not connected now, for example a USB stick that was pulled out.'; Look = 'Read the names and times; ask what was on the drive.' }
+    @{ Rx = 'Memory \|[^|]*refuses to be examined';            Cat = 'Hidden code in memory'; Pri = 1; Meaning = 'A program that nobody signed does not let even an administrator look at it. Windows, antivirus and anti-cheat programs protect themselves like this, but they are signed. An unsigned program needs help from a driver to do it.'; Look = 'Ask what the program is. Look for a driver that was installed around the same time.' }
+    @{ Rx = 'Memory \|[^|]*(replaced while the program was running|as plain data)'; Cat = 'Hidden code in memory'; Pri = 2; Meaning = 'The file of a running program is newer than the program itself, or an unsigned program keeps a second program in its memory. Updates and installers do this.'; Look = 'Check whether the program had just been updated or installed.' }
+    @{ Rx = 'Drivers \|[^|]*driver updates do this';           Cat = 'Drivers'; Pri = 3; Meaning = 'Windows installed drivers in the last two weeks. All of them are validly signed and in the usual folders, which is normal after a driver or Windows update.'; Look = 'Only look for a name that nobody expects.' }
+    @{ Rx = 'Localhost \|[^|]*program that opened it has closed'; Cat = 'Local servers / web radar'; Pri = 2; Meaning = 'A local port is still open, but the program that opened it is gone. A program it started can keep such a port open.'; Look = 'Compare with the process lists in the package.' }
+    @{ Rx = 'Windows Defender \|[^|]*became stricter';         Cat = 'Windows Defender'; Pri = 2; Meaning = 'A protection was switched on, or an exclusion was taken away, while the script ran. That is the safe direction, but it can also hide what was allowed before.'; Look = 'Read what the setting was at the start.' }
+    @{ Rx = 'Software \|[^|]*file was replaced after the program ran'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The program file on disk is not the same file that ran during the check: its signature is different now. Programs that update themselves do this. Swapping a cheat for a harmless file would look the same.'; Look = 'Compare both signers and the start time; ask the player what updated it.' }
     @{ Rx = 'PowerShell window \|'; Cat = 'Set-up'; Pri = 3; Meaning = 'The player''s PowerShell window has its own start-up script or default settings. Developer tools install these. The script switched off everything that could change its own commands before it started.'; Look = 'Only relevant together with Evidence tampering items.' }
     @{ Rx = 'PowerShell history \|'; Cat = 'Script activity'; Pri = 2; Meaning = 'The saved list of typed PowerShell commands holds a command that clears a Windows record or changes a security setting. The list has no dates, so it can be months old and from a tweak guide.'; Look = 'Read the command and ask the player when and why it was used.' }
     @{ Rx = 'Evidence sources \|'; Cat = 'Evidence sources'; Pri = 2; Meaning = 'A Windows record that helps to show which programs ran is switched off, empty or unreadable on this PC. Many "gaming tweak" guides switch it off, so this is not suspicious by itself. It means this source cannot show what ran.'; Look = 'Rely on the other sources (event logs, process records, video) for this player.' }
     @{ Rx = 'Clock \|'; Cat = 'Clock'; Pri = 2; Meaning = 'The PC clock was corrected or changed. Windows corrects a wrong clock by itself, for example with an empty mainboard battery or a second operating system. Times in older records can be off by the amount shown.'; Look = 'Compare the amount with the times in the report. A change during the session made by a program is listed under Evidence tampering instead.' }
-    @{ Rx = 'Network \|.*hosts file redirects a Roblox address'; Cat = 'Network'; Pri = 1; Meaning = 'The Windows hosts file sends a Roblox address somewhere else. This can block Roblox''s own reports or send the game to another server.'; Look = 'Read the line; ask the player what added it.' }
-    @{ Rx = 'Software \|.*\.NET runtime is loaded inside the Roblox'; Cat = 'Game memory access'; Pri = 2; Meaning = 'A .NET program library is loaded inside Roblox. Roblox itself is not written in .NET, so this is unusual. Some overlays and tools load it too, and so do cheats written in C#.'; Look = 'Read the module paths and signatures; compare with overlays or tools the player had running.' }
-    @{ Rx = 'Software \|.*PowerShell script block at Warning level'; Cat = 'Script activity'; Pri = 3; Meaning = 'Windows marks a PowerShell command as potentially misusable and logs it at Warning level. Administrators and installers trigger this too.'; Look = 'Read the matched terms and text start; check whether the player ran that command.' }
-    @{ Rx = 'Network \|.*Firewall'; Cat = 'Network'; Pri = 2; Meaning = 'A Windows Firewall rule names a Roblox program or was created by a program outside Windows. Rules like this can stop a game or its protection from sending data, and are also created for ordinary reasons.'; Look = 'Read the rule name, direction and time.' }
+    @{ Rx = 'Network \|[^|]*hosts file redirects a Roblox address'; Cat = 'Network'; Pri = 1; Meaning = 'The Windows hosts file sends a Roblox address somewhere else. This can block Roblox''s own reports or send the game to another server.'; Look = 'Read the line; ask the player what added it.' }
+    @{ Rx = 'Software \|[^|]*\.NET runtime is loaded inside the Roblox'; Cat = 'Game memory access'; Pri = 2; Meaning = 'A .NET program library is loaded inside Roblox. Roblox itself is not written in .NET, so this is unusual. Some overlays and tools load it too, and so do cheats written in C#.'; Look = 'Read the module paths and signatures; compare with overlays or tools the player had running.' }
+    @{ Rx = 'Software \|[^|]*PowerShell script block at Warning level'; Cat = 'Script activity'; Pri = 3; Meaning = 'Windows marks a PowerShell command as potentially misusable and logs it at Warning level. Administrators and installers trigger this too.'; Look = 'Read the matched terms and text start; check whether the player ran that command.' }
+    @{ Rx = 'Network \|[^|]*Firewall'; Cat = 'Network'; Pri = 2; Meaning = 'A Windows Firewall rule names a Roblox program or was created by a program outside Windows. Rules like this can stop a game or its protection from sending data, and are also created for ordinary reasons.'; Look = 'Read the rule name, direction and time.' }
     @{ Rx = 'Set-up \|.*(not evidenced|predate)'; Cat = 'Set-up'; Pri = 2; Meaning = 'The script could not see evidence that the Roblox clean reinstall happened during this run. In read-only mode the player does the reinstall, so this is a question for the video, not a finding about the PC.'; Look = 'Check the reinstall on the recording.' }
     @{ Rx = 'Event correlation \|';  Cat = 'Event correlation'; Pri = 2; Meaning = 'Several Windows logs (for example Microsoft Defender, the code-signing checks, the service list, the task scheduler and program-start records) mention the same file within about 15 minutes. That can be a normal install or update, or a file that was run, flagged and blocked. A shared file path on its own is not proof, so check the timing and the file details.'; Look = 'Open the timeline (EVENT lines) and compare the file name and times with the video.' }
-    @{ Rx = 'Process consistency \|.*not others'; Cat = 'Process enumeration'; Pri = 2; Meaning = 'A running program was shown by some of the ways Windows lists programs but not by others, on two separate checks. Programs that start and stop quickly can cause this. A deliberately hidden program would cause it too.'; Look = 'Read the file path shown for that program and run the check again if you are unsure. If the program has no start time, it cannot be told apart from another program with the same process number.' }
-    @{ Rx = 'Process consistency \|.*(disagree|does not match)'; Cat = 'Process enumeration'; Pri = 2; Meaning = 'Two Windows sources give different file paths or names for the same running program. A renamed, replaced or disguised program can look like this, and so can a program that was updated while it was running.'; Look = 'Compare the paths and names in the details. Check the file''s signature and whether it was changed recently.' }
+    @{ Rx = 'Process consistency \|[^|]*not others'; Cat = 'Process enumeration'; Pri = 2; Meaning = 'A running program was shown by some of the ways Windows lists programs but not by others, on two separate checks. Programs that start and stop quickly can cause this. A deliberately hidden program would cause it too.'; Look = 'Read the file path shown for that program and run the check again if you are unsure. If the program has no start time, it cannot be told apart from another program with the same process number.' }
+    @{ Rx = 'Process consistency \|[^|]*(disagree|does not match)'; Cat = 'Process enumeration'; Pri = 2; Meaning = 'Two Windows sources give different file paths or names for the same running program. A renamed, replaced or disguised program can look like this, and so can a program that was updated while it was running.'; Look = 'Compare the paths and names in the details. Check the file''s signature and whether it was changed recently.' }
     @{ Rx = 'Visual assistance \|'; Cat = 'Visual assistance'; Pri = 2; Meaning = 'A program or script can read colours on screen and send mouse or keyboard input. That is how colour-based aim assistance works, and also how accessibility, remote-desktop and legitimate automation tools work. Capability only, not proof of use.'; Look = 'Check who owns the file, when it was changed, and whether it was running during the match.' }
     @{ Rx = 'Memory \|\s*Roblox has thread';                  Cat = 'Game memory access'; Pri = 3; Meaning = 'A thread inside Roblox started in memory that is not loaded from a file. Roblox''s own protection can create such threads, so on its own this proves little; it matters only if other players on the same Roblox version do not show it.'; Look = 'Compare with other submissions; look at the other Game memory access items.' }
     @{ Rx = 'Memory \|\s*Roblox has ';                        Cat = 'Game memory access'; Pri = 1; Meaning = 'Program code is loaded inside Roblox in a way that hides it from the normal list of loaded files, or it comes from a file that no longer exists. Cheat code that has been forced into a game can hide like this.'; Look = 'Read the path and signature in the detail line; compare with Roblox''s own files.' }
-    @{ Rx = 'Memory \|.*(missing from its module list|backing file cannot be found|started in memory)'; Cat = 'Hidden code in memory'; Pri = 2; Meaning = 'A running program has code loaded that its own list of loaded files does not show, a program image whose file cannot be found, or a task that starts from outside any file. Forced-in or hidden cheat code can look like this, and so can some security tools and game overlays.'; Look = 'Note the program and whether it was running during the match; check its signature and path.' }
-    @{ Rx = 'Downloads \|.*(known cheat website)';          Cat = 'Downloaded from cheat site'; Pri = 1; Meaning = 'The browser recorded that this file came from (or was referred by) a website known for cheats.'; Look = 'Read the file and the address; ask what it is.' }
-    @{ Rx = 'Downloads \|.*(name linked to cheat)';         Cat = 'Cheat-linked file name'; Pri = 1; Meaning = 'A file or folder has the name of a known cheat or cheat tool. A name alone is not proof, but staff can check the file itself.'; Look = 'Read the path, signature and times; compare the file with your exploit list.' }
-    @{ Rx = 'Downloads \|.*(cheat-related words)';          Cat = 'Downloaded from cheat site'; Pri = 2; Meaning = 'The web address a file was downloaded from contains cheat-related words.'; Look = 'Read the address.' }
-    @{ Rx = 'Downloads \|.*(weak match)';                  Cat = 'Cheat-linked file name'; Pri = 3; Meaning = 'A folder has an ordinary word as its name that some cheat programs also use (for example Wave or Delta). Usually unrelated.'; Look = 'Only look if the folder contains an unfamiliar program.' }
+    @{ Rx = 'Memory \|[^|]*(missing from its module list|backing file cannot be found|started in memory)'; Cat = 'Hidden code in memory'; Pri = 2; Meaning = 'A running program has code loaded that its own list of loaded files does not show, a program image whose file cannot be found, or a task that starts from outside any file. Forced-in or hidden cheat code can look like this, and so can some security tools and game overlays.'; Look = 'Note the program and whether it was running during the match; check its signature and path.' }
+    @{ Rx = 'Downloads \|[^|]*(known cheat website)';          Cat = 'Downloaded from cheat site'; Pri = 1; Meaning = 'The browser recorded that this file came from (or was referred by) a website known for cheats.'; Look = 'Read the file and the address; ask what it is.' }
+    @{ Rx = 'Downloads \|[^|]*(name linked to cheat)';         Cat = 'Cheat-linked file name'; Pri = 1; Meaning = 'A file or folder has the name of a known cheat or cheat tool. A name alone is not proof, but staff can check the file itself.'; Look = 'Read the path, signature and times; compare the file with your exploit list.' }
+    @{ Rx = 'Downloads \|[^|]*(cheat-related words)';          Cat = 'Downloaded from cheat site'; Pri = 2; Meaning = 'The web address a file was downloaded from contains cheat-related words.'; Look = 'Read the address.' }
+    @{ Rx = 'Downloads \|[^|]*(weak match)';                  Cat = 'Cheat-linked file name'; Pri = 3; Meaning = 'A folder has an ordinary word as its name that some cheat programs also use (for example Wave or Delta). Usually unrelated.'; Look = 'Only look if the folder contains an unfamiliar program.' }
     @{ Rx = 'Downloads \|';                                Cat = 'Downloaded files'; Pri = 3; Meaning = 'Unsigned programs or program libraries (.dll files) were recently created in the player''s download or work folders. Most are harmless. The list lets staff spot anything odd.'; Look = 'Scan the names; see 34_download_origins.csv for where files were downloaded from.' }
-    @{ Rx = 'Browser \|.*(known cheat websites)';          Cat = 'Browser history'; Pri = 1; Meaning = 'The browser history holds addresses of websites known for cheats.'; Look = 'Read the examples; ask the player.' }
-    @{ Rx = 'Browser \|.*(name linked to cheat)';          Cat = 'Browser history'; Pri = 1; Meaning = 'A browser download record names a file linked to cheat tools.'; Look = 'Read the name; check whether the file still exists.' }
-    @{ Rx = 'Browser \|.*(cheat-related words)';           Cat = 'Browser history'; Pri = 2; Meaning = 'Web addresses or searches in the browser history contain cheat-related words. News and security pages use the same words.'; Look = 'Read the examples.' }
+    @{ Rx = 'Browser \|[^|]*(known cheat websites)';          Cat = 'Browser history'; Pri = 1; Meaning = 'The browser history holds addresses of websites known for cheats.'; Look = 'Read the examples; ask the player.' }
+    @{ Rx = 'Browser \|[^|]*(name linked to cheat)';          Cat = 'Browser history'; Pri = 1; Meaning = 'A browser download record names a file linked to cheat tools.'; Look = 'Read the name; check whether the file still exists.' }
+    @{ Rx = 'Browser \|[^|]*(cheat-related words)';           Cat = 'Browser history'; Pri = 2; Meaning = 'Web addresses or searches in the browser history contain cheat-related words. News and security pages use the same words.'; Look = 'Read the examples.' }
     @{ Rx = 'Browser \|';                                  Cat = 'Browser history'; Pri = 3; Meaning = 'Programs or archives a browser downloaded are no longer on the disk. Installers are often deleted after use.'; Look = 'Look at the names for anything that is not normal software.' }
-    @{ Rx = 'Recycle Bin \|.*(cheat-linked|after the script started)'; Cat = 'Deleted files'; Pri = 1; Meaning = 'A file linked to cheats, or any program, was moved to the Recycle Bin, in some cases after the script started. Deleting a tool before or during a check hides it.'; Look = 'Compare the deletion time with the video and the session.' }
+    @{ Rx = 'Recycle Bin \|[^|]*(cheat-linked|after the script started)'; Cat = 'Deleted files'; Pri = 1; Meaning = 'A file linked to cheats, or any program, was moved to the Recycle Bin, in some cases after the script started. Deleting a tool before or during a check hides it.'; Look = 'Compare the deletion time with the video and the session.' }
     @{ Rx = 'Recycle Bin \|';                              Cat = 'Deleted files'; Pri = 2; Meaning = 'Programs or archives were deleted to the Recycle Bin recently.'; Look = 'Read the names and times.' }
     @{ Rx = 'Recent files \|';                             Cat = 'Deleted files'; Pri = 2; Meaning = 'Windows'' Recent list remembers files that were opened, even after they are deleted. This one has a cheat-linked name.'; Look = 'Read the name and the last-opened time.' }
-    @{ Rx = 'Hardware identity \|.*(Motherboard or BIOS identity differs|CPU identity differs|CPU brand does not match)'; Cat = 'Hardware ID spoofing'; Pri = 1; Meaning = 'Two Windows sources that normally agree about the motherboard, BIOS or CPU disagree, or the CPU name does not fit its vendor. HWID and SMBIOS spoofers cause this. It is an indicator, not proof.'; Look = 'Read both values in the detail line; ask the player.' }
-    @{ Rx = 'Hardware identity \|.*(machine-ID registry key|hand-set MAC|disk serial number differs)'; Cat = 'Hardware ID spoofing'; Pri = 2; Meaning = 'A computer identity value was rewritten after Windows was installed, a network adapter has an address that was set by hand, or a disk serial number differs between two Windows sources. These can be used to hide a past ban or identity. Some people change them for ordinary reasons too.'; Look = 'Read the detail; compare 35_hardware_fingerprint.csv with the same player''s earlier submissions.' }
+    @{ Rx = 'Hardware identity \|[^|]*(Motherboard or BIOS identity differs|CPU identity differs|CPU brand does not match)'; Cat = 'Hardware ID spoofing'; Pri = 1; Meaning = 'Two Windows sources that normally agree about the motherboard, BIOS or CPU disagree, or the CPU name does not fit its vendor. HWID and SMBIOS spoofers cause this. It is an indicator, not proof.'; Look = 'Read both values in the detail line; ask the player.' }
+    @{ Rx = 'Hardware identity \|[^|]*(machine-ID registry key|hand-set MAC|disk serial number differs)'; Cat = 'Hardware ID spoofing'; Pri = 2; Meaning = 'A computer identity value was rewritten after Windows was installed, a network adapter has an address that was set by hand, or a disk serial number differs between two Windows sources. These can be used to hide a past ban or identity. Some people change them for ordinary reasons too.'; Look = 'Read the detail; compare 35_hardware_fingerprint.csv with the same player''s earlier submissions.' }
     @{ Rx = 'Hardware identity \|';                        Cat = 'Hardware ID spoofing'; Pri = 3; Meaning = 'A hardware ID is a factory placeholder or the CPU data looks odd. Common on consumer boards; spoofers that blank values leave the same trace.'; Look = 'Only relevant together with other Hardware ID items.' }
-    @{ Rx = 'Disguised files \|.*(double extension|really a Windows program|Windows system program)'; Cat = 'Disguised file'; Pri = 1; Meaning = 'A file hides what it is: a program with a picture or document name, a double extension such as photo.png.exe, or a name copied from a Windows system program. Cheats are renamed this way so they look harmless on screen.'; Look = 'Read the path and signature in the detail line; compare the file with your exploit list.' }
+    @{ Rx = 'Disguised files \|[^|]*(double extension|really a Windows program|Windows system program)'; Cat = 'Disguised file'; Pri = 1; Meaning = 'A file hides what it is: a program with a picture or document name, a double extension such as photo.png.exe, or a name copied from a Windows system program. Cheats are renamed this way so they look harmless on screen.'; Look = 'Read the path and signature in the detail line; compare the file with your exploit list.' }
     @{ Rx = 'Disguised files \|'; Cat = 'Disguised file'; Pri = 2; Meaning = 'A file is named like a well-known program (for example MSI Afterburner or Discord) but is not validly signed and sits in a user folder. A cheat can be renamed like this.'; Look = 'Check the signature status and where the file came from.' }
     @{ Rx = 'Input hardware \|';                           Cat = 'Input hardware (DMA / emulators)'; Pri = 2; Meaning = 'One USB device presents itself as both a serial port and a mouse or keyboard. Small boards that imitate a mouse or keyboard, which can be used from a second PC to move the mouse, look like this. Some gaming mice and keyboards do this too.'; Look = 'Check the device names and VID:PID in the detail line against the player''s real mouse and keyboard.' }
-    @{ Rx = 'Tampering evidence \|.*(event log was cleared|lost most|clock jumped|clock change|time zone|BAM\))'; Cat = 'Evidence tampering'; Pri = 1; Meaning = 'Something that records what happened (the Windows event logs, the history of programs that ran, or the PC clock) was cleared or changed while the script was running. Anything the script had already recorded before the change is still in the package.'; Look = 'Compare the time with the video; ask what the player did at that moment.' }
-    @{ Rx = 'Software \|.*(removable drive|seen as removable)'; Cat = 'USB / removable drives'; Pri = 1; Meaning = 'A program ran from a USB or removable drive, or a drive was plugged in and removed during the session. A cheat can run from a USB stick and leave little behind.'; Look = 'Check the program path and the time the drive appeared and was removed.' }
-    @{ Rx = 'Hardware \|.*removable drive was removed'; Cat = 'USB / removable drives'; Pri = 2; Meaning = 'A removable drive was removed while the script was running.'; Look = 'Check whether a program ran from it (see other USB items) and compare the time with the video.' }
-    @{ Rx = 'Software \|.*(renamed|claims a well-known publisher)'; Cat = 'Disguised program'; Pri = 1; Meaning = 'A program''s built-in name or publisher does not match its file name or its signature. Cheats are renamed or dressed up as trusted software this way.'; Look = 'Compare the file name, the built-in name and the signer in the detail line.' }
-    @{ Rx = 'Software \|.*REVOKED certificate'; Cat = 'Disguised program'; Pri = 1; Meaning = 'A running program is signed with a certificate that the issuer has withdrawn (often stolen or abused).'; Look = 'Check the program and the signer.' }
-    @{ Rx = 'Software \|.*(unsigned DLL from a user-writable)'; Cat = 'Disguised program'; Pri = 2; Meaning = 'A properly signed program loaded an unsigned program library (.dll file) from a folder that any user can write to. Cheats can hide inside trusted programs this way, but several normal apps do it too.'; Look = 'Check the DLL path and whether the program normally ships that DLL.' }
-    @{ Rx = 'Software \|.*(imports functions that read or write another program).*no valid signature|Software \|.*with no valid signature imports'; Cat = 'Cheat capability'; Pri = 1; Meaning = 'An unsigned program contains the Windows functions needed to read or write another program''s memory. This shows capability, not use.'; Look = 'Check the program and compare with the memory-access items.' }
-    @{ Rx = 'Software \|.*imports functions that read or write another program'; Cat = 'Cheat capability'; Pri = 2; Meaning = 'A signed third-party program contains functions for reading or writing another program''s memory. Debuggers, anti-cheat, overlays and some game tools do this legitimately.'; Look = 'Only relevant if the program is not one the player is allowed to run.' }
-    @{ Rx = 'Software \|.*(recently issued certificate)'; Cat = 'Disguised program'; Pri = 3; Meaning = 'A running program is signed with a certificate issued in the last 30 days. Normal for updated software; also true for freshly made fake publishers.'; Look = 'Only if the program is unfamiliar.' }
-    @{ Rx = 'Software \|.*(used the GPU during the match)'; Cat = 'GPU use'; Pri = 2; Meaning = 'An unsigned program used the graphics card during the match. Overlays, screen capture and GPU-based cheats use the GPU even when CPU use looks normal.'; Look = 'See 32_gpu_use_by_process.csv and compare with the video.' }
-    @{ Rx = 'Software \|.*(steady, regular amount of CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'A program used almost exactly the same small amount of CPU every few seconds, like a timed loop. Many normal background apps do this too, so this is low confidence.'; Look = 'Only worth a look if the program is unfamiliar or unsigned.' }
-    @{ Rx = 'Software \|.*(notable CPU time|High or Realtime priority|pinned to specific CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'Informational: an unsigned program used CPU, ran at raised priority or was pinned to cores.'; Look = 'See 31_cpu_time_by_process.csv.' }
-    @{ Rx = 'Software \|.*(missing from the normal process list)'; Cat = 'Hidden process'; Pri = 1; Meaning = 'A network connection or Windows management entry belongs to a process number that the normal list of running programs does not show. A program that is deliberately hidden from Windows can look like this. So can a program that has only just closed.'; Look = 'Check the process number in the details against the list of running programs, then run the check again.' }
-    @{ Rx = 'Software \|.*process trace shows programs starting'; Cat = 'Process trace'; Pri = 3; Meaning = 'A low-level Windows recording saw programs start that the script''s live watcher did not log. The watcher skips some well-known programs, so this is mostly background information.'; Look = 'Read the names in the detail line and process_trace_events.csv.' }
-    @{ Rx = 'Network \|.*(local network|Remote-control)'; Cat = 'Second PC / remote control'; Pri = 2; Meaning = 'Remote-control software is running, or a program is talking to another device on the home network. A second PC or a phone could be receiving game data or sending input.'; Look = 'Check the program and ask what it was for.' }
-    @{ Rx = 'System state \|.*(virtual machine|restarted within)'; Cat = 'System state'; Pri = 2; Meaning = 'A virtual machine, sandbox or Linux-on-Windows (WSL) was running, or the PC was restarted just before the script started. A restart clears memory and some traces.'; Look = 'Read the detail line.' }
-    @{ Rx = 'Windows Defender \|.*(switched off since|setting changed since|setting changed during)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender or a related protection was switched off or changed while the script was running.'; Look = 'Read the setting and time; compare with the video.' }
-    @{ Rx = 'Monitoring \|.*(went to sleep|sampler was paused)'; Cat = 'Script health'; Pri = 2; Meaning = 'The PC slept or the live monitoring stalled, so there is a gap in what was watched.'; Look = 'Check whether the gap overlaps the match window.' }
-    @{ Rx = 'Software \|.*known-cheat SHA-256';             Cat = 'Known cheat file'; Pri = 1; Meaning = 'A file on this PC has exactly the same fingerprint (SHA-256) as a file that staff listed as a known cheat. The same fingerprint means the file contents are identical.'; Look = 'Read the path and staff label in the detail line; confirm the fingerprint (SHA-256) in your own list.' }
+    @{ Rx = 'Tampering evidence \|[^|]*(event log was cleared|lost most|clock jumped|clock change|time zone|BAM\))'; Cat = 'Evidence tampering'; Pri = 1; Meaning = 'Something that records what happened (the Windows event logs, the history of programs that ran, or the PC clock) was cleared or changed while the script was running. Anything the script had already recorded before the change is still in the package.'; Look = 'Compare the time with the video; ask what the player did at that moment.' }
+    @{ Rx = 'Software \|[^|]*(removable drive|seen as removable)'; Cat = 'USB / removable drives'; Pri = 1; Meaning = 'A program ran from a USB or removable drive, or a drive was plugged in and removed during the session. A cheat can run from a USB stick and leave little behind.'; Look = 'Check the program path and the time the drive appeared and was removed.' }
+    @{ Rx = 'Hardware \|[^|]*removable drive was removed'; Cat = 'USB / removable drives'; Pri = 2; Meaning = 'A removable drive was removed while the script was running.'; Look = 'Check whether a program ran from it (see other USB items) and compare the time with the video.' }
+    @{ Rx = 'Software \|[^|]*(renamed|claims a well-known publisher)'; Cat = 'Disguised program'; Pri = 1; Meaning = 'A program''s built-in name or publisher does not match its file name or its signature. Cheats are renamed or dressed up as trusted software this way.'; Look = 'Compare the file name, the built-in name and the signer in the detail line.' }
+    @{ Rx = 'Software \|[^|]*REVOKED certificate'; Cat = 'Disguised program'; Pri = 1; Meaning = 'A running program is signed with a certificate that the issuer has withdrawn (often stolen or abused).'; Look = 'Check the program and the signer.' }
+    @{ Rx = 'Software \|[^|]*(unsigned DLL from a user-writable)'; Cat = 'Disguised program'; Pri = 2; Meaning = 'A properly signed program loaded an unsigned program library (.dll file) from a folder that any user can write to. Cheats can hide inside trusted programs this way, but several normal apps do it too.'; Look = 'Check the DLL path and whether the program normally ships that DLL.' }
+    @{ Rx = 'Software \|[^|]*(imports functions that read or write another program).*no valid signature|Software \|[^|]*with no valid signature imports'; Cat = 'Cheat capability'; Pri = 1; Meaning = 'An unsigned program contains the Windows functions needed to read or write another program''s memory. This shows capability, not use.'; Look = 'Check the program and compare with the memory-access items.' }
+    @{ Rx = 'Software \|[^|]*imports functions that read or write another program'; Cat = 'Cheat capability'; Pri = 2; Meaning = 'A signed third-party program contains functions for reading or writing another program''s memory. Debuggers, anti-cheat, overlays and some game tools do this legitimately.'; Look = 'Only relevant if the program is not one the player is allowed to run.' }
+    @{ Rx = 'Software \|[^|]*(recently issued certificate)'; Cat = 'Disguised program'; Pri = 3; Meaning = 'A running program is signed with a certificate issued in the last 30 days. Normal for updated software; also true for freshly made fake publishers.'; Look = 'Only if the program is unfamiliar.' }
+    @{ Rx = 'Software \|[^|]*(used the GPU during the match)'; Cat = 'GPU use'; Pri = 2; Meaning = 'An unsigned program used the graphics card during the match. Overlays, screen capture and GPU-based cheats use the GPU even when CPU use looks normal.'; Look = 'See 32_gpu_use_by_process.csv and compare with the video.' }
+    @{ Rx = 'Software \|[^|]*(steady, regular amount of CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'A program used almost exactly the same small amount of CPU every few seconds, like a timed loop. Many normal background apps do this too, so this is low confidence.'; Look = 'Only worth a look if the program is unfamiliar or unsigned.' }
+    @{ Rx = 'Software \|[^|]*(notable CPU time|High or Realtime priority|pinned to specific CPU)'; Cat = 'CPU pattern'; Pri = 3; Meaning = 'Informational: an unsigned program used CPU, ran at raised priority or was pinned to cores.'; Look = 'See 31_cpu_time_by_process.csv.' }
+    @{ Rx = 'Software \|[^|]*(missing from the normal process list)'; Cat = 'Hidden process'; Pri = 1; Meaning = 'A network connection or Windows management entry belongs to a process number that the normal list of running programs does not show. A program that is deliberately hidden from Windows can look like this. So can a program that has only just closed.'; Look = 'Check the process number in the details against the list of running programs, then run the check again.' }
+    @{ Rx = 'Software \|[^|]*process trace shows programs starting'; Cat = 'Process trace'; Pri = 3; Meaning = 'A low-level Windows recording saw programs start that the script''s live watcher did not log. The watcher skips some well-known programs, so this is mostly background information.'; Look = 'Read the names in the detail line and process_trace_events.csv.' }
+    @{ Rx = 'Network \|[^|]*(local network|Remote-control)'; Cat = 'Second PC / remote control'; Pri = 2; Meaning = 'Remote-control software is running, or a program is talking to another device on the home network. A second PC or a phone could be receiving game data or sending input.'; Look = 'Check the program and ask what it was for.' }
+    @{ Rx = 'System state \|[^|]*(virtual machine|restarted within)'; Cat = 'System state'; Pri = 2; Meaning = 'A virtual machine, sandbox or Linux-on-Windows (WSL) was running, or the PC was restarted just before the script started. A restart clears memory and some traces.'; Look = 'Read the detail line.' }
+    @{ Rx = 'Windows Defender \|[^|]*(switched off since|setting changed since|setting changed during)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender or a related protection was switched off or changed while the script was running.'; Look = 'Read the setting and time; compare with the video.' }
+    @{ Rx = 'Monitoring \|[^|]*(went to sleep|sampler was paused)'; Cat = 'Script health'; Pri = 2; Meaning = 'The PC slept or the live monitoring stalled, so there is a gap in what was watched.'; Look = 'Check whether the gap overlaps the match window.' }
+    @{ Rx = 'Software \|[^|]*known-cheat SHA-256';             Cat = 'Known cheat file'; Pri = 1; Meaning = 'A file on this PC has exactly the same fingerprint (SHA-256) as a file that staff listed as a known cheat. The same fingerprint means the file contents are identical.'; Look = 'Read the path and staff label in the detail line; confirm the fingerprint (SHA-256) in your own list.' }
     @{ Rx = 'Roblox log \|';                                Cat = 'Roblox log'; Pri = 2; Meaning = 'A line in a recent Roblox log matched a word pattern linked to changed settings, forced-in code or anti-cheat messages. Wording differs between Roblox versions, so this is only a pointer.'; Look = 'Read the quoted line; many normal lines mention settings files.' }
-    @{ Rx = 'Memory \|.*holds a handle to Roblox';        Cat = 'Game memory access'; Pri = 1; Meaning = 'Another program has Roblox open in a way that lets it read or change the game''s memory. Cheats that read game memory work this way, but so do some security tools and overlays.'; Look = 'Is the named program one the player was allowed to run? Check its signature and path in the detail line.' }
-    @{ Rx = 'Memory \|.*(hollowing|private memory)';       Cat = 'Game memory access'; Pri = 1; Meaning = 'A program contains code that does not come from a file on disk, or its running code differs from its file. Forced-in or hidden cheat code can look like this, and so can some security tools.'; Look = 'Note the process and whether it was running during the match. Some .NET programs also do this legitimately.' }
+    @{ Rx = 'Memory \|[^|]*holds a handle to Roblox';        Cat = 'Game memory access'; Pri = 1; Meaning = 'Another program has Roblox open in a way that lets it read or change the game''s memory. Cheats that read game memory work this way, but so do some security tools and overlays.'; Look = 'Is the named program one the player was allowed to run? Check its signature and path in the detail line.' }
+    @{ Rx = 'Memory \|[^|]*(hollowing|private memory)';       Cat = 'Game memory access'; Pri = 1; Meaning = 'A program contains code that does not come from a file on disk, or its running code differs from its file. Forced-in or hidden cheat code can look like this, and so can some security tools.'; Look = 'Note the process and whether it was running during the match. Some .NET programs also do this legitimately.' }
     @{ Rx = 'read-write-execute memory';                   Cat = 'Game memory access'; Pri = 3; Meaning = 'Roblox has memory that is both writable and executable. Roblox''s own protection often does this, so on its own it proves little.'; Look = 'Only relevant together with other Game memory access items.' }
-    @{ Rx = 'Overlay \|.*no verified identity';            Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A see-through window from a program the script could not verify is drawn on top of the screen. Not being verified does not mean harmful: recorders, hardware tools and chat apps draw overlays the same way. External ESP overlays are built this way too.'; Look = 'Scrub the video for boxes, lines or text drawn over the game; check the program in the detail line.' }
+    @{ Rx = 'Overlay \|[^|]*no verified identity';            Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A see-through window from a program the script could not verify is drawn on top of the screen. Not being verified does not mean harmful: recorders, hardware tools and chat apps draw overlays the same way. External ESP overlays are built this way too.'; Look = 'Scrub the video for boxes, lines or text drawn over the game; check the program in the detail line.' }
     @{ Rx = 'Overlay \|';                                  Cat = 'Screen overlay / ESP'; Pri = 2; Meaning = 'A signed third-party program has a see-through window on screen (for example a game-store or hardware overlay).'; Look = 'Usually harmless; confirm it is a known overlay.' }
-    @{ Rx = 'Localhost \|.*no verified identity';          Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'An unidentified program (or a script interpreter) is running a server only reachable from this PC. Web radars and cheat helper servers do this.'; Look = 'Check the HTTP answer in the detail line and whether the player opened a browser tab to it.' }
-    @{ Rx = 'Localhost \|.*cannot be found';               Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'A local port is open but the program that owns it cannot be seen, which can mean a hidden process.'; Look = 'Compare with the process lists in the package.' }
+    @{ Rx = 'Localhost \|[^|]*no verified identity';          Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'An unidentified program (or a script interpreter) is running a server only reachable from this PC. Web radars and cheat helper servers do this.'; Look = 'Check the HTTP answer in the detail line and whether the player opened a browser tab to it.' }
+    @{ Rx = 'Localhost \|[^|]*cannot be found';               Cat = 'Local servers / web radar'; Pri = 1; Meaning = 'A local port is open but the program that owns it cannot be seen, which can mean a hidden process.'; Look = 'Compare with the process lists in the package.' }
     @{ Rx = 'Localhost \|';                                Cat = 'Local servers / web radar'; Pri = 3; Meaning = 'A signed program listens on a local port. Many normal apps do (launchers, hardware software).'; Look = 'Only if the program is not one you expect.' }
-    @{ Rx = 'Input \|.*Roblox was the active';             Cat = 'Automated input'; Pri = 2; Meaning = 'Windows marked mouse movement or clicks as sent by software rather than a physical mouse, while Roblox was in front.'; Look = 'Compare the sample times with the video. Remote-desktop and some accessibility tools also cause this.' }
+    @{ Rx = 'Input \|[^|]*Roblox was the active';             Cat = 'Automated input'; Pri = 2; Meaning = 'Windows marked mouse movement or clicks as sent by software rather than a physical mouse, while Roblox was in front.'; Look = 'Compare the sample times with the video. Remote-desktop and some accessibility tools also cause this.' }
     @{ Rx = 'Input \|';                                    Cat = 'Automated input'; Pri = 3; Meaning = 'Software-sent mouse input happened while another program was active.'; Look = 'Usually remote-desktop, accessibility or mouse software.' }
-    @{ Rx = 'Windows Defender \|.*(detected a threat|took action|1118|restored|Controlled Folder Access blocked)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender flagged a file as malicious or restored one from quarantine. Cheats are often detected as malware.'; Look = 'Read the threat name and path; ask whether the file is related to the game.' }
-    @{ Rx = 'Windows Defender \|.*(threat-detection history)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender''s own history lists a detection.'; Look = 'Read the threat name and path.' }
-    @{ Rx = 'Windows Defender \|.*real-time protection is off'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender''s live protection was off, so nothing was scanning files.'; Look = 'Was another antivirus responsible (Malwarebytes)?' }
-    @{ Rx = 'Windows Defender \|.*(exclusion).*(?i)(\\temp|\\tmp|downloads|desktop|appdata|roblox|^.*\| [A-Za-z]:\\?$|\*\.exe|\.dll|\.exe)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender was told to ignore a risky location or file type (temp/Downloads/Desktop, a whole drive, Roblox, or programs). Cheat users do this so Defender does not delete their tools.'; Look = 'Read the excluded path. Anything in Temp/Downloads/Desktop or covering whole drives needs an explanation.' }
-    @{ Rx = 'Windows Defender \|.*(exclusion|Controlled Folder)'; Cat = 'Windows Defender'; Pri = 2; Meaning = 'Defender has an exclusion or an allowed app in Controlled Folder Access.'; Look = 'Check the path is a normal program location.' }
+    @{ Rx = 'Windows Defender \|[^|]*(detected a threat|took action|1118|restored|Controlled Folder Access blocked)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Windows Defender flagged a file as malicious or restored one from quarantine. Cheats are often detected as malware.'; Look = 'Read the threat name and path; ask whether the file is related to the game.' }
+    @{ Rx = 'Windows Defender \|[^|]*(threat-detection history)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender''s own history lists a detection.'; Look = 'Read the threat name and path.' }
+    @{ Rx = 'Windows Defender \|[^|]*real-time protection is off'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender''s live protection was off, so nothing was scanning files.'; Look = 'Was another antivirus responsible (Malwarebytes)?' }
+    @{ Rx = 'Windows Defender \|[^|]*(exclusion).*(?i)(\\temp|\\tmp|downloads|desktop|appdata|roblox|[|:;] [A-Za-z]:\\?\*?\s*(?:$|[|;])|\*\.exe|\.dll|\.exe)'; Cat = 'Windows Defender'; Pri = 1; Meaning = 'Defender was told to ignore a risky location or file type (temp/Downloads/Desktop, a whole drive, Roblox, or programs). Cheat users do this so Defender does not delete their tools.'; Look = 'Read the excluded path. Anything in Temp/Downloads/Desktop or covering whole drives needs an explanation.' }
+    @{ Rx = 'Windows Defender \|[^|]*(exclusion|Controlled Folder)'; Cat = 'Windows Defender'; Pri = 2; Meaning = 'Defender has an exclusion or an allowed app in Controlled Folder Access.'; Look = 'Check the path is a normal program location.' }
     @{ Rx = 'Windows Defender \|';                         Cat = 'Windows Defender'; Pri = 2; Meaning = 'A Defender setting or protection event changed.'; Look = 'See the detail line.' }
     @{ Rx = 'Boot security \|';                            Cat = 'Boot and kernel security'; Pri = 2; Meaning = 'A Windows protection that stops unsigned code from loading very early in start-up, or inside the core of Windows, is not switched on.'; Look = 'Compare with the Security posture table.' }
-    @{ Rx = 'Drivers \|.*(vulnerable/abused-driver|self-signed|no valid signature|user-writable)'; Cat = 'Drivers'; Pri = 1; Meaning = 'A low-level driver is on a list of drivers known to be misused by cheats, is signed with a self-made certificate, or is unsigned. Drivers run with very high access, so cheat code can use them to get around normal protections. Some are legitimate, so check the name.'; Look = 'Some are legitimate (MSI Afterburner, CPU-Z, hardware monitors); check which tool installed it.' }
+    @{ Rx = 'Drivers \|[^|]*(vulnerable/abused-driver|self-signed|no valid signature|user-writable)'; Cat = 'Drivers'; Pri = 1; Meaning = 'A low-level driver is on a list of drivers known to be misused by cheats, is signed with a self-made certificate, or is unsigned. Drivers run with very high access, so cheat code can use them to get around normal protections. Some are legitimate, so check the name.'; Look = 'Some are legitimate (MSI Afterburner, CPU-Z, hardware monitors); check which tool installed it.' }
     @{ Rx = 'Drivers \|';                                  Cat = 'Drivers'; Pri = 2; Meaning = 'A driver was installed, changed or blocked by Windows.'; Look = 'Check the name and time against what the player installed.' }
     @{ Rx = 'Certificates \|';                             Cat = 'Certificates'; Pri = 2; Meaning = 'A self-made or newly added certificate was found. Self-made certificates can be used to make unsigned cheat drivers or tools look trusted, but developers and some company software use them too.'; Look = 'Check the subject name and date.' }
-    @{ Rx = 'Hardware \|.*FPGA';                           Cat = 'Hardware (DMA)'; Pri = 1; Meaning = 'A device from an FPGA chip vendor is or was registered. Hardware cheats that read game memory over PCIe (DMA) use such cards. Capture cards and lab hardware also use them.'; Look = 'Check the device name; ask the player what it is.' }
-    @{ Rx = 'Hardware \|.*(no driver and an unknown class)'; Cat = 'Hardware (DMA)'; Pri = 2; Meaning = 'A device in a computer expansion slot is present that Windows cannot identify.'; Look = 'Ask the player what it is.' }
-    @{ Rx = 'Hardware \|.*(Microcontroller|Video-capture)'; Cat = 'Hardware'; Pri = 2; Meaning = 'A device type often used for input automation or screen relay is present.'; Look = 'Check against the video / the player''s setup.' }
+    @{ Rx = 'Hardware \|[^|]*FPGA';                           Cat = 'Hardware (DMA)'; Pri = 1; Meaning = 'A device from an FPGA chip vendor is or was registered. Hardware cheats that read game memory over PCIe (DMA) use such cards. Capture cards and lab hardware also use them.'; Look = 'Check the device name; ask the player what it is.' }
+    @{ Rx = 'Hardware \|[^|]*(no driver and an unknown class)'; Cat = 'Hardware (DMA)'; Pri = 2; Meaning = 'A device in a computer expansion slot is present that Windows cannot identify.'; Look = 'Ask the player what it is.' }
+    @{ Rx = 'Hardware \|[^|]*(Microcontroller|Video-capture)'; Cat = 'Hardware'; Pri = 2; Meaning = 'A device type often used for input automation or screen relay is present.'; Look = 'Check against the video / the player''s setup.' }
     @{ Rx = 'Hardware \|';                                 Cat = 'Hardware'; Pri = 3; Meaning = 'A device was plugged in or removed.'; Look = 'Relevant if it happened during the match.' }
     @{ Rx = 'Display \|';                                  Cat = 'Display'; Pri = 2; Meaning = 'A display change or a virtual/remote display adapter was seen.'; Look = 'Compare with the display rules.' }
     @{ Rx = 'Tampering evidence \|';                       Cat = 'Evidence tampering'; Pri = 1; Meaning = 'Something that records or proves what happened was cleared, switched off or changed (event logs, program history, the clock, auditing or browser history).'; Look = 'Check the time of the event against the session.' }
-    @{ Rx = 'Software \|.*(tool-name list|lookalike|identity does not|has a tool name)'; Cat = 'Cheat or tool software'; Pri = 1; Meaning = 'A program name, file record or command line matches a known cheat or debugging tool, or a program is imitating the name of a normal program.'; Look = 'Check the file path, signature and whether it ran during the match.' }
-    @{ Rx = 'Software \|.*(no longer exist|no valid signature)'; Cat = 'Cheat or tool software'; Pri = 2; Meaning = 'Windows records show programs that ran from user folders and are now deleted, or that have no valid signature. Deleting a program after use hides it.'; Look = 'Look at the names and times; compare with the video.' }
-    @{ Rx = 'Software \|.*(no verified identity|could not be closed|exited before)'; Cat = 'Unidentified software'; Pri = 2; Meaning = 'A program could not be matched to a verified publisher/location.'; Look = 'Check path and signature in the detail line.' }
-    @{ Rx = 'Software \|.*(Programs recently run|created and deleted)'; Cat = 'Execution history'; Pri = 2; Meaning = 'Windows execution records list programs run from Downloads/Desktop/Temp, or files created and deleted during the session.'; Look = 'Scan the list for anything not normal software.' }
+    @{ Rx = 'Software \|[^|]*(tool-name list|lookalike|identity does not|has a tool name)'; Cat = 'Cheat or tool software'; Pri = 1; Meaning = 'A program name, file record or command line matches a known cheat or debugging tool, or a program is imitating the name of a normal program.'; Look = 'Check the file path, signature and whether it ran during the match.' }
+    @{ Rx = 'Software \|[^|]*(no longer exist|no valid signature)'; Cat = 'Cheat or tool software'; Pri = 2; Meaning = 'Windows records show programs that ran from user folders and are now deleted, or that have no valid signature. Deleting a program after use hides it.'; Look = 'Look at the names and times; compare with the video.' }
+    @{ Rx = 'Software \|[^|]*(no verified identity|could not be closed|exited before)'; Cat = 'Unidentified software'; Pri = 2; Meaning = 'A program could not be matched to a verified publisher/location.'; Look = 'Check path and signature in the detail line.' }
+    @{ Rx = 'Software \|[^|]*(Programs recently run|created and deleted)'; Cat = 'Execution history'; Pri = 2; Meaning = 'Windows execution records list programs run from Downloads/Desktop/Temp, or files created and deleted during the session.'; Look = 'Scan the list for anything not normal software.' }
     @{ Rx = 'Software \|';                                 Cat = 'Software'; Pri = 2; Meaning = 'A program-related observation (running software, scripts, macros, services).'; Look = 'See the detail line.' }
     @{ Rx = 'Roblox files \|';                             Cat = 'Roblox files'; Pri = 1; Meaning = 'Roblox program files were changed or are not signed by Roblox, or a settings file that overrides game behaviour exists.'; Look = 'Read the listed files.' }
-    @{ Rx = 'Startup \|.*(IFEO|Image File Execution|AppInit|logon|Userinit|BootExecute|WMI)'; Cat = 'Persistence'; Pri = 1; Meaning = 'A Windows setting that runs or replaces programs automatically is set to a non-default value. Cheats and unwanted software use these settings to start themselves. Some security tools and company software set them too.'; Look = 'Read the value.' }
+    @{ Rx = 'Startup \|[^|]*(IFEO|Image File Execution|AppInit|logon|Userinit|BootExecute|WMI)'; Cat = 'Persistence'; Pri = 1; Meaning = 'A Windows setting that runs or replaces programs automatically is set to a non-default value. Cheats and unwanted software use these settings to start themselves. Some security tools and company software set them too.'; Look = 'Read the value.' }
     @{ Rx = 'Startup \|';                                  Cat = 'Persistence'; Pri = 2; Meaning = 'Something is set to start automatically (startup entry, task, hotkey or service).'; Look = 'Check whether the target is normal software.' }
-    @{ Rx = 'Network \|.*(listening on all|intercepting|tunnel|cheat-site|proxy|Remote-control|run-from-string|VPN/tunnel)'; Cat = 'Network'; Pri = 2; Meaning = 'A network setting or connection that can hide, relay or intercept traffic.'; Look = 'See the detail line.' }
+    @{ Rx = 'Network \|[^|]*(listening on all|intercepting|tunnel|cheat-site|proxy|Remote-control|run-from-string|VPN/tunnel)'; Cat = 'Network'; Pri = 2; Meaning = 'A network setting or connection that can hide, relay or intercept traffic.'; Look = 'See the detail line.' }
     @{ Rx = 'Network \|';                                  Cat = 'Network'; Pri = 3; Meaning = 'A network-related observation.'; Look = 'Usually harmless on its own.' }
     @{ Rx = 'System state \|';                             Cat = 'System state'; Pri = 2; Meaning = 'A Windows boot option or virtual-machine sign differs from a normal PC.'; Look = 'See the detail line.' }
     @{ Rx = 'Monitoring \|';                               Cat = 'Script health'; Pri = 2; Meaning = 'The script''s own checks were interrupted or ran less often than planned (sleep, paused window).'; Look = 'Gaps are where nothing was measured.' }
@@ -11251,9 +11583,12 @@ function Invoke-Analysis([string]$work) {
     Measure-Step 'Historical investigation: link to current flags' { Invoke-HistCorrelate }
 }
 
-# copies of the forensic reference lists (the originals live inside the background forensic library and are not visible to the main script)
+# Kernel drivers that cheats are known to misuse (names without .sys). The background scans get both lists when they start.
 $global:AbusedDrivers = @('iqvw64e','iqvw64','capcom','gdrv','gdrv2','rtcore64','rtcore32','dbutil_2_3','dbutildrv2','asmmap','asmmap64','asmio64','asio64','asrdrv10','asrdrv101','asrdrv102','atillk64','atszio','cpuz141','cpuz_x64','ene','enetechio','glckio2','gmerdrv','hw','inpoutx64','kprocesshacker','kevp64','lha','lmdr','mhyprot','mhyprot2','mhyprot3','msio64','msio32','msrhook','ntiolib_x64','nvoclock','phymem','physmem','procexp152','rwdrv','speedfan','tvicport','viragt64','winio64','winio32','winring0x64','wnbios','wsftprm','zam64','zemana','bsmem','corsairllaccess64','netfilterdrv','dbk64','dbk32','pcileech','physmem64','amifldrv64','bs_def64','eneio64','fidpdrv64','nicm','piddrv','semav6msr64','vmdrv','directio64')
 $global:AbusedDrivers = @($global:AbusedDrivers) + @('winpmem','winpmem_64','winpmem_x64','dumpit')
+# The ones among them that ordinary hardware tools install (graphics-card, fan, RGB and system-information software). With the maker's valid signature, or left
+# behind after the tool was removed, such a driver only shows that the tool was installed. A copy in a user folder or without a valid signature still counts.
+$global:ToolDrivers = @('rtcore64','rtcore32','cpuz141','cpuz_x64','ene','enetechio','eneio64','glckio2','asio64','asmio64','asmmap64','atszio','asrdrv10','asrdrv101','asrdrv102','gdrv','gdrv2','winring0x64','corsairllaccess64','msio64','msio32','ntiolib_x64','nicm','nvoclock','speedfan','inpoutx64','winio64','winio32','bs_def64','procexp152','directio64','zam64','zemana','viragt64','atillk64','hw','lha','fidpdrv64','semav6msr64','amifldrv64','phymem')
 $global:FpgaVendors = @{ '10EE' = 'Xilinx'; '1172' = 'Altera / Intel FPGA' }
 
 # =========================================================================
@@ -14730,7 +15065,7 @@ function Invoke-EndCollection {
     Save-Csv $dir '00_HARDWARE_INVENTORY' @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match '^(PCI|USB|HID|DISPLAY|BTH)' } | Select-Object Class, FriendlyName, Status, Manufacturer, InstanceId)
 
     # checks that were held while Roblox was open only start now, so they get longer before they are stopped
-    $bgWait = 120; try { if ($global:SamplerCtx.Held) { $bgWait = 420; Write-Host '  Finishing checks that waited while Roblox was open. This can take a few minutes. Please wait.' -ForegroundColor Gray } } catch {}
+    $bgWait = 240; try { if ($global:SamplerCtx.Held) { $bgWait = 900; Write-Host '  Finishing checks that waited while Roblox was open. This can take several minutes. Please wait.' -ForegroundColor Gray } } catch {}
     Merge-ForensicResults -Wait -TimeoutSec $bgWait
     foreach ($fk in @($global:ForensicData.Keys)) { Save-Csv $dir $fk $global:ForensicData[$fk] }
     Test-DeviceHistory
