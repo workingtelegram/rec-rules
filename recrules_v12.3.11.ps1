@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.10'
+$global:HelperBuild = 'V12.3.11'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -246,7 +246,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -592,8 +592,24 @@ function Read-Events([hashtable]$Filter, [int]$Max = 0, [string]$What = 'records
 }
 
 # Two ways a signature can look valid although nobody vouches for it: a certificate whose secret key was published (the NVIDIA leak
-# of 2022), and a chain that ends in a root certificate that was put on this PC by hand. Windows itself only hands out the roots in
-# the AuthRoot store, plus Microsoft's own.
+# of 2022), and a chain that ends in a root certificate that was put on this PC by hand.
+# Windows can trust a public root without listing it in the AuthRoot store, so "not in AuthRoot" alone means nothing (the real Proton VPN
+# was flagged that way in 12.3.9 and 12.3.10). A root added by hand or by a program is always in one of the stores read here.
+function Get-RootVerdict([string]$tp, [string]$subject) {
+    if ($null -eq $global:AddedRootSet) {
+        $set = @{}
+        foreach ($k in 'HKLM:\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates', 'HKCU:\SOFTWARE\Microsoft\SystemCertificates\Root\Certificates', 'HKLM:\SOFTWARE\Microsoft\EnterpriseCertificates\Root\Certificates', 'HKLM:\SOFTWARE\Policies\Microsoft\SystemCertificates\Root\Certificates', 'HKCU:\SOFTWARE\Policies\Microsoft\SystemCertificates\Root\Certificates') {
+            foreach ($c in @(Get-ChildItem -LiteralPath $k -ErrorAction SilentlyContinue)) { $set[([string]$c.PSChildName).ToUpper()] = 1 }
+        }
+        $global:AddedRootSet = $set
+    }
+    $t = $tp.ToUpper()
+    if (-not $global:AddedRootSet.ContainsKey($t) -or $global:AuthRootSet.ContainsKey($t)) { return '' }
+    # Windows itself comes with these three old roots of other companies in the same store (Thawte and VeriSign time stamping, Symantec for Microsoft)
+    if (@('BE36A4562FB2EE05DBB3D32323ADF445084ED656', '18F7C1FCC3090203FD5BAA2F861A754976C8DD25', '92B46C76E13054E104F230517E6E504D43AB10B5') -contains $t) { return '' }
+    if ($subject -match '(?i)(^|,\s*)(CN|OU|O)=Microsoft\b') { return '' }
+    return 'UntrustedRoot'
+}
 function Get-CertTrustProblem($cert) {
     if (-not $cert) { return '' }
     try { if (@('43BB437D609866286DD839E1D00309F5', '14781BC862E8DC503A559346F5DCC518') -contains ([string]$cert.SerialNumber).ToUpper()) { return 'LeakedCertificate' } } catch {}
@@ -611,8 +627,7 @@ function Get-CertTrustProblem($cert) {
         $n = $ch.ChainElements.Count; if ($n -lt 2) { return '' }
         $root = $ch.ChainElements[$n - 1].Certificate; $tp = [string]$root.Thumbprint
         if ($global:RootVerdicts.ContainsKey($tp)) { return $global:RootVerdicts[$tp] }
-        $bad = ''
-        if ($global:AuthRootSet.Count -gt 0 -and -not $global:AuthRootSet.ContainsKey($tp) -and [string]$root.Subject -notmatch '(?i)(^|,\s*)(CN|OU|O)=Microsoft\b') { $bad = 'UntrustedRoot' }
+        $bad = Get-RootVerdict $tp ([string]$root.Subject)
         $global:RootVerdicts[$tp] = $bad
         return $bad
     } catch { return '' }
@@ -866,6 +881,12 @@ function Get-ProcVerdict([string]$name, [string]$path, [int]$procId = 0, $knownS
         # (core Windows files are never legitimate there, signed or not).
         if ($pathOk -and $r.Spare -and $loc -eq 'user-writable' -and ((-not $sigOk) -or $r.Class -eq 'Windows')) { $pathOk = $false }
         if (-not $sigOk -and $r.CatalogOk -and $loc -in @('driverstore', 'windows') -and $isMs) { $sigOk = $true }
+        # Graphics makers also ship programs in Program Files with Microsoft's hardware (WHQL) signature instead of their own. That is only accepted
+        # in the maker's own folder, and not when the signed file names another maker. The real nvcontainer.exe names nobody, so an empty name is accepted.
+        if (-not $sigOk -and $r.CatalogOk -and $loc -eq 'programfiles' -and $path -match $r.Path -and $signer -eq 'Microsoft Windows Hardware Compatibility Publisher') {
+            $maker = '?'; try { $maker = ([string](Get-Item -LiteralPath $path -Force -ErrorAction Stop).VersionInfo.CompanyName).Trim() } catch {}
+            if (-not $maker -or $maker -match $r.Pub) { $sigOk = $true }
+        }
         if ($pathOk -and $sigOk) {
             $v.Class = $r.Class; $v.Verified = $true; $v.Spare = [bool]$r.Spare
             $v.Reason = "file name, folder and signature match ($($r.Class))"; return $v
@@ -996,6 +1017,8 @@ $global:ToolStrongRx = '(?i)^(synapse ?[xz]?|opiumware|dx9ware( ?v2)?|matrix ?hu
 $global:ToolWeakRx   = '(?i)^(wave|delta|codex|comet|celery|electron|hydrogen|evon|oxygen ?u|arceus ?x?|xeno|zorara|velocity|seliware|volcano|cryptic|nezur|potassium|swift|awp|colou?rbot|matcha|volt|lucid|lynx|real|madium|isaeva|athena|serotonin|severe|lumen|madius|axis|photon|executor|injector|loader|spoofer|aimbot|triggerbot)$'
 # The part of the strong list that is a debugger or network viewer: developers use these too, so an old record of one is not held against a player.
 $global:DevToolRx    = '(?i)^(processhacker|systeminformer|x64dbg|x32dbg|x96dbg|ida|ida64|ollydbg|dnspy.*|httpdebugger.*|fiddler.*|wireshark)$'
+# Lag switches: tools that delay or drop the traffic of a game. clumsy is also used by developers to test bad connections.
+$global:NetToolRx    = '(?i)^(clumsy([ _.\-]?v?\d.*)?|lag[ _\-]?switch.*)$'
 # Cleaning tools that erase the Windows records this check reads (program history, recent files, USB history, logs). Many people run them
 # to free disk space, so a run shortly before the check is a lead, never proof.
 $global:CleanerRx    = '(?i)^(ccleaner(64)?|ccleanerportable|bleachbit(_console)?|privazer|wisediskcleaner|wiseregcleaner|wisecare365|eraser(l)?|sdelete(64|64a)?|usboblivion(32|64)?|tracks ?eraser.*|evidence ?nuker)$'
@@ -1109,6 +1132,7 @@ function Scan-Processes([string]$label = 'SCAN') {
             Add-Finding 'CHECK' 'Software' 'Command line of a running program contains a tool name from the list' "$tag :: $($p.Cmd)"
         }
         if (Test-MacroName $nm) { Add-Finding 'CHECK' 'Software' 'Hotkey / macro-capable software is running' "$tag :: $(Get-FileFacts $v)" }
+        if ($nm -match $global:NetToolRx) { Add-Finding 'CHECK' 'Network' 'A lag-switch tool (it can delay or drop game traffic) is running' "$tag :: $(Get-FileFacts $v)" }
         if ($v.Class -eq 'VPN' -and ($nm -notmatch $global:RemoteRx -or $nm -match '^(wireguard|openvpn.*)$')) { Add-TL 'NETWORK' "Allowed VPN software running: $tag :: $(Get-FileFacts $v)" }
         elseif ($nm -match $global:RemoteRx) { Add-Finding 'CHECK' 'Network' 'Remote-control, input-sharing or tunnel software is running' "$tag :: $(Get-FileFacts $v)" }
         if ($nm -match $global:VmProcRx) { Add-Finding 'CHECK' 'System state' 'Virtual-machine host process is running' $tag }
@@ -1694,7 +1718,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2103,7 +2127,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2252,7 +2276,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2343,7 +2367,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2567,7 +2591,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2827,7 +2851,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.10";
+    public const string Build = "V12.3.11";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -3024,6 +3048,7 @@ function FInit {
     if ($global:FCtx.DevToolRx) { $global:DevToolRx = [string]$global:FCtx.DevToolRx }
     if ($global:FCtx.MacroRx) { $global:MacroRx = [string]$global:FCtx.MacroRx }
     if ($global:FCtx.CleanerRx) { $global:CleanerRx = [string]$global:FCtx.CleanerRx }
+    if ($global:FCtx.NetToolRx) { $global:NetToolRx = [string]$global:FCtx.NetToolRx }
     if ($global:FCtx.FlagPrefixRx) { $global:FFlagPrefixRx = [string]$global:FCtx.FlagPrefixRx; $global:RobloxAllowedFlags = @($global:FCtx.AllowedFlags) }
     $global:FVulnDrivers = @(@($global:FCtx.AbusedDrivers) + @($global:FCtx.ExtraVuln) | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
     $global:FToolDrivers = @($global:FCtx.ToolDrivers | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() })
@@ -3285,7 +3310,38 @@ function FIsInstallerNoise([string]$p) {
     return ($p -match '(?i)\\(Installer|Package Cache|WinSxS|WindowsApps|SoftwareDistribution|\$Recycle\.Bin)\\' -or (FBase $p) -match '(?i)^(setup|install|installer|uninst|uninstall|unins\d+|update|updater|maintenancetool|vc_?redist([._].*)?|dxsetup|~.*)$' -or $p -match '(?i)\.tmp$' -or $p -match '(?i)\\Temp\\.*(_isdel|\.tmp|~nsu|\\nsx|\\is-)')
 }
 
-function FAnalyzeExec($recs, $lookbackDays) {
+# clumsy and similar tools load the WinDivert driver from the folder they were unpacked to. Windows logs each load that creates the service (event 7045).
+function FDivertLoads {
+    $o = @()
+    try {
+        foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = (Get-Date).AddDays(-60) } -ErrorAction Stop)) {
+            $d = @($e.Properties | ForEach-Object { [string]$_.Value }); if ($d.Count -lt 2 -or $d[0] -notmatch '(?i)^windivert') { continue }
+            $img = ($d[1] -replace '^\\\?\?\\', '').Trim('"')
+            if ($img -match $global:FUserRx) { $o += [PSCustomObject]@{ Time = $e.TimeCreated; Path = $img } }
+        }
+    } catch { if ([string]$_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { FNote ('WinDivert driver records were not read: ' + $_.Exception.Message) } }
+    return $o
+}
+function FReportNetTools($tools, $loads) {
+    $ran = @(); $named = @(); $used = @{}
+    foreach ($t in @($tools)) {
+        $when = $t.Time; $dir = ''; try { $dir = (Split-Path -Parent $t.Path).ToLower() } catch {}
+        $mine = @(@($loads) | Where-Object { $_ -and $dir -and (Split-Path -Parent $_.Path).ToLower() -eq $dir } | Sort-Object Time -Descending)
+        foreach ($m in $mine) { $used[$m.Path.ToLower()] = 1 }
+        if ($mine.Count -gt 0 -and (-not $when -or $mine[0].Time -gt $when)) { $when = $mine[0].Time }
+        if ($t.Ran -or $mine.Count -gt 0) { $ran += [PSCustomObject]@{ Time = $when; Text = ('{0} {1}{2}' -f $(if ($when) { $when.ToString('yyyy-MM-dd HH:mm') } else { '(no time recorded)' }), $t.Path, $(if ($mine.Count -gt 0) { ' [its WinDivert network driver was loaded]' } else { '' })) } }
+        else { $named += [string]$t.Path }
+    }
+    if ($ran.Count -gt 0) {
+        $new = @($ran | Sort-Object Time -Descending); $last = $new[0].Time; $start = $global:FCtx.SessionStart
+        $title = if ($last -and $start -and $last -ge [datetime]$start) { 'A lag-switch tool (it can delay or drop game traffic) ran while the check was running' } elseif ($last -and $last -ge (Get-Date).AddDays(-30)) { 'A lag-switch tool (it can delay or drop game traffic) ran in the 30 days before the check' } else { 'A lag-switch tool (it can delay or drop game traffic) ran on this PC earlier' }
+        FCheck 'Network' $title ('{0} run record(s), newest first: {1}{2}' -f $ran.Count, ((@($new | Select-Object -First 12) | ForEach-Object { $_.Text }) -join ' | '), $(if ($named.Count -gt 0) { '; archives: ' + ((@($named | Select-Object -First 4)) -join ' | ') } else { '' })) $last
+    } elseif ($named.Count -gt 0) { FCheck 'Network' 'A list kept by Windows names a lag-switch tool (the list does not prove that it ran)' ((@($named | Select-Object -First 8)) -join ' | ') }
+    $rest = @(@($loads) | Where-Object { $_ -and -not $used.ContainsKey($_.Path.ToLower()) } | Sort-Object Time -Descending)
+    if ($rest.Count -gt 0) { FCheck 'Network' 'The WinDivert network driver was loaded from a user or temporary folder (lag switches use it; some VPN and unblocking tools do too)' ((@($rest | Select-Object -First 8) | ForEach-Object { '{0:yyyy-MM-dd HH:mm} {1}' -f $_.Time, $_.Path }) -join ' | ') $rest[0].Time }
+}
+
+function FAnalyzeExec($recs, $lookbackDays, $divert = @()) {
     $now = Get-Date
     $cut = $now.AddDays(-$lookbackDays)
     $weak = $global:FCtx.ToolWeakRx
@@ -3300,7 +3356,7 @@ function FAnalyzeExec($recs, $lookbackDays) {
         if ($r.Source -in @('BAM', 'UserAssist', 'PCA')) { $g.Ran = $true; if ($r.Time -and (-not $g.Latest -or $r.Time -gt $g.Latest)) { $g.Latest = $r.Time } }
         if ($r.Detail -and $g.Details.Count -lt 3) { $g.Details += $r.Detail }
     }
-    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $cleaners = @(); $sigChecks = 0; $hashes = 0
+    $rows = @(); $gone = @(); $unsigned = @(); $userRecent = @(); $lost = @(); $cleaners = @(); $nett = @(); $sigChecks = 0; $hashes = 0
     foreach ($g in $groups.Values) {
         $p = $g.Path; $base = FBase $p
         $away = ($p -match '^\\Device\\HarddiskVolume\d+\\')      # a drive that has no letter now, for example a USB stick that was pulled out
@@ -3311,6 +3367,8 @@ function FAnalyzeExec($recs, $lookbackDays) {
         $src = ($g.Sources -join ', ')
         $tm = FToolName $base
         if (-not $tm -and $base -match $weak -and ($isUser -or -not $exists)) { $tm = 'weak' }
+        if ($tm -ne 'cheat' -and $tm -ne 'dev' -and (FLeaf $p) -match $global:FCheatNameRx) { $tm = 'cheat' }   # also archives, for example a cheat ZIP that was opened
+        $isNet = [bool]($global:NetToolRx -and $base -match $global:NetToolRx); if ($isNet) { $nett += [PSCustomObject]@{ Path = $p; Time = $g.Latest; Ran = $g.Ran } }
         $sig = $null
         if ($exists -and ($isUser -or $tm) -and $sigChecks -lt 150 -and $p -match '(?i)\.(exe|dll|sys|scr)$') { $sig = FSig $p; $sigChecks++ }
         $sigTxt = if ($sig) { $sig.Status } elseif ($exists) { 'not checked' } else { 'n/a (file missing)' }
@@ -3321,12 +3379,13 @@ function FAnalyzeExec($recs, $lookbackDays) {
         elseif ($tm -eq 'weak') { FCheck 'Software' 'Execution history names a program with an ordinary word as its name that some cheat programs also use (weak match; its file is missing or in a user folder)' $facts $when }
         if ($g.Ran -and $global:CleanerRx -and $base -match $global:CleanerRx) { $ct = Get-CleanerTitle $when $global:FCtx.SessionStart; if ($ct) { $cleaners += [PSCustomObject]@{ Time = $when; Title = $ct; Text = $facts } } }
         if ($g.Ran -and $away -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $lost += [PSCustomObject]@{ Time = $when; Text = $facts } }
-        if ($g.Ran -and -not $exists -and -not $away -and $isUser -and -not (FIsInstallerNoise $p) -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $gone += [PSCustomObject]@{ Time = $when; Text = $facts } }
+        if ($g.Ran -and -not $exists -and -not $away -and $isUser -and -not $isNet -and -not (FIsInstallerNoise $p) -and ($recent -or -not $when) -and $p -match '(?i)\.(exe|bat|cmd|ps1|vbs|scr|jar)$') { $gone += [PSCustomObject]@{ Time = $when; Text = $facts } }
         if ($g.Ran -and $exists -and $isUser -and $recent -and $p -match '(?i)\.(exe|scr)$' -and -not (FIsInstallerNoise $p)) {
             $userRecent += [PSCustomObject]@{ Time = $when; Text = $facts + ' | signature: ' + $sigTxt }
             if ((FBad $sig) -or ($sig -and $sig.Self)) { $unsigned += [PSCustomObject]@{ Time = $when; Path = $p; Sig = $sig; Facts = $facts } }
         }
     }
+    if ($nett.Count -gt 0 -or @($divert).Count -gt 0) { FReportNetTools $nett $divert }
     foreach ($grp in @($cleaners | Group-Object Title)) {
         $top = @($grp.Group | Sort-Object Time -Descending | Select-Object -First 10)
         FCheck $(if ($grp.Name -like '*while the check was running') { 'Tampering evidence' } else { 'Software' }) $grp.Name ("{0} record(s) in the execution history. Newest: {1}" -f $grp.Count, (($top | ForEach-Object { $_.Text }) -join ' ;; ')) $top[0].Time
@@ -3421,7 +3480,7 @@ function FScanExecHistory {
     $ss = $global:FCtx.SessionStart
     foreach ($r in @($all | Where-Object { $_.Source -in @('BAM', 'UserAssist', 'PCA') -and $_.Time -and $ss -and $_.Time -ge $ss })) { FTl 'EXEC HISTORY' ("{0} records a run of {1} ({2})" -f $r.Source, $r.Path, $r.Detail) $r.Time }
     FNote 'ShimCache is only written to the registry at shutdown/restart, so it lacks the newest programs; BAM keeps about 7 days; UserAssist keeps run counts only for programs started from the shell; the Windows 11 launch list (PCA) only exists on Windows 11; Amcache lists programs that were on the PC, not proof that they ran.'
-    [void](FAnalyzeExec $all 14)
+    [void](FAnalyzeExec $all 14 @(FDivertLoads))
 }
 
 # ---------- Windows Defender ----------
@@ -4422,7 +4481,7 @@ function FMemDeep([int]$procId, [string]$name, [string]$path) {
 # the full browser history is never copied into the package.
 # =====================================================================================================
 # Names of real cheats and cheat tools inside a file name, and (second list) ordinary words that cheats like to use but other programs use as well.
-$global:FCheatNameRx = '(?i)(?<![a-z])(krnl|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse ?[xz]|opiumware|dx9ware|matrix ?hub|vega ?x|kdmapper|cheat ?engine|extreme ?injector|xenos(64)?|wearedevs|v3rmillion|unknowncheats|aim ?bot|trigger ?bot|wall ?hacks?|hwid ?(spoof(er)?|changer)|dma ?(cheat|fuser|firmware)|arceus ?x)(?![a-z])|roblox[ _.\-]*(executor|exploit|cheat|hack|injector|aim ?bot|esp)(?![a-z])|(?<![a-z])(wave|xeno|swift|zenith|volt|potassium|seliware|velocity|bunni|ronix|delta|codex|hydrogen|evon|cryptic|volcano|awp|zorara|nezur|lucid)[ _.\-]*(executor|exploit|injector)(?![a-z])'
+$global:FCheatNameRx = '(?i)(?<![a-z])(krnl|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse ?[xz]|opiumware|dx9ware|matrix ?hub|vega ?x|kdmapper|cheat ?engine|extreme ?injector|xenos(64)?|wearedevs|v3rmillion|unknowncheats|aim ?bot|colou?r[ _.\-]?bot|trigger ?bot|wall ?hacks?|hwid ?(spoof(er)?|changer)|dma ?(cheat|fuser|firmware)|arceus ?x)(?![a-z])|roblox[ _.\-]*(executor|exploit|cheat|hack|injector|aim ?bot|esp)(?![a-z])|(?<![a-z])(wave|xeno|swift|zenith|volt|potassium|seliware|velocity|bunni|ronix|delta|codex|hydrogen|evon|cryptic|volcano|awp|zorara|nezur|lucid)[ _.\-]*(executor|exploit|injector)(?![a-z])'
 $global:FCheatWordRx = '(?i)(?<![a-z])(spoofer|injector|executor|undetected|cheats?|exploit)(?![a-z])'
 $global:FCheatSiteRx = '(?i)(^|\.)(wearedevs\.net|v3rmillion\.net|scriptblox\.com|rscripts\.net|unknowncheats\.me|cheatengine\.org|mpgh\.net)$'
 $global:FCheatUrlRx  = '(?i)(wearedevs|v3rmillion|scriptblox|rscripts\.net|unknowncheats|cheatengine\.org|mpgh\.net|roblox(?:[-_+ ]|%20)*(executor|exploit)|(executor|exploit)(?:[-_+ ]|%20)*roblox|(?<![a-z0-9])krnl(?![a-z0-9])|solara|fluxus|jjsploit|scriptware|sirhurt|macsploit|synapse(?:[-_+ ]|%20)*x(?![a-z0-9])|(?<![a-z0-9])(wave|xeno|swift|zenith|volt|potassium|seliware|velocity|bunni|ronix|delta|codex|hydrogen|evon|cryptic|volcano|awp|zorara|nezur)(?:[-_+ ]|%20)*(executor|exploit|injector)|aimbot|triggerbot|wallhack|hwid(?:[-_+ ]|%20)*spoof|(?<![a-z0-9])dma(?:[-_+ ]|%20)*(cheat|card|fuser|firmware)|undetected(?:[-_+ ]|%20)*(cheat|exploit|executor))'
@@ -5343,7 +5402,7 @@ function Test-RemovableRuns {
 }
 
 # Small functions of this script that the background scans use too. A background scan starts empty, so their text is sent along.
-$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory', 'Get-CleanerTitle')
+$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-RootVerdict', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory', 'Get-CleanerTitle')
 function Get-SharedFunctionText { return ((@($global:SharedFunctions | ForEach-Object { 'function ' + $_ + ' {' + (Get-Item ('Function:\' + $_) -ErrorAction Stop).Definition + '}' }) -join "`r`n") + "`r`n") }
 function Start-BgForensic([string]$name, [string]$entry) {
     if (-not $global:EnableForensics -or -not $global:FullChecks) { return }
@@ -5352,7 +5411,7 @@ function Start-BgForensic([string]$name, [string]$entry) {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         if ($null -eq $global:BgSigCache) { $global:BgSigCache = [hashtable]::Synchronized(@{}) }   # one list of signature answers for all background scans
         $ctx = @{
-            ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; DevToolRx = $global:DevToolRx; MacroRx = $global:MacroRx; CleanerRx = $global:CleanerRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes
+            ToolStrongRx = $global:ToolStrongRx; ToolWeakRx = $global:ToolWeakRx; DevToolRx = $global:DevToolRx; MacroRx = $global:MacroRx; CleanerRx = $global:CleanerRx; NetToolRx = $global:NetToolRx; SessionStart = $global:SessionStart; KnownBadHashes = $global:KnownBadHashes
             AbusedDrivers = @($global:AbusedDrivers); ToolDrivers = @(Get-ExplainedDrivers (Get-SoftwareText)); ExtraVuln = @($global:ExtraVuln)
             UserFolders = @(Get-UserFolders); RobloxFolders = @(Get-RobloxInstallFolders); SigCache = $global:BgSigCache; Sync = $global:SamplerCtx; ScanMode = (Get-EffectiveScanMode)
             FlagPrefixRx = $global:FFlagPrefixRx; AllowedFlags = @($global:RobloxAllowedFlags)
@@ -6785,6 +6844,7 @@ function Convert-GuardLog {
         if ($tm) { Add-Finding 'CHECK' 'Software' "A program on the cheat/injector/debugger tool-name list was started ($ph)" "$tag :: $(Get-FileFacts $v)" }
         elseif ($r.Cmd -and $r.Cmd -match $global:ToolCmdRx -and $nm -notmatch '(?i)^(powershell|pwsh|conhost|cmd)$') { Add-Finding 'CHECK' 'Software' "A started program has a tool name from the list in its command line ($ph)" $tag }
         if (Test-MacroName $r.Name) { Add-Finding 'CHECK' 'Software' "Hotkey / macro-capable software was started ($ph)" $tag }
+        if ($nm -match $global:NetToolRx) { Add-Finding 'CHECK' 'Network' "A lag-switch tool (it can delay or drop game traffic) was started ($ph)" $tag }
         if ($v.Class -eq 'VPN' -and ($nm -notmatch $global:RemoteRx -or $nm -match '^(wireguard|openvpn.*)$')) { Add-TL 'NETWORK' "Allowed VPN software started ($ph): $tag :: $(Get-FileFacts $v)" $r.Time }
         elseif ($nm -match $global:RemoteRx) { Add-Finding 'CHECK' 'Network' "Remote-control, input-sharing or tunnel software was started ($ph)" $tag }
         if (-not (Test-RuleWindow $r.Time)) { continue }
@@ -6896,6 +6956,9 @@ $global:RuleDefs = [ordered]@{
 # First matching entry wins. Rx is matched against "Area | Title | Detail".
 # =========================================================================
 $global:FindingCatalog = @(
+    @{ Rx = 'Network \|[^|]*lag-switch tool \([^)]*\) (is running|was started|ran while)'; Cat = 'Lag switch'; Pri = 1; Meaning = 'A tool that delays or drops network traffic was open during the check. In a match it makes the player hard to hit, or freezes other players on their screen. Developers use the same tool to test bad connections.'; Look = 'Compare the time with the video, and look for teleporting or frozen players in the match.' }
+    @{ Rx = 'Network \|[^|]*lag-switch tool \([^)]*\) ran in the 30 days'; Cat = 'Network tool'; Pri = 1; Meaning = 'A tool that delays or drops network traffic (a lag switch, for example clumsy) ran on this PC in the last 30 days. The record does not show which game it was used on. Developers use the same tool to test bad connections.'; Look = 'Compare the dates with the player''s matches and ask what it was for.' }
+    @{ Rx = 'Network \|[^|]*(lag-switch tool|WinDivert network driver)'; Cat = 'Network tool'; Pri = 2; Meaning = 'Windows has a record of a tool or driver that can delay or drop network traffic. It is old, has no date, or does not prove a run. Some VPN and unblocking tools use the same driver.'; Look = 'Ask the player what it was for.' }
     @{ Rx = 'Software \|[^|]*cleaning tool that erases Windows records ran in the 24 hours'; Cat = 'Cleaning tools'; Pri = 2; Meaning = 'CCleaner, BleachBit, PrivaZer, USBOblivion or a similar tool ran in the day before the check. These tools delete the Windows records this check reads (program history, recent files, USB history, logs). Many people run them to free disk space, so this is not proof.'; Look = 'Ask the player why it ran, and look at whether other records (Prefetch, recent files, event logs) are missing.' }
     @{ Rx = 'Software \|[^|]*cleaning tool that erases Windows records ran in the 7 days'; Cat = 'Cleaning tools'; Pri = 3; Meaning = 'A cleaning tool such as CCleaner or BleachBit ran in the week before the check. It deletes some of the records this check reads. Many people run it regularly.'; Look = 'Only matters together with other findings, for example missing records.' }
     @{ Rx = 'Tampering evidence \|[^|]*Event Log service was started again without'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The Windows Event Log service started at a time when Windows itself did not start. It was stopped and started by hand, or it crashed and Windows restarted it. While it is stopped, nothing is written to any event log.'; Look = 'Compare the time in the detail line with the session and with the other findings.' }
@@ -8526,7 +8589,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.10'
+$global:ToolVersion = 'V12.3.11'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -10335,7 +10398,7 @@ function Get-InjectedStatus($rec) {
 # Inconclusive       : the script could not establish what it saw (access limits, short-lived programs, gaps).
 # Observation reliability (High / Medium / Low) is a separate field: it says how directly Windows reported the fact.
 $global:Classes = @('Rule violation', 'Strong concern', 'Investigative lead', 'Informational', 'Inconclusive')
-$global:StrongCats = @('Known cheat file', 'Evidence tampering', 'Game memory access', 'Windows Defender', 'Disguised file', 'V12 Detected', 'Hidden from recording')
+$global:StrongCats = @('Known cheat file', 'Evidence tampering', 'Game memory access', 'Windows Defender', 'Disguised file', 'V12 Detected', 'Hidden from recording', 'Lag switch')
 $global:InconclusiveCats = @('Script health', 'Hidden process', 'Process trace', 'Unidentified software', 'V12 Inconclusive')
 $global:InconclusiveRx = '(?i)(cause not determined|exited before|just exited|could not be identified|could not be read|cannot be found|missing from the normal|did not run for|ran far less often|internal errors)'
 function Get-Classification($f, $info) {
@@ -19150,7 +19213,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.10 build 2026-12-24f'
+$global:BuildStamp = '12.3.11 build 2026-12-24g'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

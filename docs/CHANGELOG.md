@@ -1,3 +1,16 @@
+# REC Rules V12.3.11: false alarms and buried findings from a real Tier 2 package (build 2026-12-24g)
+
+Tests: 561 of 561 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (6 new). Practice runs of all three tiers went through to the ZIP. The records of the real package were replayed through the new code. **Not run yet: this version as Administrator.**
+
+False alarms fixed:
+- Proton VPN, Proton Drive and Proton Mail were shown as signed "through a root certificate that was added to this PC by hand" (since 12.3.9), one of them as a strong concern, and Proton VPN was not accepted as an allowed VPN. Windows can trust a public root without listing it in its store, and the check took that for a hand-added one. Now only a root that really is in one of the stores for added roots counts. A hand-added root is still flagged.
+- NVIDIA's nvcontainer.exe carries Microsoft's hardware signature instead of NVIDIA's own and was shown as a false identity. It is accepted in NVIDIA's own folder under Program Files. The same file elsewhere, unsigned, or naming another maker is still flagged. The same goes for AMD.
+
+Findings that were buried:
+- Lag switches (clumsy) have a flag of their own with every run date. A run that has no date gets it from the Windows record of its network driver (WinDivert). During the check: strong concern. In the 30 days before: review first. Older, or only an archive: review.
+- The WinDivert driver loaded from a user or temporary folder without a known tool is a lead.
+- Colorbot files that were downloaded or opened are named as cheat files. Before, they were only in the list of deleted downloads.
+
 # REC Rules V12.3.10: three more checks found by comparing with other screenshare tools (build 2026-12-24f)
 
 Tests: 555 of 555 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (9 new). Practice runs of all three tiers went through to the ZIP. The new checks were also run on the test PC's real records: no false alarms. Nothing changes on the player's screen, and no step is added. **Not run yet: this version as Administrator.**

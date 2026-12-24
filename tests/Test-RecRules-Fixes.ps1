@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.10).
+﻿# Regression tests for the REC Rules script (V12.3.11).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -1252,7 +1252,7 @@ T static session 'every command the script calls is on the protected list' {
 T static session 'the player''s window is put back in every way a run can end' { @([regex]::Matches($source, '(?m)^\s+Restore-PlayerWindow\s*$')).Count -ge 3 -and $source -match '(?s)\} finally \{.{0,6000}Restore-PlayerWindow' }
 
 # ===================== the background scans (their library is loaded the way a background window loads it) =====================
-foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:CleanerRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions', '$global:FFlagPrefixRx', '$global:RobloxAllowedFlags') { Import-Assignment $n }
+foreach ($n in '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:DevToolRx', '$global:CleanerRx', '$global:NetToolRx', '$global:AbusedDrivers', '$global:ToolDrivers', '$global:SharedFunctions', '$global:FFlagPrefixRx', '$global:RobloxAllowedFlags') { Import-Assignment $n }
 $lib = [scriptblock]::Create($libText)      # inside a test: . $lib, then New-LibContext, then stand-ins for single functions
 function New-LibContext([hashtable]$More = @{}) {
     $global:FBag = New-Object System.Collections.ArrayList; $global:FSeen = @{}; $global:FSigCache = @{}; $global:FPkgRoots = $null; $global:FUserFileList = $null; $global:FWinOwned = @{}; $global:FHeldSeconds = 0.0; $global:FHoldForRoblox = $false
@@ -2333,9 +2333,13 @@ T executed certs 'a leaked NVIDIA certificate makes a valid-looking signature un
     function Get-AuthenticodeSignature { [PSCustomObject]@{ Status = 'Valid'; SignerCertificate = [PSCustomObject]@{ SerialNumber = '14781BC862E8DC503A559346F5DCC518'; Subject = 'CN=NVIDIA Corporation' } } }
     $global:SigCache = @{}; $global:SigStamp = @{}; $global:CacheTime = @{}; $f = Join-Path $sandbox 'leaked.sys'; Set-Content -LiteralPath $f -Value 'x'; $s = Get-SigInfo $f
     $a -eq 'LeakedCertificate' -and $b -eq '' -and $s.Status -eq 'LeakedCertificate' }
-T executed certs 'a chain that ends in a root added by hand is untrusted; Microsoft roots and roots Windows hands out are not' {
-    $src = ${function:Get-CertTrustProblem}.ToString()
-    $src.Contains('-not $global:AuthRootSet.ContainsKey($tp)') -and $src.Contains('(CN|OU|O)=Microsoft') -and $src.Contains('if ($n -lt 2) { return') -and $src.Contains("`$bad = 'UntrustedRoot'") }
+T executed certs 'only a root that somebody added to this PC is untrusted; a public root Windows trusts without storing it (Proton VPN) is not' {
+    $a0 = $global:AuthRootSet; $b0 = $global:AddedRootSet
+    try {
+        $hand = 'A' * 40; $both = 'B' * 40; $ms = 'C' * 40; $global:AuthRootSet = @{ $both = 1 }; $global:AddedRootSet = @{ $hand = 1; $both = 1; $ms = 1; 'BE36A4562FB2EE05DBB3D32323ADF445084ED656' = 1 }
+        $r = @((Get-RootVerdict $hand 'CN=My Root'), (Get-RootVerdict $hand.ToLower() 'CN=Not Microsoft'), (Get-RootVerdict 'CCBBF9E1485AF63CE47ABF8E9E648C2504FC319D' 'CN=Sectigo Public Code Signing Root R46, O=Sectigo Limited, C=GB'), (Get-RootVerdict $both 'CN=Public'), (Get-RootVerdict $ms 'CN=Microsoft Root Certificate Authority 2011, O=Microsoft Corporation'), (Get-RootVerdict 'BE36A4562FB2EE05DBB3D32323ADF445084ED656' 'CN=Thawte Timestamping CA'))
+    } finally { $global:AuthRootSet = $a0; $global:AddedRootSet = $b0 }
+    ($r -join ',') -eq 'UntrustedRoot,UntrustedRoot,,,,' -and $source.Contains('$bad = Get-RootVerdict $tp ([string]$root.Subject)') -and $global:SharedFunctions -contains 'Get-RootVerdict' }
 T executed certs 'drivers signed with a leaked certificate or through a hand-added root are a strong concern' {
     foreach ($t in 'A loaded driver is signed with a leaked NVIDIA certificate (its secret key was published in 2022; cheat drivers use it)', 'A loaded driver is signed through a root certificate that was added to this PC by hand') { $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = 'Drivers'; Title = $t; Detail = 'd' }; if ((Get-Classification $f (Get-FindingInfo $f)) -ne 'Strong concern') { return $false } }
     $libText.Contains("if (`$s.Status -eq 'LeakedCertificate') { FCheck 'Drivers'") -and $libText.Contains('Get-CertTrustProblem $s.SignerCertificate') }
@@ -2377,7 +2381,7 @@ T executed cleaners 'a cleaning tool run during the session, the day before and 
     $c.Count -eq 3 -and $lv['while the check was running'] -eq 'Strong concern' -and $lv['in the 24 hours before the check'] -eq 'Investigative lead' -and $lv['in the 7 days before the check'] -eq 'Informational' -and (($c | ForEach-Object { $_.Detail }) -join ' ') -notmatch 'sdelete|Monitor' }
 T executed cleaners 'Prefetch is also searched for cleaning tools, and the cleaner list reaches the background jobs' {
     $t = $source.Substring($source.IndexOf('function Scan-Tamper')); $t = $t.Substring(0, $t.IndexOf("`n}"))
-    $t.Contains('-match $global:CleanerRx') -and $t.Contains('Get-CleanerTitle $f.LastWriteTime $global:SessionStart') -and $source.Contains('CleanerRx = $global:CleanerRx; SessionStart') -and $libText.Contains('$global:CleanerRx = [string]$global:FCtx.CleanerRx') -and $source -match "'Get-FFlagCategory', 'Get-CleanerTitle'\)" -and ('ccleaner64' -match $global:CleanerRx) -and -not ('cleanmgr' -match $global:CleanerRx) }
+    $t.Contains('-match $global:CleanerRx') -and $t.Contains('Get-CleanerTitle $f.LastWriteTime $global:SessionStart') -and $source.Contains('CleanerRx = $global:CleanerRx;') -and $libText.Contains('$global:CleanerRx = [string]$global:FCtx.CleanerRx') -and $source -match "'Get-FFlagCategory', 'Get-CleanerTitle'\)" -and ('ccleaner64' -match $global:CleanerRx) -and -not ('cleanmgr' -match $global:CleanerRx) }
 T executed logging 'a record-writing service stopped during the check is tampering; one that was already off is a missing source; no Event Log service at all is tampering' {
     $global:SvcFake = @{ EventLog = @('Running', 2); PcaSvc = @('Running', 2); bam = @('Running', 1) }
     function Get-ItemProperty { param($LiteralPath, $ErrorAction) $n = Split-Path -Leaf $LiteralPath; if (-not $global:SvcFake.ContainsKey($n)) { throw 'no' }; [PSCustomObject]@{ Start = $global:SvcFake[$n][1] } }
@@ -2416,6 +2420,41 @@ T executed logging 'the live event-log test passes when the entry appears, flags
 T executed logging 'the tamper scan runs the service, restart, journal and live log checks' {
     $t = $source.Substring($source.IndexOf('function Scan-Tamper')); $t = $t.Substring(0, $t.IndexOf("`n}"))
     $t.Contains('Test-EvidenceServices') -and $t.Contains('Get-LogRestartFacts (Get-Date).AddDays(-14)') -and $t.Contains('Test-UsnJournalAge $uj.Id') -and $t.Contains('Test-EventLogAlive') }
+
+# ---- V12.3.11: false alarms and buried findings from a real Tier 2 package ----
+T executed whql 'an NVIDIA program with the hardware signature of Microsoft is NVIDIA in its own folder; a copy elsewhere, or a file that names another maker, is not' {
+    $sig = [PSCustomObject]@{ Status = 'Valid'; Cn = 'Microsoft Windows Hardware Compatibility Publisher'; Publisher = '' }; $global:FakeMaker = 'NVIDIA Corporation'
+    function Get-Item { [PSCustomObject]@{ VersionInfo = [PSCustomObject]@{ CompanyName = $global:FakeMaker } } }
+    $in = 'C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe'
+    $ok = Get-ProcVerdict 'nvcontainer.exe' $in 0 $sig; $away = Get-ProcVerdict 'nvcontainer.exe' 'C:\Program Files\Other\nvcontainer.exe' 0 $sig; $user = Get-ProcVerdict 'nvcontainer.exe' 'C:\Users\a\Downloads\NVIDIA Corporation\nvcontainer.exe' 0 $sig
+    $global:FakeMaker = ''; $blank = Get-ProcVerdict 'nvcontainer.exe' $in 0 $sig; $blankAway = Get-ProcVerdict 'nvcontainer.exe' 'C:\Program Files\Other\nvcontainer.exe' 0 $sig
+    $global:FakeMaker = 'Somebody'; $other = Get-ProcVerdict 'nvcontainer.exe' $in 0 $sig
+    $global:FakeMaker = 'NVIDIA Corporation'; $bad = Get-ProcVerdict 'nvcontainer.exe' $in 0 ([PSCustomObject]@{ Status = 'NotSigned'; Cn = ''; Publisher = '' })
+    $ok.Verified -and $ok.Class -eq 'NVIDIA' -and $blank.Verified -and $blankAway.Mismatch -and $away.Mismatch -and $user.Mismatch -and $other.Mismatch -and $bad.Mismatch }
+T executed lagswitch 'clumsy gets one flag of its own with every run date, taken from the driver record when Windows kept no other time' {
+    . $lib; New-LibContext; $d = 'C:\Users\a\AppData\Local\Temp\Rar$EXa1.1.rartemp'; $e = 'C:\Users\a\AppData\Local\Temp\Rar$EXa2.2.rartemp'
+    $r = @([PSCustomObject]@{ Source = 'PCA'; Path = "$d\clumsy.exe"; Time = (Get-Date).AddDays(-9); Detail = '' }, [PSCustomObject]@{ Source = 'UserAssist'; Path = "$e\clumsy.exe"; Time = $null; Detail = '' }, [PSCustomObject]@{ Source = 'JumpList'; Path = 'C:\Users\a\Pictures\clumsy-0.3-win64-a.zip'; Time = $null; Detail = '' })
+    $when = (Get-Date).AddDays(-5); [void](FAnalyzeExec $r 14 @([PSCustomObject]@{ Time = $when; Path = "$e\WinDivert64.sys" }))
+    $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = $c[0].Area; Title = $c[0].Title; Detail = $c[0].Detail }; $i = Get-FindingInfo $f
+    $c.Count -eq 1 -and $c[0].Title -like '*ran in the 30 days before the check' -and $c[0].Detail -match ('^2 run record\(s\), newest first: ' + $when.ToString('yyyy-MM-dd HH:mm')) -and $c[0].Detail -match 'driver was loaded' -and $c[0].Detail -match 'archives: .*clumsy-0\.3' -and [int]$i.Pri -eq 1 -and (Get-Classification $f $i) -eq 'Investigative lead' }
+T executed lagswitch 'a lag switch during the check is a strong concern; an old run and a mere archive are leads of lower order' {
+    $o = @(); foreach ($m in @(-5, -100000, $null)) {
+        . $lib; New-LibContext; $when = $null; if ($null -ne $m) { $when = (Get-Date).AddMinutes($m) }
+        [void](FAnalyzeExec @([PSCustomObject]@{ Source = $(if ($when) { 'PCA' } else { 'JumpList' }); Path = $(if ($when) { 'C:\Tools\clumsy.exe' } else { 'C:\Users\a\Downloads\clumsy-0.3.zip' }); Time = $when; Detail = '' }) 14)
+        $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' -and $_.Area -eq 'Network' }); $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = $c[0].Area; Title = $c[0].Title; Detail = $c[0].Detail }; $i = Get-FindingInfo $f; $o += ('{0}/{1}/{2}' -f $c.Count, $i.Pri, (Get-Classification $f $i)) }
+    foreach ($t in 'A lag-switch tool (it can delay or drop game traffic) is running', 'A lag-switch tool (it can delay or drop game traffic) was started (DURING)') { $f = [PSCustomObject]@{ Kind = 'CHECK'; Area = 'Network'; Title = $t; Detail = 'd' }; $o += (Get-Classification $f (Get-FindingInfo $f)) }
+    ($o -join ',') -eq '1/1/Strong concern,1/2/Investigative lead,1/2/Investigative lead,Strong concern,Strong concern' }
+T executed lagswitch 'the driver alone is a lead only from a user or temporary folder; ordinary program names are not lag switches' {
+    . $lib; New-LibContext; $global:FakeEv = @(@('WinDivert', '\??\C:\Users\a\AppData\Local\Temp\x\WinDivert64.sys'), @('WinDivert', 'C:\Program Files\Some VPN\WinDivert64.sys'), @('Other', 'C:\Users\a\Downloads\o.sys')) | ForEach-Object { [PSCustomObject]@{ TimeCreated = (Get-Date).AddDays(-3); Properties = @([PSCustomObject]@{ Value = $_[0] }, [PSCustomObject]@{ Value = $_[1] }) } }
+    function Get-WinEvent { $global:FakeEv }
+    $l = @(FDivertLoads); [void](FAnalyzeExec @() 14 $l); $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' })
+    $l.Count -eq 1 -and $c.Count -eq 1 -and $c[0].Title -like 'The WinDivert network driver*' -and ('clumsy' -match $global:NetToolRx) -and -not ('clumsybird' -match $global:NetToolRx) -and -not ('flag switcher' -match $global:NetToolRx) }
+T static lagswitch 'a lag switch is also looked for among running programs, in the start records of the match, and in the background job' {
+    $sp = ${function:Scan-Processes}.ToString(); $sp.Contains('$nm -match $global:NetToolRx') -and $source.Contains('was started ($ph)" $tag }') -and @([regex]::Matches($source, '\$nm -match \$global:NetToolRx')).Count -eq 2 -and $source.Contains('NetToolRx = $global:NetToolRx') -and $libText.Contains('FAnalyzeExec $all 14 @(FDivertLoads)') }
+T executed colorbot 'a downloaded or opened colorbot archive is named as a cheat file; ordinary archives are not' {
+    . $lib; New-LibContext; $n = @('Roblox-Colorbot-main (1).zip', 'color_bot.exe', 'colour bot.rar', 'colorbottle.zip', 'homework.zip', 'colors.zip') | ForEach-Object { (FNameSays $_) -eq 'cheat' }
+    [void](FAnalyzeExec @([PSCustomObject]@{ Source = 'JumpList'; Path = 'C:\Users\a\Downloads\Roblox-Colorbot-main.zip'; Time = $null; Detail = '' }, [PSCustomObject]@{ Source = 'JumpList'; Path = 'C:\Users\a\Downloads\homework.zip'; Time = $null; Detail = '' }) 14)
+    $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); ($n -join ',') -eq 'True,True,True,False,False,False' -and $c.Count -eq 1 -and $c[0].Title -match 'does not prove that it ran' -and $c[0].Detail -match 'Colorbot' }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

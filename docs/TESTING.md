@@ -1,20 +1,21 @@
-# REC Rules V12.3.10: testing
+# REC Rules V12.3.11: testing
 
-This repo is for testing only. Do not use this script to decide real matches yet: Tier 3 has not been run as Administrator on a real PC, and Tier 2 only once (see "Still to be tested").
+This repo is for testing only. Do not use this script to decide real matches yet: Tier 3 has not been run as Administrator on a real PC, and Tier 2 only twice (see "Still to be tested").
 
 ## Status
-- Automated tests: 555 of 555 passed on Windows 11 with Windows PowerShell 5.1, and 555 of 555 with PowerShell 7.4.6. The results are in `docs/test_results.json`.
+- Automated tests: 561 of 561 passed on Windows 11 with Windows PowerShell 5.1, and 561 of 561 with PowerShell 7.4.6. The results are in `docs/test_results.json`.
 - Practice runs on a real Windows 11 PC, without administrator rights and without starting a game: Tier 1, Tier 2 and Tier 3 went through all collection, report and ZIP steps. Upload size: about 2 MB (Tier 1) and 13 MB (Tier 2 and 3).
 - First real run as Administrator (24 December 2026, Windows 11, Tier 1, version 12.3.5): it went through from the first question to the upload ZIP, the result was COMPLIANT, and the internet setting was put back. The match window was only 7 seconds long. The four problems seen in that run are fixed since 12.3.6.
 - First real Tier 2 run as Administrator (24 December 2026, Windows 11, version 12.3.6): it finished. Roblox was deleted, downloaded, installed and checked in about 1 minute 20 seconds. The match window was 51 seconds. The result was REVIEW REQUIRED: some flags were true (a program outside the allowed list was open), some were false alarms, which 12.3.8 changes. That change has not been tried on an open game yet.
+- Second real Tier 2 run as Administrator (24 December 2026, Windows 11, another PC, version 12.3.10, started with `L2.cmd`): it finished, with a match window of 15 minutes and every check completed. Every fingerprint in the package matched. It showed the false alarms and the buried findings that 12.3.11 changes.
 - Results: COMPLIANT, REVIEW REQUIRED, INCOMPLETE or INVALID. They appear only in the findings package (top of flags.txt, FINAL_OUTCOME.txt), never in the PowerShell window.
 - What changed: see the top of `CHANGELOG.md` in this folder.
 
 ### Still to be tested
-- A whole run as Administrator in Tier 3, and Tier 1 and 2 runs with version 12.3.10 and a full-length match.
-- `L1.cmd`, `L2.cmd` and `L3.cmd` with the real Administrator question.
-- The reinstall of Roblox on other PCs and on a slow connection (it worked once, on one PC).
-- The changed checks of an open game (12.3.8, 12.3.9 and 12.3.10), and the effect on FPS.
+- A whole run as Administrator in Tier 3, and any run as Administrator with version 12.3.11.
+- `L1.cmd` and `L3.cmd` with the real Administrator question (`L2.cmd` worked).
+- The reinstall of Roblox on other PCs and on a slow connection (it worked on two PCs).
+- The changed checks of an open game (12.3.8 to 12.3.11), and the effect on FPS.
 - Windows 10.
 
 ## Before you start
@@ -22,8 +23,8 @@ This repo is for testing only. Do not use this script to decide real matches yet
 - This build changes the PC: Tiers 2 and 3 delete and reinstall Roblox (Roblox Studio is in the same folder and goes too) and close unrecognised programs. Save your work first.
 - Sign in to Windows with an administrator account. If you type the password of another account at the Administrator question, the script stops, because it would look at the wrong account.
 - Check the script is unchanged. Expected SHA-256:
-  `5EC9833093DF28408C298584655883E0D0ED2FDC686790477618BF987D3DA100`
-  In PowerShell: `Get-FileHash .\recrules_v12.3.10.ps1`
+  `17FB918AFC8E7C8BC400C48365D5D36B82B2219867CC88A7B06B167B903BE491`
+  In PowerShell: `Get-FileHash .\recrules_v12.3.11.ps1`
 - Open `templates/REC-test-notes.txt` in Notepad and fill it in as you go. Write what actually happened, even if it looks wrong.
 
 ## How to run it
@@ -31,7 +32,7 @@ This repo is for testing only. Do not use this script to decide real matches yet
 2. Download the repo (Code > Download ZIP), extract it, and `cd` into the folder.
 3. `Set-ExecutionPolicy -Scope Process Bypass`
 4. `Get-ChildItem -Recurse | Unblock-File`
-5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.10.ps1`
+5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.11.ps1`
 
 Players start it with `L1.cmd`, `L2.cmd` or `L3.cmd` (see the README on the front page).
 
