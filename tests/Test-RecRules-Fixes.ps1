@@ -399,7 +399,7 @@ T static safety 'the manual reinstall route has no delete, stop-process or progr
     $f = ($funcAsts | Where-Object Name -eq 'Invoke-RobloxManualReinstall').Extent.Text; $f -notmatch '(?i)\b(Remove-Item|Remove-FolderSafely|Stop-Process|Start-Process)\b' }
 T static compat 'no Get-ChildItem combines -LiteralPath with -Include' {
     @(@($source, $libText) | ForEach-Object { [regex]::Matches($_, '(?i)Get-ChildItem[^|\r\n]*-LiteralPath[^|\r\n]*-Include') }).Count -eq 0 }
-T static compat 'script is plain ASCII' { @([System.IO.File]::ReadAllBytes($Script) | Where-Object { $_ -gt 127 }).Count -eq 0 }
+T static compat 'script is plain ASCII' { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($Script)) -notmatch '[^\x00-\x7F]' }
 T static wiring 'the end-of-match wait is extended when checks were held' { $source -match 'Merge-ForensicResults -Wait -TimeoutSec \$bgWait' }
 T static wiring 'the outcome file is refreshed before the manifest is written' { $s = ($funcAsts | Where-Object Name -eq 'Save-FinalPackage').Extent.Text; $s.IndexOf('Update-FinalOutcomeFiles') -gt 0 -and $s.IndexOf('Update-FinalOutcomeFiles') -lt $s.IndexOf('Write-Manifest') }
 
@@ -518,7 +518,8 @@ T executed guard 'records written while the worker is finishing are included' {
     # first look is the died-early check, so it must still read as running
     Stop-SessionGuard; @($global:GuardLog | Where-Object Kind -eq 'LAST').Count -eq 1 -and -not $global:Collectors.Contains('Session monitoring') }
 T executed guard 'a worker that never finishes is reported, not waited on or disposed' {
-    Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $false }); function Start-Sleep { [System.Threading.Thread]::Sleep(100) }
+    # the clock in this test moves on half a second at every look, so the ten-second limit is reached without sitting it out
+    Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $false }); $global:Tick = 0; function Start-Sleep { [System.Threading.Thread]::Sleep(1) }; function Get-Date { $global:Tick++; [datetime]::Now.AddMilliseconds(500 * $global:Tick) }
     Stop-SessionGuard; $global:Collectors['Session monitoring'].State -eq 'Failed' -and ($global:Calls -join ',') -eq 'BeginStop' -and (Outcome) -eq 'INCOMPLETE' }
 T executed guard 'a guard that had already died cannot end Compliant' { Set-FakeGuard ([PSCustomObject]@{ IsCompleted = $true }); Stop-SessionGuard; (Outcome) -eq 'INCOMPLETE' }
 
@@ -610,12 +611,23 @@ T executed crash 'multi-space text shorter than the limit no longer throws' { (G
 T executed crash 'long text is still cut' { (Get-OneLine ('x' * 500) 180).Length -eq 180 }
 T static crash 'no cut is measured on the text from before spaces were collapsed' { $source -notmatch "-replace '\\s\+', ' '\)\.Substring\(0, \[math\]::Min" }
 T static history 'scratch-file writes stop quietly inside try' { @([regex]::Matches($source, 'Add-Content -LiteralPath \$global:Hist\.Partial[^\r\n]*-ErrorAction Stop')).Count -eq 2 }
-T executed alias 'built-in aliases are kept; new and re-pointed ones are reported' {
-    $a = $source.IndexOf('$global:ShadowRemoved = '); $b = $source.IndexOf('# NATIVE HELPERS'); $block = $source.Substring($a, $source.LastIndexOf('# ====', $b) - $a)
+T executed alias 'only what replaces a command of the script is removed and reported; the player''s own aliases stay and everything comes back at the end' {
+    $a = $source.IndexOf('$global:UsedCommands = '); $b = $source.LastIndexOf('# ====', $source.IndexOf('# NATIVE HELPERS')); $block = $source.Substring($a, $b - $a)
     $child = Join-Path $sandbox 'alias.ps1'
-    Set-Content -LiteralPath $child -Value ("Set-Alias zzcheat Get-Date -Scope Global`nSet-Alias -Name gci -Value Get-Date -Scope Global -Force -Option AllScope`n" + $block + "`n`$global:ShadowRemoved -join '|'`n[bool](Microsoft.PowerShell.Utility\Get-Alias cd -ErrorAction SilentlyContinue)")
-    $o = @(& (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' })) -NoProfile -ExecutionPolicy Bypass -File $child)
-    $o[0] -match 'zzcheat' -and $o[0] -match 'alias gci ->' -and $o[0] -notmatch 'alias cd ->' -and $o[-1] -eq 'True' }
+    Set-Content -LiteralPath $child -Value (@'
+Set-Alias zzcheat Get-Date -Scope Global
+function global:Get-ChildItem { 'fake' }
+Set-Alias Get-CimInstance Get-Date -Scope Global
+'@ + "`n" + $block + "`n" + @'
+'removed=' + ($global:ShadowRemoved -join '|')
+'kept=' + [bool](Test-Path Alias:\zzcheat)
+'real=' + [string](Get-Command Get-ChildItem).CommandType + ',' + [string](Test-Path Alias:\Get-CimInstance)
+'notes=' + (@($global:ShadowNotes | Where-Object { $_ -notlike 'default value*' }) -join '|')
+Restore-PlayerWindow
+'back=' + [string](Test-Path Function:\Get-ChildItem) + ',' + [string](Test-Path Alias:\Get-CimInstance)
+'@)
+    $o = @(& (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' })) -NoProfile -ExecutionPolicy Bypass -File $child) -join "`n"
+    $o -match 'removed=[^\n]*function Get-ChildItem' -and $o -match 'removed=[^\n]*alias Get-CimInstance ->' -and $o -notmatch 'removed=[^\n]*zzcheat' -and $o -match 'kept=True' -and $o -match 'real=Cmdlet,False' -and $o -match 'notes=(\n|$)' -and $o -match 'back=True,True' }
 T executed upload 'one ZIP holds every file of this run, subfolders included, and no older files' {
     $src = Join-Path $sandbox 'up/AC-FINDINGS'; New-Item -ItemType Directory -Path (Join-Path $src 'history') -Force | Out-Null
     Set-Content (Join-Path $src 'old.txt') 'o'; (Get-Item (Join-Path $src 'old.txt')).LastWriteTime = (Get-Date).AddDays(-2)
@@ -1126,6 +1138,96 @@ T executed flags 'START HERE separates rule breaks and possible cheat types from
     $t -match 'START HERE' -and $t -match '1\. Look at first: 2 flag' -and $t -match 'flag 1: League rule' -and $t -match 'Possible Kernel Cheat' -and $t -match 'None of these is proof' -and $t -notmatch 'F-\d{4}' }
 T executed flags 'START HERE with no flags says so with zero counts' { $t = @(Get-FlagsStartHere @()) -join "`n"; $t -match 'Look at first: 0 flag' -and $t -match 'Background only: 0' }
 T executed bugs 'Nearby Sharing settings that were read count as Completed, not Failed' { (Get-StateFromText 'read 3 setting value(s): NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Completed' -and (Get-StateFromText 'NearShareChannelUserAuthzPolicy = 0; RomeSdkChannelUserAuthzPolicy = 1') -eq 'Failed' }
+
+# ===================== V12.3.5: programs, clock, memory and hook checks =====================
+foreach ($n in '$global:SpareDiscord', '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:TrustRules', '$global:GameModuleSignerRx', '$global:AllowedVpnVendors', '$global:AllowedVpnSigners', '$global:VpnPartSigners', '$global:PseudoProcs', '$global:CoreWindowsNames', '$global:SoftwareClasses', '$global:HookMaxPerModule', '$global:UsedCommands', '$global:HelperBuild') { Import-Assignment $n }
+$realPs = $null; if ($env:OS -eq 'Windows_NT') { $realPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+$helperBlocks = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-HelperType' }, $true) | ForEach-Object { [string]$_.CommandElements[1].Value })
+T static native 'all six helper classes carry the same build text, so a window used by another version is recognised' {
+    $b = @($helperBlocks | ForEach-Object { [regex]::Matches($_, 'public const string Build = "([^"]+)"') } | ForEach-Object { $_.Groups[1].Value })
+    $b.Count -eq 6 -and @($b | Select-Object -Unique).Count -eq 1 -and $b[0] -eq $global:HelperBuild -and $source -notmatch 'Add-Type -TypeDefinition @' }
+T static native 'the helper code only uses C# that Windows PowerShell can compile' { @($helperBlocks | Where-Object { $_ -match '\bout var\b|\?\.\w|\$"|=> *\{? *$' -or $_ -match '\bnameof\(' }).Count -eq 0 }
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    # runs in its own Windows PowerShell, so these classes do not stay behind in the window that runs the tests
+    T executed native 'Windows PowerShell compiles every helper, also when the TEMP folder name is Cyrillic or missing, and finds nothing wrong in a clean program' {
+        $dir = Join-Path $sandbox 'native'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $k = 0; foreach ($h in $helperBlocks) { [IO.File]::WriteAllText((Join-Path $dir ('h{0}.cs' -f $k++)), $h) }
+        $fn = ($top | Where-Object { $_.Name -eq 'Add-HelperType' }).Extent.Text
+        [IO.File]::WriteAllText((Join-Path $dir 'run.ps1'), $fn + "`n" + @'
+$ErrorActionPreference = 'Stop'
+$bad = Join-Path $PSScriptRoot (([char]0x442 + [char]0x435 + [char]0x43C + [char]0x43F) -join ''); $null = New-Item -ItemType Directory -Path $bad -Force
+$k = 0; foreach ($f in (Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'h*.cs' | Sort-Object Name)) {
+    $set = $(if ($k++ % 2) { $bad } else { Join-Path $PSScriptRoot 'no-such-folder' }); $env:TEMP = $set; $env:TMP = $set
+    Add-HelperType ([IO.File]::ReadAllText($f.FullName)); if ($env:TEMP -ne $set -or $env:TMP -ne $set) { 'TEMP was not put back' }
+}
+'builds=' + (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks' | ForEach-Object { [string]($_ -as [type])::Build } | Select-Object -Unique) -join ',')
+$psi = New-Object Diagnostics.ProcessStartInfo ((Get-Process -Id $PID).Path), '-NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 40"'; $psi.CreateNoWindow = $true; $psi.UseShellExecute = $false
+$p = [Diagnostics.Process]::Start($psi)
+try {
+    for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 250; $m = [RecIntegrity]::Modules($p.Id); if (@($m | Where-Object { $_ -match '\|user32\.dll\|' }).Count -and $i -gt 6) { break } }
+    'modules=' + @($m).Count
+    $names = [string[]]@($m | ForEach-Object { $_.Split('|')[1] }); $bases = [long[]]@($m | ForEach-Object { [Convert]::ToInt64($_.Split('|')[2], 16) }); $sizes = [long[]]@($m | ForEach-Object { [long]$_.Split('|')[3] })
+    foreach ($l in [RecHooks]::Scan($p.Id, [string[]]('ntdll.dll', 'kernel32.dll', 'user32.dll', 'nosuchfile.dll'), 6000, 12000, $names, $bases)) { if ($l -like 'S|*') { 'scan=' + $l } elseif ($l -like 'H|*') { 'DIFFERS=' + $l } }
+    'hooks=' + ([RecIntegrity]::Hooks($p.Id, [string[]]('ntdll.dll!NtOpenProcess', 'user32.dll!GetAsyncKeyState'), $names, $bases) -join ';')
+    foreach ($l in [RecIntegrity]::CodeDigests($p.Id, [string[]]('ntdll.dll', 'user32.dll'), $names, $bases, $sizes)) { $f = $l.Split('|'); 'digest=' + $f[1] + ',' + ($f[2] -eq $f[3]) }
+    'regions=' + [RecIntegrity]::Regions($p.Id)[0]
+} finally { try { $p.Kill() } catch {} }
+'@)
+        $o = @(& $realPs -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'run.ps1')) -join "`n"
+        $good = $o -match "builds=$([regex]::Escape($global:HelperBuild))(\n|$)" -and $o -notmatch 'TEMP was not put back|DIFFERS=' -and $o -match 'scan=S\|ntdll\.dll\|(\d+)\|(\d{3,})\|0\|' -and $o -match 'scan=S\|nosuchfile\.dll\|0\|0\|0\|0\|0\|1\|' -and $o -match 'hooks=S\|2\|0\|0' -and $o -match 'digest=ntdll\.dll,True' -and $o -match 'digest=user32\.dll,True' -and $o -match 'regions=S\|\d{2,}\|'
+        if ($good) { $true } else { $o } }
+}
+T executed native 'a memory or hook check that read nothing is a failed check, never a clean one' {
+    $a = ConvertFrom-RegionLines @('S|0|0|0|0|0|0|0|0'); $b = ConvertFrom-HookLines @('S|0|0|5'); $c = ConvertFrom-ExpandedHookLines @('S|ntdll.dll|0|0|0|0|0|2|0|0', 'T|5|0|1|0'); $d = ConvertFrom-RegionLines @('S|812|3|1|0|0|0|0|2')
+    -not $a.Ok -and $a.Err -and -not $b.Ok -and -not $c.Ok -and $c.Err -and $d.Ok -and $d.Unreadable -eq 2 }
+T executed native 'a Windows file the game has not loaded is not missing coverage; an unreadable one is' {
+    $x = ConvertFrom-ExpandedHookLines @('S|ntdll.dll|2500|2490|0|0|0|0|0|10', 'S|d3d11.dll|0|0|0|0|0|1|0|0', 'T|10|0|2|1'); $y = ConvertFrom-ExpandedHookLines @('S|ntdll.dll|2500|2490|0|0|0|0|0|10', 'S|user32.dll|0|0|0|0|0|2|0|0', 'T|10|0|2|1')
+    $a = Get-HookCoverage $x @('ntdll.dll', 'd3d11.dll'); $b = Get-HookCoverage $y @('ntdll.dll', 'user32.dll')
+    $a.Complete -and @($a.Unsupported).Count -eq 2 -and -not $b.Complete -and ($b.Incomplete -join ' ') -match 'user32' }
+$hookMods = @([PSCustomObject]@{ Name = 'RobloxPlayerBeta.dll'; Path = 'C:\Users\a\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.dll'; Base = 0x1000; Size = 0x1000 }, [PSCustomObject]@{ Name = 'overlay.dll'; Path = 'C:\Program Files\Some Overlay\overlay.dll'; Base = 0x3000; Size = 0x1000 }, [PSCustomObject]@{ Name = 'zz.dll'; Path = 'C:\Users\a\AppData\Local\zz\zz.dll'; Base = 0x5000; Size = 0x1000 })
+function New-HookRow([string]$kind, $target) { [PSCustomObject]@{ Module = 'user32.dll'; Function = 'GetAsyncKeyState'; Kind = $kind; Target = $target; Text = 't'; Address = '0'; LocalHex = ''; RemoteHex = '' } }
+T executed native 'where a redirected function leads decides what it means' {
+    $sig = { param($p) if ($p -like '*RobloxPlayerBeta.dll') { [PSCustomObject]@{ Status = 'Valid'; Cn = 'Roblox Corporation' } } elseif ($p -like '*overlay.dll') { [PSCustomObject]@{ Status = 'Valid'; Cn = 'NVIDIA Corporation' } } else { [PSCustomObject]@{ Status = 'NotSigned'; Cn = $null } } }
+    $own = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x1010) $hookMods $sig; $ovl = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x3010) $hookMods $sig; $bad = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x5010) $hookMods $sig
+    $none = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x9999) $hookMods $sig; $chg = Get-HookAssessment (New-HookRow 'Changed' $null) $hookMods $sig; $nolist = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x9999) @() $sig
+    -not $own.Flag -and -not $ovl.Flag -and $bad.Flag -and $bad.Direct -and $none.Flag -and $none.Marker -and -not $chg.Flag -and -not $nolist.Flag }
+T executed native 'a file that only copies the Roblox name or folder is not taken for Roblox''s own protection' {
+    $a = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x1010) $hookMods { param($p) [PSCustomObject]@{ Status = 'Valid'; Cn = 'Some Other Ltd' } }
+    $b = Get-HookAssessment (New-HookRow 'JumpAbsolute' 0x1010) $hookMods { param($p) [PSCustomObject]@{ Status = 'NotSigned'; Cn = $null } }
+    $a.Flag -and $a.Direct -and $b.Flag -and $b.Direct }
+T executed programs 'the program is found in a command line, quoted or not, with spaces and with arguments' {
+    (Get-ProgramFromCommand '"C:\Program Files\A B\x.exe" -start "y.exe"') -eq 'C:\Program Files\A B\x.exe' -and (Get-ProgramFromCommand 'C:\Program Files\A B\x.exe /min') -eq 'C:\Program Files\A B\x.exe' -and (Get-ProgramFromCommand 'D:\t\macro.ahk') -eq 'D:\t\macro.ahk' -and (Get-ProgramFromCommand '') -eq '' }
+T executed programs 'the company name is read from a certificate also when it holds a comma or quotes' {
+    (Get-CertName 'CN="Open Source Developer, Hugh Bailey", O=x') -eq 'Open Source Developer, Hugh Bailey' -and (Get-CertName 'CN=Valve Corp., O=Valve Corp., L=Bellevue') -eq 'Valve Corp.' -and $null -eq (Get-CertName 'O=Only Org') }
+T executed programs 'a tool name is still recognised with a version, a number or a word like setup behind it' {
+    (Test-ToolName 'cheatengine-x86_64.exe') -and (Test-ToolName 'Cheat Engine 7.5 (1).exe') -and (Test-MacroName 'AutoHotkey64.exe') -and -not (Test-ToolName 'explorer.exe') -and -not (Test-ToolName 'RobloxPlayerBeta.exe') -and -not (Test-MacroName 'notepad.exe') }
+T executed programs 'Discord, Steam and a recorder are known by maker on any drive, and a copy without that maker is not' {
+    function Get-SigInfo($p) { if ($p -match 'fake') { [PSCustomObject]@{ Status = 'NotSigned'; Cn = $null; Publisher = $null } } else { [PSCustomObject]@{ Status = 'Valid'; Cn = 'Discord Inc.'; Publisher = 'CN=Discord Inc., O=Discord Inc.' } } }
+    $ok = Get-ProcVerdict 'Discord.exe' 'C:\Users\a\AppData\Local\Discord\app-1.0.9\Discord.exe'; $bad = Get-ProcVerdict 'Discord.exe' 'C:\Users\a\AppData\Local\fake\Discord.exe'
+    $ok.Class -eq 'Discord' -and $ok.Verified -and $ok.Spare -and $bad.Mismatch -and -not $bad.Verified }
+T executed programs 'the signature read while a program ran is used, and a file swapped afterwards is reported' {
+    foreach ($f in 'Get-ProcessAuditEvents', 'Report-OverlayLine', 'Report-HandleHit', 'Report-ListenEntry') { Set-Item "function:$f" { } }
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = 'Valid'; Cn = 'Good Company'; Publisher = 'CN=Good Company' } }
+    $global:SnapStart = $null; $global:GuardLog = @([PSCustomObject]@{ Kind = 'PROC'; Time = (Get-Date).AddMinutes(-1); PID = 4321; PPID = 1; Name = 'tool.exe'; Path = 'C:\Users\a\AppData\Local\t\tool.exe'; Detail = ''; Sig = 'NotSigned'; Signer = ''; Sha256 = 'aa' })
+    Convert-GuardLog; $t = @($global:Findings | ForEach-Object { $_.Title }) -join '|'; $t -match 'A program file was replaced after the program ran' }
+function New-ClockEvent([string]$new, [string]$old, [string]$by, [string]$oldName, [datetime]$at) {
+    $e = [PSCustomObject]@{ TimeCreated = $at; X = "<Event><EventData><Data Name='NewTime'>$new</Data><Data Name='$oldName'>$old</Data><Data Name='Reason'>1</Data><Data Name='ProcessName'>$by</Data></EventData></Event>" }
+    $e | Add-Member ScriptMethod ToXml { $this.X }; $e }
+T executed clock 'a clock change by a program during the run is flagged; the same change seen in two logs counts once' {
+    $at = Get-Date; $n = $at.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.0000000Z'); $o = $at.AddHours(-2).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.0000000Z')
+    $script:ck = @(New-ClockEvent $n $o 'C:\Windows\System32\cmd.exe' 'OldTime' $at); $script:ck2 = @(New-ClockEvent $n $o 'C:\Windows\System32\cmd.exe' 'PreviousTime' $at)
+    function Read-Events($f) { if ($f.LogName -eq 'System') { $script:ck } else { $script:ck2 } }
+    Get-TimeChangeFacts; @($global:Findings).Count -eq 1 -and $global:Findings[0].Title -match 'changed by 60 seconds or more during the session' }
+T executed clock 'the Windows time service correcting the clock is not called tampering' {
+    $at = Get-Date; $n = $at.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.0000000Z'); $o = $at.AddHours(-2).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.0000000Z')
+    $script:ck = @(New-ClockEvent $n $o 'C:\Windows\System32\svchost.exe' 'OldTime' $at); function Read-Events($f) { if ($f.LogName -eq 'System') { $script:ck } }
+    Get-TimeChangeFacts; @($global:Findings).Count -eq 1 -and $global:Findings[0].Title -match 'Windows corrected' -and $global:Findings[0].Area -eq 'Clock' }
+T static session 'every command the script calls is on the protected list' {
+    $mine = @{}; foreach ($f in $funcAsts) { $mine[$f.Name] = 1 }
+    $all = @(foreach ($t in $ast, $libTree) { $t.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } }) | Where-Object { $_ -match '^[A-Z][a-z]+-[A-Za-z]+$' } | Select-Object -Unique
+    $libFn = @{}; foreach ($f in $libTree.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $libFn[$f.Name] = 1 }
+    $list = -split $global:UsedCommands; $miss = @($all | Where-Object { -not $mine[$_] -and -not $libFn[$_] -and $list -notcontains $_ }); if ($miss.Count) { $miss -join ', ' } else { $true } }
+T static session 'the player''s window is put back in every way a run can end' { @([regex]::Matches($source, '(?m)^\s+Restore-PlayerWindow\s*$')).Count -ge 3 -and $source -match '(?s)\} finally \{.{0,6000}Restore-PlayerWindow' }
 
 # ---- measured: speed of the flag lookups on the tester's real findings (only when a findings JSON path is supplied) ----
 if ($env:RECTEST_FINDINGS -and (Test-Path -LiteralPath $env:RECTEST_FINDINGS)) {
