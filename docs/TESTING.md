@@ -1,4 +1,4 @@
-# REC Rules V12.3.14: testing
+# REC Rules V12.3.15: testing
 
 This repo is for testing only. Do not use this script to decide real matches yet: Tier 3 has not been run as Administrator on a real PC, and Tier 2 only twice (see "Still to be tested").
 
@@ -23,8 +23,8 @@ This repo is for testing only. Do not use this script to decide real matches yet
 - This build changes the PC: Tiers 2 and 3 delete and reinstall Roblox (Roblox Studio is in the same folder and goes too) and close unrecognised programs. Save your work first.
 - Sign in to Windows with an administrator account. If you type the password of another account at the Administrator question, the script stops, because it would look at the wrong account.
 - Check the script is unchanged. Expected SHA-256:
-  `630583B8C7031F3229B52A4495CC1636C9FE7627F8F2FE8C285E0DF6141B0C64`
-  In PowerShell: `Get-FileHash .\recrules_v12.3.14.ps1`
+  `6861B8C5A2BAE5803CEAD65A6FBE115C97A19BFA3FD49AB3E3702D679613C3DA`
+  In PowerShell: `Get-FileHash .\recrules_v12.3.15.ps1`
 - Open `templates/REC-test-notes.txt` in Notepad and fill it in as you go. Write what actually happened, even if it looks wrong.
 
 ## How to run it
@@ -32,7 +32,7 @@ This repo is for testing only. Do not use this script to decide real matches yet
 2. Download the repo (Code > Download ZIP), extract it, and `cd` into the folder.
 3. `Set-ExecutionPolicy -Scope Process Bypass`
 4. `Get-ChildItem -Recurse | Unblock-File`
-5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.14.ps1`
+5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.15.ps1`
 
 Players start it with `L1.cmd`, `L2.cmd` or `L3.cmd` (see the README on the front page).
 

@@ -1,3 +1,9 @@
+# REC Rules V12.3.15: a click on the empty window no longer stops the start (build 2026-12-25d)
+
+Tests: 566 of 566 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6. **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.
+
+- V12.3.13 only helped when the click came after the first line of text. A click on the still empty window held the script before that. The script now deals with a click before it writes anything itself, and keeps doing so for the first seconds. Tried in real console windows with the click on the empty window, after 0.3 seconds and after 1 second: the menu came each time, and V12.3.14 stayed stuck.
+
 # REC Rules V12.3.14: Enter starts the reinstall (build 2026-12-25c)
 
 Tests: 566 of 566 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new, 1 rewritten). **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.

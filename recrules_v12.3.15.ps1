@@ -1,14 +1,53 @@
 #Requires -RunAsAdministrator
 # -StartLevel 1, 2 or 3 is what L1.cmd, L2.cmd and L3.cmd pass on. Without it the script asks.
 param([string]$StartLevel = '')
-Clear-Host
+# This has to stay the first thing that runs, before any text is written. A click in the window selects text, and Windows then holds the script at its
+# next line of text until Enter is pressed: the window stayed empty and the menu never came. The first line of text is written by a helper thread, so
+# that the script itself cannot be held. Then selecting by mouse is switched off (this window only; put back at the end) and a selection is ended.
+$global:ClickMode = -1
+try {
+    $recHello = [powershell]::Create(); [void]$recHello.AddScript({ [Console]::WriteLine(''); [Console]::WriteLine('  Loading REC Rules. The menu opens by itself in a few seconds...') }); [void]$recHello.BeginInvoke()
+    if (-not ('RecClick' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class RecClick {
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleSelectionInfo([Out] int[] info);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    // Esc is sent to this window only, which ends the selection. Without a selection nothing is sent.
+    public static bool Release() {
+        int[] i = new int[5];
+        if (!GetConsoleSelectionInfo(i) || (i[0] & 1) == 0) return false;
+        return PostMessage(GetConsoleWindow(), 0x100, (IntPtr)0x1B, IntPtr.Zero);
+    }
+    // for the first seconds, on a thread of its own: also ends a selection whose mouse button is still held down
+    public static void Watch(int ms) {
+        Thread t = new Thread(delegate() { for (int n = 0; n < ms / 150; n++) { try { Release(); } catch { } Thread.Sleep(150); } });
+        t.IsBackground = true; t.Start();
+    }
+    // the same as RecNative.NoClickPause, which is only ready after the menu
+    public static long Off() {
+        IntPtr h = GetStdHandle(-10); uint m;
+        if (!GetConsoleMode(h, out m)) return -1;
+        if ((m & 0x80) == 0) m |= 0xE0;
+        if ((m & 0x40) == 0) return -1;
+        return SetConsoleMode(h, m & ~0x40u) ? (long)m : -1;
+    }
+}
+'@
+    }
+    $global:ClickMode = [RecClick]::Off(); [void][RecClick]::Release(); [RecClick]::Watch(6000)
+} catch {}
 # The flag catalog has well over 100 patterns; the .NET default keeps only 15 compiled, so every flag lookup recompiled most of them.
 try { [regex]::CacheSize = 800 } catch {}
 
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.14'
+$global:HelperBuild = 'V12.3.15'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -38,42 +77,6 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     Write-Host "Right-click PowerShell and choose 'Run as Administrator', then re-run." -ForegroundColor Red
     return
 }
-
-# Loading takes about 3 seconds. A click in the window during that time selects text, and Windows then holds the script until Enter is pressed, so the
-# menu did not appear. Selecting by mouse is switched off first (for this window only; it is put back at the end), and a line of text shows at once.
-Write-Host ''
-Write-Host '  Loading REC Rules. The menu opens by itself in a few seconds...' -ForegroundColor Gray
-$global:ClickMode = -1
-try {
-    if (-not ('RecClick' -as [type])) {
-        Add-Type -ErrorAction Stop -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class RecClick {
-    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
-    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
-    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
-    [DllImport("kernel32.dll")] static extern bool GetConsoleSelectionInfo([Out] int[] info);
-    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    // A click made before Off() was ready: Esc is sent to this window only, which ends the selection. Without a selection nothing is sent.
-    public static bool Release() {
-        int[] i = new int[5];
-        if (!GetConsoleSelectionInfo(i) || (i[0] & 1) == 0) return false;
-        return PostMessage(GetConsoleWindow(), 0x100, (IntPtr)0x1B, IntPtr.Zero);
-    }
-    // the same as RecNative.NoClickPause, which is only ready after the menu
-    public static long Off() {
-        IntPtr h = GetStdHandle(-10); uint m;
-        if (!GetConsoleMode(h, out m)) return -1;
-        if ((m & 0x80) == 0) m |= 0xE0;
-        if ((m & 0x40) == 0) return -1;
-        return SetConsoleMode(h, m & ~0x40u) ? (long)m : -1;
-    }
-}
-'@
-    }
-    $global:ClickMode = [RecClick]::Off(); [void][RecClick]::Release()
-} catch {}
 
 # =========================================================================
 # SETTINGS STAFF MAY EDIT
@@ -282,7 +285,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1755,7 +1758,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2164,7 +2167,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2313,7 +2316,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2404,7 +2407,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2628,7 +2631,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2888,7 +2891,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.14";
+    public const string Build = "V12.3.15";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -8627,7 +8630,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.14'
+$global:ToolVersion = 'V12.3.15'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -19258,7 +19261,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.14 build 2026-12-25c'
+$global:BuildStamp = '12.3.15 build 2026-12-25d'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

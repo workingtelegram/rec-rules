@@ -1,4 +1,4 @@
-REC RULES V12.3.14 - TESTER NOTES
+REC RULES V12.3.15 - TESTER NOTES
 Fill this in while you test. Short answers are fine. Do not fix or tidy anything. Write what actually happened, even if it looks wrong.
 
 === ABOUT THE PC ===
