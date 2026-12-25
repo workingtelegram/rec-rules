@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.13'
+$global:HelperBuild = 'V12.3.14'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -282,7 +282,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1755,7 +1755,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2164,7 +2164,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2313,7 +2313,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2404,7 +2404,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2628,7 +2628,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2888,7 +2888,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.13";
+    public const string Build = "V12.3.14";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -8627,7 +8627,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.13'
+$global:ToolVersion = 'V12.3.14'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -18423,17 +18423,24 @@ function Get-RobloxFpsCapFromFile([string]$Path) {
 }
 
 function Confirm-TypedAction {
-    # Typing the word is the confirmation. A typo, wrong case or "yes" used to CANCEL and end the whole run, which looked like a crash;
-    # now anything unclear just asks again, and only the word CANCEL stops. The word is accepted in any case.
-    param([string]$Message, [string]$Phrase = 'REINSTALL', [scriptblock]$Reader = $null)
-    $prompt = ('{0} Type {1} and press Enter to continue, or type CANCEL to stop' -f $Message, $Phrase)
+    # Enter is the confirmation (the word is accepted too). STOP or CANCEL stops, and anything unclear just asks again.
+    # Keys that were pressed before the question was on the screen are thrown away, so an extra Enter from an earlier step cannot answer it.
+    # When nobody is at the keyboard (the input comes from a file or a pipe) an empty answer means nothing, so only the word counts.
+    param([string]$Message, [string]$Phrase = 'REINSTALL', [scriptblock]$Reader = $null, [bool]$EnterCounts = $true)
+    if (-not $Reader) { try { if ([Console]::IsInputRedirected) { $EnterCounts = $false } } catch { $EnterCounts = $false } }
+    $how = $(if ($EnterCounts) { 'Press Enter' } else { "Type $Phrase and press Enter" })
+    $prompt = ('{0} {1} to reinstall Roblox, or type STOP to cancel' -f $Message, $how)
     for ($try = 1; $try -le 50; $try++) {
         $a = ''
-        if ($Reader) { $a = [string](& $Reader $prompt) } else { $a = [string](Read-Host $prompt) }
+        if ($Reader) { $a = [string](& $Reader $prompt) }
+        else {
+            try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+            $a = [string](Read-Host $prompt)
+        }
         $a = $a.Trim()
-        if ($a -ieq $Phrase) { return $true }
-        if ($a -ieq 'CANCEL') { return $false }
-        Write-Host ("  Not understood: '{0}'. Type {1} to continue, or CANCEL to stop." -f $a, $Phrase) -ForegroundColor Yellow
+        if ($a -ieq $Phrase -or ($EnterCounts -and $a -eq '')) { return $true }
+        if ($a -in @('STOP', 'CANCEL', 'NO', 'N')) { return $false }
+        Write-Host ("  Not understood: '{0}'. {1} to continue, or type STOP to cancel." -f $a, $how) -ForegroundColor Yellow
     }
     return $false
 }
@@ -19251,7 +19258,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.13 build 2026-12-25b'
+$global:BuildStamp = '12.3.14 build 2026-12-25c'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

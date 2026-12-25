@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.13).
+﻿# Regression tests for the REC Rules script (V12.3.14).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -591,8 +591,14 @@ T static stopped 'the main run catches errors and writes the stop report after c
 foreach ($word in 'CANCEL', 'cancel', 'n', 'NO') {
     T executed prompts "'$word' stops at the launcher step" { $global:Answers.Enqueue($word); (Invoke-StrapManualRemoval @('Bloxstrap') @('Bloxstrap')) -eq 'abort' }
 }
-T executed prompts 'the delete confirmation accepts REINSTALL in any case, asks again on a typo, and only CANCEL stops' { $script:q=0; $r1=(Confirm-TypedAction 'x' -Reader { 'REINSTALL' }); $r2=(Confirm-TypedAction 'x' -Reader { 'reinstall' }); $script:q=0; $r3=(Confirm-TypedAction 'x' -Reader { $script:q++; if ($script:q -lt 3) { 'yes' } else { 'REINSTALL' } }); $script:q=0; $r4=(Confirm-TypedAction 'x' -Reader { $script:q++; 'cancel' }); $r5=(Confirm-TypedAction 'x' -Reader { 'nope' }); ($r1 -and $r2 -and $r3 -and -not $r4 -and -not $r5 -and $script:q -eq 1) }
-
+T executed prompts 'the reinstall starts with Enter (or the word in any case), asks again on anything unclear, and STOP or CANCEL stops it' {
+    $yes = @('', '  ', 'REINSTALL', 'reinstall') | ForEach-Object { $w = $_; Confirm-TypedAction 'x' -Reader { $w }.GetNewClosure() }; $no = @('STOP', 'cancel', 'no') | ForEach-Object { $w = $_; Confirm-TypedAction 'x' -Reader { $w }.GetNewClosure() }
+    $script:q = 0; $typo = Confirm-TypedAction 'x' -Reader { $script:q++; if ($script:q -lt 3) { 'maybe' } else { '' } }; $asked = $script:q
+    $script:q = 0; $never = Confirm-TypedAction 'x' -Reader { $script:q++; 'maybe' }
+    @($yes | Where-Object { $_ -ne $true }).Count -eq 0 -and @($yes).Count -eq 4 -and @($no | Where-Object { $_ -ne $false }).Count -eq 0 -and @($no).Count -eq 3 -and $typo -and $asked -eq 3 -and -not $never }
+T executed prompts 'with nobody at the keyboard an empty answer never starts the reinstall; keys pressed before the question are thrown away' {
+    $script:q = 0; $r = Confirm-TypedAction 'x' -EnterCounts $false -Reader { $script:q++; if ($script:q -lt 4) { '' } else { 'STOP' } }; $c = (Get-Command Confirm-TypedAction).Definition
+    -not $r -and $script:q -eq 4 -and $c.Contains('[Console]::IsInputRedirected') -and $c.IndexOf('[Console]::KeyAvailable') -gt 0 -and $c.IndexOf('[Console]::KeyAvailable') -lt $c.IndexOf('Read-Host $prompt') }
 T executed review2 'an uncounted display set-up records no pass time, so later monitor events cannot be judged as violations' {
     $global:DisplayLockedAt = $null; function Get-ActiveDisplayCount { 0 }; Assert-SingleDisplay; $null -eq $global:DisplayLockedAt }
 T static review2 'an uncounted display set-up leaves the display rule not checked' { $source -match "if \(\`$global:Collectors\.Contains\('Display count at set-up'\)\) \{ \`$global:RuleChecked\.Remove\('Display'\) \}" }

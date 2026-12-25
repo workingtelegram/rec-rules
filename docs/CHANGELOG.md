@@ -1,3 +1,10 @@
+# REC Rules V12.3.14: Enter starts the reinstall (build 2026-12-25c)
+
+Tests: 566 of 566 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new, 1 rewritten). **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.
+
+- Tier 2 and 3: the player presses Enter to reinstall Roblox instead of typing REINSTALL. Typing the word still works. STOP or CANCEL stops, and anything else asks again.
+- Keys pressed before the question is on the screen are thrown away, so an extra Enter from an earlier step does not start the reinstall.
+
 # REC Rules V12.3.13: the menu opens without an extra Enter (build 2026-12-25b)
 
 Tests: 565 of 565 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.

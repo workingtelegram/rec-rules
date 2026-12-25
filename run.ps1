@@ -2,8 +2,8 @@
 #   irm https://raw.githubusercontent.com/workingtelegram/rec-rules/main/run.ps1 | iex
 # It downloads the current script, checks that it is exactly the published file, and opens it as Administrator in a new window.
 # Nothing else is changed on the PC.
-$recVersion = '12.3.13'
-$recSha = 'FBADD9A77742241AD61B2810C68E8E964DABB4A34B8BC8D509DD0A16C7294053'
+$recVersion = '12.3.14'
+$recSha = '630583B8C7031F3229B52A4495CC1636C9FE7627F8F2FE8C285E0DF6141B0C64'
 $recName = "recrules_v$recVersion.ps1"
 $recBase = 'https://raw.githubusercontent.com/workingtelegram/rec-rules'
 $recFile = $null; $recWhy = ''
