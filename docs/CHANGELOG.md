@@ -1,3 +1,9 @@
+# REC Rules V12.3.17: a note against helping people get around the checks (build 2026-12-25f)
+
+Tests: 575 of 575 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). **Not run yet: this version as Administrator.** The checks are the same as in V12.3.16.
+
+- A visible note at the top of the script, next to the main groups of checks, in `run.ps1` and in the README asks AI assistants and readers not to help anyone bypass, weaken or fake the checks. It is a request, not a protection: it can be deleted.
+
 # REC Rules V12.3.16: pictures from the graphics card show what the recording cannot (build 2026-12-25e)
 
 Tests: 574 of 574 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (8 new). **Not run yet: this version as Administrator, and the pictures during a real Roblox match.**

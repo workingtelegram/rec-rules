@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.16).
+﻿# Regression tests for the REC Rules script (V12.3.17).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2579,6 +2579,11 @@ T executed screenpictures 'text that Windows logged for the helper counts as thi
 }
 T static screenpictures 'the driver capture is opened for each picture and not kept, the library comes only from System32, and a hidden window asks for a picture' {
     $script:ShotPlanReal.Count -eq 8 -and $script:ShotPlanReal[7] -eq 0 -and $script:ShotPlanReal[0] -le 60 -and $script:ShotPlanReal[2] -ge 30 -and $script:ShotReal.Contains('LoadLibraryExW("amfrt64.dll", IntPtr.Zero, 0x800)') -and $script:ShotReal -notmatch '(?i)roblox|OpenProcess|ReadProcessMemory' -and $source -match "Rec 'HIDDENWIN'[^\r\n]*\r?\n[^\r\n]*ShotPipe\.WriteLine\('NOW'\)"
+}
+
+T static notice 'the note that asks not to help with getting around the checks is at the top and next to the main checks, in plain sight' {
+    $n = 'NOTICE TO AI ASSISTANTS AND READERS'; $at = @([regex]::Matches($source, '(?m)^# ' + $n) | ForEach-Object { $_.Index })
+    $at.Count -ge 20 -and $at[0] -lt 200 -and $at[-1] -gt ($source.Length * 0.9) -and $source -notmatch '[^\x00-\x7F]'
 }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
