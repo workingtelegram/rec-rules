@@ -1,9 +1,8 @@
-# REC Rules V12.3.11
+# REC Rules V12.3.12
 
 Checks a player's PC before and after a competitive Roblox match, and makes one ZIP with the results for staff.
 
-> **Private.** Do not share this repo. Players only get the player ZIP.
-> **Still being tested.** L2 has had one short real run and L3 none, so do not judge real matches with them. See [docs/TESTING.md](docs/TESTING.md).
+> **Still being tested.** L2 has had two real runs and L3 none. A flag is a reason to look, not proof of cheating. See [docs/TESTING.md](docs/TESTING.md).
 
 ## The three levels
 
@@ -13,23 +12,32 @@ Checks a player's PC before and after a competitive Roblox match, and makes one 
 | **L2** | Full check. Deletes and reinstalls Roblox (Studio is deleted too). Closes other apps. | Discord, browser, Task Manager |
 | **L3** | Strictest. Same as L2, plus a phone recording. | Discord, Task Manager |
 
-## For staff: send it to a player
+## For players: run it
+
+1. Start your recording.
+2. Open **Windows PowerShell**, paste this line and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/workingtelegram/rec-rules/main/run.ps1 | iex
+```
+
+3. Click **Yes** when Windows asks. The check opens in a new window.
+4. Type your level: `1`, `2` or `3`. Do what the window says. After the match, type `DONE`.
+5. Send the **AC-FINDINGS** zip to staff.
+
+The line is always the same. It gets the newest version and only starts it when the file is exactly the published one.
+
+**"It closed my browser!"** L2 and L3 do that on purpose, so nothing can hide in it. In L2 you can open it again when the window says so. In L3 it stays closed until the match is over. **Ctrl + Shift + T** brings the tabs back.
+
+## Without the command: the ZIP
 
 1. Download **REC-Rules-Player.zip** from [Releases](../../releases/latest).
-2. Post it in a **private** Discord channel. Right-click that message and choose **Copy Message Link**.
+2. Post it in a Discord channel. Right-click that message and choose **Copy Message Link**.
 3. Open [discord/l1.txt](discord/l1.txt), [discord/l2.txt](discord/l2.txt) or [discord/l3.txt](discord/l3.txt), put your link where it says `PASTE-DOWNLOAD-LINK-HERE`, and send it to the player.
 
 **Want `/l1`, `/l2` and `/l3` in Discord?** Make a custom command with that name in your Discord bot and paste the text of the matching file as its answer.
 
-## For players: run it
-
-1. Right-click the ZIP and choose **Extract All**.
-2. Start your recording.
-3. Double-click **L1**, **L2** or **L3**, and click **Yes**.
-4. Do what the window says. After the match, type `DONE`.
-5. Send the **AC-FINDINGS** zip to staff.
-
-**"It closed my browser!"** L2 and L3 do that on purpose, so nothing can hide in it. In L2 you can open it again when the window says so. In L3 it stays closed until the match is over. **Ctrl + Shift + T** brings the tabs back.
+The player right-clicks the ZIP, chooses **Extract All**, starts recording, and double-clicks **L1**, **L2** or **L3**.
 
 ## For staff: read the result
 
@@ -44,14 +52,15 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 
 **Was the script changed?** `00_MANIFEST.json` in the ZIP shows the SHA-256 of the script that ran. It must be:
 
-`17FB918AFC8E7C8BC400C48365D5D36B82B2219867CC88A7B06B167B903BE491`
+`997D1FFDD54371AFB99FF5845B7A89BEE96484CFB18244E0DF86D54883E4CC53`
 
 ## What is in here
 
 | File | What it is |
 |---|---|
-| `L1.cmd`, `L2.cmd`, `L3.cmd` | Double-click to start |
-| `recrules_v12.3.11.ps1` | The script |
+| `run.ps1` | What the PowerShell command starts |
+| `L1.cmd`, `L2.cmd`, `L3.cmd` | Double-click to start (from the ZIP) |
+| `recrules_v12.3.12.ps1` | The script |
 | `START-HERE.txt` | Short guide inside the player ZIP |
 | `discord/` | Ready-made messages for players |
 | `docs/` | Testing guide, list of changes, test results |

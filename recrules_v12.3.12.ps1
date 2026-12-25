@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.11'
+$global:HelperBuild = 'V12.3.12'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -246,7 +246,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1289,8 +1289,9 @@ function Scan-Startup([string]$label = 'SCAN') {
 }
 
 # ---- 4. network ----
-# The command that starts this script. The address must be this project's own file on GitHub: any other address is a download like every other.
-$global:OfficialLaunchRx = '(?i)^https://(raw\.githubusercontent\.com/strafe45345/|github\.com/strafe45345/)[^\s?#]+/recrules_v[\d.]+\.ps1$'
+# The command that starts this script (run.ps1 on GitHub), and the one that the league's older instructions gave to players.
+# The address must be exactly one of these: any other address is a download like every other.
+$global:OfficialLaunchRx = '(?i)^https://raw\.githubusercontent\.com/(workingtelegram/rec-rules/(refs/heads/)?(main|v[\d.]+)/(run|recrules_v[\d.]+)|devyeshi06-bot/acr-rec-rules-uwu/(refs/heads/)?main/recrules_v[\d.]+)\.ps1$'
 function Test-OfficialLaunchLine([string]$line) {
     $rx = '(?i)^\s*(irm|iwr|invoke-restmethod|invoke-webrequest)\s+(-useb(asicparsing)?\s+)?["'']?(https://[^\s"'']+)["'']?\s*\|\s*(iex|invoke-expression)\s*$'
     $m = [regex]::Match($line, $rx)
@@ -1718,7 +1719,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2127,7 +2128,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2276,7 +2277,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2367,7 +2368,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2591,7 +2592,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2851,7 +2852,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.11";
+    public const string Build = "V12.3.12";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -8589,7 +8590,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.11'
+$global:ToolVersion = 'V12.3.12'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -19213,7 +19214,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.11 build 2026-12-24g'
+$global:BuildStamp = '12.3.12 build 2026-12-25a'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

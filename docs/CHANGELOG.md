@@ -1,3 +1,12 @@
+# REC Rules V12.3.12: start it with one PowerShell command (build 2026-12-25a)
+
+Tests: 564 of 564 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (3 new). **Not run yet: this version as Administrator.** The checks are the same as in V12.3.11.
+
+- `irm https://raw.githubusercontent.com/workingtelegram/rec-rules/main/run.ps1 | iex` starts the newest version. The command stays the same for every version. `run.ps1` downloads the script, compares its SHA-256 with the published one, and opens it as Administrator in a new Windows PowerShell window. A file that differs is deleted and not started. It also works from PowerShell 7, and without opening PowerShell as Administrator first.
+- The script runs from a file, so the report still shows the SHA-256 of the script that ran.
+- This start command, and the one in the league's older instructions, are no longer listed as a suspicious line in the PowerShell history. The script still had the address of an older project there.
+- L1.cmd, L2.cmd and L3.cmd work as before.
+
 # REC Rules V12.3.11: false alarms and buried findings from a real Tier 2 package (build 2026-12-24g)
 
 Tests: 561 of 561 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (6 new). Practice runs of all three tiers went through to the ZIP. The records of the real package were replayed through the new code. **Not run yet: this version as Administrator.**
