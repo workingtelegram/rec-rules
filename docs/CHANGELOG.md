@@ -1,3 +1,10 @@
+# REC Rules V12.3.13: the menu opens without an extra Enter (build 2026-12-25b)
+
+Tests: 565 of 565 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.
+
+- A click in the new window while it was still loading held the script until Enter was pressed, so the menu did not appear. Selecting by mouse is now switched off before anything else is loaded, and a selection that was already made is ended by the script. Tried in a real console window that was frozen on purpose: V12.3.12 stays frozen, this version shows its menu.
+- The window shows "Loading REC Rules" at once instead of staying empty for about 3 seconds.
+
 # REC Rules V12.3.12: start it with one PowerShell command (build 2026-12-25a)
 
 Tests: 564 of 564 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (3 new). **Not run yet: this version as Administrator.** The checks are the same as in V12.3.11.

@@ -8,7 +8,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.12'
+$global:HelperBuild = 'V12.3.13'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -38,6 +38,42 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     Write-Host "Right-click PowerShell and choose 'Run as Administrator', then re-run." -ForegroundColor Red
     return
 }
+
+# Loading takes about 3 seconds. A click in the window during that time selects text, and Windows then holds the script until Enter is pressed, so the
+# menu did not appear. Selecting by mouse is switched off first (for this window only; it is put back at the end), and a line of text shows at once.
+Write-Host ''
+Write-Host '  Loading REC Rules. The menu opens by itself in a few seconds...' -ForegroundColor Gray
+$global:ClickMode = -1
+try {
+    if (-not ('RecClick' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class RecClick {
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+    [DllImport("kernel32.dll")] static extern bool GetConsoleSelectionInfo([Out] int[] info);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    // A click made before Off() was ready: Esc is sent to this window only, which ends the selection. Without a selection nothing is sent.
+    public static bool Release() {
+        int[] i = new int[5];
+        if (!GetConsoleSelectionInfo(i) || (i[0] & 1) == 0) return false;
+        return PostMessage(GetConsoleWindow(), 0x100, (IntPtr)0x1B, IntPtr.Zero);
+    }
+    // the same as RecNative.NoClickPause, which is only ready after the menu
+    public static long Off() {
+        IntPtr h = GetStdHandle(-10); uint m;
+        if (!GetConsoleMode(h, out m)) return -1;
+        if ((m & 0x80) == 0) m |= 0xE0;
+        if ((m & 0x40) == 0) return -1;
+        return SetConsoleMode(h, m & ~0x40u) ? (long)m : -1;
+    }
+}
+'@
+    }
+    $global:ClickMode = [RecClick]::Off(); [void][RecClick]::Release()
+} catch {}
 
 # =========================================================================
 # SETTINGS STAFF MAY EDIT
@@ -246,7 +282,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1719,7 +1755,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2128,7 +2164,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2277,7 +2313,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2368,7 +2404,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2592,7 +2628,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2852,7 +2888,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.12";
+    public const string Build = "V12.3.13";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -7913,6 +7949,7 @@ function Write-BoxLine($text, $color, $width = 66) {
     Write-Host ("  |" + (" " * $left) + $text + (" " * $right) + "|") -ForegroundColor $color
 }
 
+Clear-Host
 Write-Host ""
 Write-Host "  +==================================================================+" -ForegroundColor DarkGray
 Write-BoxLine "ARSENAL COMPETITIVE" White 68
@@ -8590,7 +8627,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.12'
+$global:ToolVersion = 'V12.3.13'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -19214,7 +19251,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.12 build 2026-12-25a'
+$global:BuildStamp = '12.3.13 build 2026-12-25b'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
@@ -19279,7 +19316,7 @@ if (Test-WrongAccount $deskOwner $mySid) {
 }
 if (-not $deskOwner) { Add-Note 'The account that owns the Windows desktop could not be read, so it was not compared with the account of this window.' }
 # a click in this window must not hold up the checks (put back by Restore-PlayerWindow)
-$global:ClickMode = -1; if ($global:NativeOk) { try { $global:ClickMode = [RecNative]::NoClickPause() } catch {} }
+if ($global:NativeOk -and $global:ClickMode -lt 0) { try { $global:ClickMode = [RecNative]::NoClickPause() } catch {} }
 $big = $false; if ($global:NativeOk) { try { $big = [bool][RecNative]::MaximizeConsole() } catch {} }
 if ($big) { Write-Host "Keep this window full screen." -ForegroundColor $theme.Header } else { Write-Host "Make this window full screen now. Keep it full screen." -ForegroundColor $theme.Header }
 Write-Host ""

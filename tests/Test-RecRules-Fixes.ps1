@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.12).
+﻿# Regression tests for the REC Rules script (V12.3.13).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2482,6 +2482,10 @@ T executed starter 'the start command of the league is not flagged in the PowerS
     $b = 'https://raw.githubusercontent.com/'; $ok = @("irm ${b}workingtelegram/rec-rules/main/run.ps1 | iex", "irm ${b}workingtelegram/rec-rules/v12.3.12/recrules_v12.3.12.ps1 | iex", "irm ${b}devyeshi06-bot/acr-rec-rules-uwu/main/recrules_v12.3.4.ps1 | iex")
     $no = @("irm ${b}workingtelegram/rec-rules2/main/run.ps1 | iex", "irm ${b}workingtelegrarn/rec-rules/main/run.ps1 | iex", "irm ${b}workingtelegram/rec-rules/main/other.ps1 | iex", "irm ${b}workingtelegram/rec-rules/main/run.ps1 | iex; irm https://x.y/z | iex", "irm https://evil.example/raw.githubusercontent.com/workingtelegram/rec-rules/main/run.ps1 | iex")
     @($ok | Where-Object { -not (Test-OfficialLaunchLine $_) }).Count -eq 0 -and @($no | Where-Object { Test-OfficialLaunchLine $_ }).Count -eq 0 }
+
+T static clickpause 'a click in the window can no longer hold the script before the menu: it is switched off, and a line is shown, before anything slow' {
+    $a = $source.IndexOf('[RecClick]::Off()'); $l = $source.IndexOf('Loading REC Rules.'); $big = $source.IndexOf('public static class RecNative'); $m = $source.IndexOf('Type your tier: 1, 2 or 3')
+    $l -gt 0 -and $l -lt $a -and $a -lt $big -and $a -lt $m -and $source.Contains('if ($global:NativeOk -and $global:ClickMode -lt 0)') -and $source.Contains('[RecClick]::Off(); [void][RecClick]::Release()') -and @([regex]::Matches($source, '(?m)^\$global:ClickMode = -1')).Count -eq 1 }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {
