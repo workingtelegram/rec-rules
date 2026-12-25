@@ -11,6 +11,7 @@ REC RULES - HOW TO RUN IT
 4. Click YES when Windows asks.
    "Windows protected your PC"? Click "More info", then "Run anyway".
 5. Do what the window tells you. Do not close it.
+   While you play, a few pictures of your main screen are saved for staff.
 6. After your match, keep Roblox open and type DONE.
 7. Send the AC-FINDINGS zip from your Desktop to staff.
 

@@ -47,7 +47,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.15'
+$global:HelperBuild = 'V12.3.16'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -285,7 +285,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1758,7 +1758,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2167,7 +2167,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2316,7 +2316,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2407,7 +2407,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2631,7 +2631,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2891,7 +2891,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.15";
+    public const string Build = "V12.3.16";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -5242,6 +5242,7 @@ function FRun([string]$which) {
 # Staff switches:
 #   $global:EnableForensics  = $false   switches off ALL added checks
 #   $global:EnableMouseCheck = $false   switches off only the injected-mouse monitor
+#   $global:EnableScreenPictures = $false   switches off only the pictures from the graphics card
 # =========================================================================
 $global:BgJobs = @()
 $global:Posture = @()
@@ -5763,7 +5764,7 @@ function Report-HiddenWindow([string]$line, [string]$ownerName, [string]$ownerPa
     $opid = [int]$f[0]
     $v = Get-ProcVerdict $ownerName $ownerPath $opid
     $title = $f[4]; if ($v.Class -in @('Discord', 'Browser')) { $title = '(not recorded)' }
-    $d = "{0} (process number {1}) {2} | window class '{3}', title '{4}', capture setting {5} | identity: {6}; {7}" -f $ownerName, $opid, $ownerPath, $f[3], $title, $f[2], $v.Class, $v.Reason
+    $d = "{0} (process number {1}) {2} | window class '{3}', title '{4}', capture setting {5} | identity: {6}; {7}{8}" -f $ownerName, $opid, $ownerPath, $f[3], $title, $f[2], $v.Class, $v.Reason, (Get-NearPicture $when)
     Add-TL 'HIDDEN WINDOW' $d $when
     if ($v.Verified -or $v.Class -eq 'Signed') { Add-Finding 'CHECK' 'Overlay' 'A window of a signed program is hidden from screen recording and screenshots' $d $when }
     else { Add-Finding 'CHECK' 'Overlay' 'A window is hidden from screen recording and screenshots and its program has no verified identity (cheat menus hide this way)' $d $when }
@@ -5832,6 +5833,306 @@ function Stop-MouseWatch {
             else { Add-Finding 'CHECK' 'Input' 'Software-injected mouse input was recorded while another program was the active window (also caused by remote-desktop, accessibility and some mouse software)' $d $at }
         }
     } catch { Add-Note "Injected-mouse monitor result could not be read: $($_.Exception.Message)"; Set-Collector $step 'Partially Completed' ('its result could not be read: ' + $_.Exception.Message) }
+}
+
+# =========================================================================
+# PICTURES FROM THE GRAPHICS CARD
+# A cheat menu can ask Windows to leave it out of recordings and screenshots. The graphics driver does not follow that request: its own capture (made by AMD
+# for recording programs) gives the picture that goes to the screen. A few of these pictures are taken during the match, at moments nobody can predict.
+# This runs in a small program of its own, so a driver that crashes or hangs cannot stop the checks. It only looks at the screen and never touches Roblox.
+# The driver serves one program at a time, so it is asked for a split second per picture and then left alone: the player's own recorder must stay able to use it.
+# AMD cards only. On other cards there are no pictures and that is only written down: it says nothing about the player.
+# =========================================================================
+$global:EnableScreenPictures = $true
+$global:ShotPlan = @(40, 10, 40, 80, 120, 240, 15, 0)
+$global:ShotRun = $null; $global:Shots = @(); $global:ShotFolder = $null; $global:ShotText = ''
+$global:ShotSource = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Cryptography;
+using System.Threading;
+
+// Reads the picture of the main screen from the AMD graphics driver (AMF display capture).
+public class RecAmdShot : IDisposable
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryExW(string name, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr m, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DInit(ulong ver, out IntPtr factory);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DOut(IntPtr self, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] delegate int DCreate(IntPtr self, IntPtr ctx, string id, out IntPtr comp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DSelf(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DInt(IntPtr self, int a);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DPtrInt(IntPtr self, IntPtr a, int b);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DInt3(IntPtr self, int a, int b, int c);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DQuery(IntPtr self, ref Guid iid, out IntPtr o);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] delegate int DSet(IntPtr self, string name, IntPtr variant);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr DPlane(IntPtr self, int type);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr DPtr(IntPtr self);
+
+    static T V<T>(IntPtr o, int slot) where T : class
+    { return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(o), slot * IntPtr.Size), typeof(T)); }
+
+    IntPtr ctx, cap; bool ctxOk, capOk;
+    public string Why = "";
+    public int Width, Height, Format;
+
+    void SetInt(string name, long val)
+    {
+        IntPtr v = Marshal.AllocHGlobal(32);
+        try { Marshal.Copy(new byte[32], 0, v, 32); Marshal.WriteInt32(v, 0, 2); Marshal.WriteInt64(v, 8, val); V<DSet>(cap, 3)(cap, name, v); }
+        finally { Marshal.FreeHGlobal(v); }
+    }
+
+    [HandleProcessCorruptedStateExceptions, SecurityCritical]
+    public bool Open()
+    {
+        try
+        {
+            if (IntPtr.Size != 8) { Why = "not a 64-bit process"; return false; }
+            IntPtr dll = LoadLibraryExW("amfrt64.dll", IntPtr.Zero, 0x800);
+            if (dll == IntPtr.Zero) { Why = "no AMD driver library"; return false; }
+            IntPtr p = GetProcAddress(dll, "AMFInit"); if (p == IntPtr.Zero) { Why = "AMFInit missing"; return false; }
+            IntPtr fac; int rc = ((DInit)Marshal.GetDelegateForFunctionPointer(p, typeof(DInit)))((1UL << 48) | (4UL << 32) | (30UL << 16), out fac);
+            if (rc != 0 || fac == IntPtr.Zero) { Why = "AMFInit answered " + rc; return false; }
+            rc = V<DOut>(fac, 0)(fac, out ctx); if (rc != 0) { Why = "CreateContext answered " + rc; return false; }
+            rc = V<DPtrInt>(ctx, 18)(ctx, IntPtr.Zero, 110); if (rc != 0) { Why = "InitDX11 answered " + rc; return false; } ctxOk = true;
+            rc = V<DCreate>(fac, 1)(fac, ctx, "AMFDisplayCapture", out cap); if (rc != 0) { Why = "CreateComponent answered " + rc; return false; }
+            SetInt("MonitorIndex", 0); SetInt("CaptureMode", 2);
+            rc = V<DInt3>(cap, 17)(cap, 0, 0, 0); if (rc != 0) { Why = "Init answered " + rc; return false; } capOk = true;
+            return true;
+        }
+        catch (Exception ex) { Why = ex.GetType().Name + ": " + ex.Message; return false; }
+    }
+
+    // four bytes per pixel, no padding; null when there is no picture (Why says so)
+    [HandleProcessCorruptedStateExceptions, SecurityCritical]
+    public byte[] Grab(int maxMs)
+    {
+        IntPtr data = IntPtr.Zero, surf = IntPtr.Zero;
+        try
+        {
+            Stopwatch sw = Stopwatch.StartNew(); int rc = -1;
+            while (sw.ElapsedMilliseconds < maxMs)
+            { rc = V<DOut>(cap, 23)(cap, out data); if (rc == 0 && data != IntPtr.Zero) break; data = IntPtr.Zero; Thread.Sleep(5); }
+            if (data == IntPtr.Zero) { Why = "no picture within " + maxMs + " ms (last answer " + rc + ")"; return null; }
+            Guid iid = new Guid(0x3075dbe3, 0x8718, 0x4cfa, 0x86, 0xfb, 0x21, 0x14, 0xc0, 0xa5, 0xa4, 0x51);
+            rc = V<DQuery>(data, 2)(data, ref iid, out surf); if (rc != 0) { Why = "not a surface " + rc; return null; }
+            Format = V<DSelf>(surf, 23)(surf);
+            rc = V<DInt>(surf, 15)(surf, 1); if (rc != 0) { Why = "Convert answered " + rc; return null; }
+            IntPtr pl = V<DPlane>(surf, 26)(surf, 1); if (pl == IntPtr.Zero) { Why = "no plane"; return null; }
+            IntPtr src = V<DPtr>(pl, 4)(pl); int bpp = V<DSelf>(pl, 5)(pl), w = V<DSelf>(pl, 8)(pl), h = V<DSelf>(pl, 9)(pl), pitch = V<DSelf>(pl, 10)(pl);
+            Width = w; Height = h;
+            if (src == IntPtr.Zero || bpp != 4 || w < 1 || h < 1 || w > 16384 || h > 16384 || pitch < w * 4) { Why = "format " + Format + ", " + bpp + " bytes per pixel"; return null; }
+            byte[] b = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) Marshal.Copy(new IntPtr(src.ToInt64() + (long)y * pitch), b, y * w * 4, w * 4);
+            Why = ""; return b;
+        }
+        catch (Exception ex) { Why = ex.GetType().Name + ": " + ex.Message; return null; }
+        finally { try { if (surf != IntPtr.Zero) V<DSelf>(surf, 1)(surf); if (data != IntPtr.Zero) V<DSelf>(data, 1)(data); } catch (Exception) { } }
+    }
+
+    [HandleProcessCorruptedStateExceptions, SecurityCritical]
+    public void Dispose()
+    {
+        try { if (cap != IntPtr.Zero) { if (capOk) V<DSelf>(cap, 19)(cap); V<DSelf>(cap, 1)(cap); } } catch (Exception) { }
+        try { if (ctx != IntPtr.Zero) { if (ctxOk) V<DSelf>(ctx, 13)(ctx); V<DSelf>(ctx, 1)(ctx); } } catch (Exception) { }
+        cap = ctx = IntPtr.Zero; capOk = ctxOk = false;
+    }
+}
+
+// Takes the pictures at moments nobody can predict. It ends when it is told to, when the script that started it is gone, or when the driver does not answer.
+public static class RecShotRun
+{
+    static volatile bool stop; static volatile int extra; static long busy;
+    static void Say(string s) { Console.Out.WriteLine(s); Console.Out.Flush(); }
+    static void Die() { Process.GetCurrentProcess().Kill(); }
+    static void Listen()
+    {
+        try { string l; while ((l = Console.In.ReadLine()) != null) { if (l == "STOP") break; if (l == "NOW") extra = extra + 1; } } catch (Exception) { }
+        stop = true; Thread.Sleep(6000); Die();
+    }
+    static void Watch(object o) { long b = Interlocked.Read(ref busy); if (b != 0 && (DateTime.UtcNow.Ticks - b) > 15L * 10000000L) Die(); }
+
+    public static string Save(byte[] b, int w, int h, int format, string path, int maxWidth)
+    {
+        if (format == 5) for (int i = 0; i < b.Length; i += 4) { byte t = b[i]; b[i] = b[i + 2]; b[i + 2] = t; }
+        else if (format == 13) for (int i = 0; i < b.Length; i += 4)
+        { uint v = BitConverter.ToUInt32(b, i); b[i] = (byte)((v >> 22) & 255); b[i + 1] = (byte)((v >> 12) & 255); b[i + 2] = (byte)((v >> 2) & 255); }
+        else if (format != 3) throw new Exception("unknown picture format " + format);
+        bool flat = true; int step = Math.Max(4, (b.Length / 20000) & ~3);
+        for (int i = step; i + 2 < b.Length; i += step) if (Math.Abs(b[i] - b[0]) > 6 || Math.Abs(b[i + 1] - b[1]) > 6 || Math.Abs(b[i + 2] - b[2]) > 6) { flat = false; break; }
+        ImageCodecInfo jpg = null; foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
+        using (Bitmap full = new Bitmap(w, h, PixelFormat.Format32bppRgb))
+        {
+            BitmapData d = full.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            for (int y = 0; y < h; y++) Marshal.Copy(b, y * w * 4, new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), w * 4);
+            full.UnlockBits(d);
+            Bitmap small = null;
+            try
+            {
+                if (w > maxWidth) small = new Bitmap(full, maxWidth, (int)((long)h * maxWidth / w));
+                using (EncoderParameters ep = new EncoderParameters(1)) using (MemoryStream ms = new MemoryStream())
+                {
+                    ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 75L);
+                    (small == null ? full : small).Save(ms, jpg, ep); byte[] f = ms.ToArray(); File.WriteAllBytes(path, f);
+                    using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") + "|" + (flat ? "1" : "0");
+                }
+            }
+            finally { if (small != null) small.Dispose(); }
+        }
+    }
+
+    // plan: most planned pictures, most extra pictures, seconds between them at first (from, to), later (from, to), number of pictures at the first pace, 1 = leave the capture open
+    public static void Go(string folder, int[] plan)
+    {
+        Thread t = new Thread(Listen); t.IsBackground = true; t.Start();
+        Timer watch = new Timer(Watch, null, 1000, 1000);
+        Random rnd = new Random(Guid.NewGuid().GetHashCode()); RecAmdShot cam = null;
+        int planned = 0, extras = 0, seen = 0, misses = 0; DateTime next = DateTime.UtcNow, last = DateTime.MinValue;
+        try
+        {
+            while (!stop)
+            {
+                DateTime now = DateTime.UtcNow; bool due = planned < plan[0] && now >= next;
+                bool asked = extra > seen && extras < plan[1] && (now - last).TotalSeconds >= 5;
+                if (!due && !asked) { Thread.Sleep(200); continue; }
+                string why = asked ? "hidden window" : (planned == 0 ? "start" : "random"), problem = "", made = null; int w = 0, h = 0;
+                if (asked) { seen = extra; extras++; }
+                if (due) { planned++; bool early = planned < plan[6]; next = now.AddSeconds(rnd.Next(early ? plan[2] : plan[4], (early ? plan[3] : plan[5]) + 1)); }
+                last = now; string name = "shot_" + DateTime.Now.ToString("HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture) + ".jpg";
+                if (File.Exists(Path.Combine(folder, name))) name = name.Replace(".jpg", "b.jpg");
+                for (int round = 0; round < 2 && made == null && !stop; round++)
+                {
+                    Interlocked.Exchange(ref busy, DateTime.UtcNow.Ticks);
+                    try
+                    {
+                        bool open = true; if (cam == null) { cam = new RecAmdShot(); open = cam.Open(); }
+                        byte[] b = open ? cam.Grab(1500) : null;
+                        if (b == null) problem = cam.Why; else { w = cam.Width; h = cam.Height; made = Save(b, w, h, cam.Format, Path.Combine(folder, name), 1920); }
+                    }
+                    catch (Exception ex) { problem = ex.GetType().Name + ": " + ex.Message; }
+                    // after a change of resolution or a driver restart the old capture is dead; the second round opens a new one
+                    if (cam != null && (made == null || plan[7] == 0)) { cam.Dispose(); cam = null; }
+                    Interlocked.Exchange(ref busy, 0);
+                }
+                string at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                if (made != null) { misses = 0; Say("SHOT|" + at + "|" + name + "|" + why + "|" + w + "x" + h + "|" + made); }
+                else if (!stop) { misses++; if (misses <= 5) Say("MISS|" + at + "|" + problem.Replace('|', '/').Replace('\r', ' ').Replace('\n', ' ')); if (planned + extras == misses && misses >= 5) break; }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref busy, DateTime.UtcNow.Ticks); if (cam != null) cam.Dispose(); Interlocked.Exchange(ref busy, 0);
+            Say("END"); GC.KeepAlive(watch);
+        }
+    }
+}
+'@
+
+function Test-AmdDriver([string]$sysDir) { return (Test-Path -LiteralPath (Join-Path $sysDir 'amfrt64.dll')) }
+function Start-ScreenPictures {
+    if (-not $global:EnableForensics -or -not $global:EnableScreenPictures) { return }
+    $r = [PSCustomObject]@{ Proc = $null; Id = 0; Out = $null; Started = (Get-Date); Ended = $null; Folder = '' }
+    try {
+        $sysDir = Join-Path ([Environment]::GetFolderPath('Windows')) $(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })
+        if (-not (Test-AmdDriver $sysDir)) { $global:ShotText = 'not taken: this PC has no AMD graphics driver (the only kind this check can use)'; Add-Note ('Pictures from the graphics card: ' + $global:ShotText); return }
+        $r.Folder = [string](New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('recshots_{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'), $PID)) -Force -ErrorAction Stop).FullName
+        $si = New-Object System.Diagnostics.ProcessStartInfo
+        $si.FileName = Join-Path $sysDir 'WindowsPowerShell\v1.0\powershell.exe'
+        $si.Arguments = '-NoProfile -NonInteractive -Command "$t = New-Object Text.StringBuilder; while (($l = [Console]::In.ReadLine()) -ne ''#RUN'' -and $null -ne $l) { [void]$t.AppendLine($l) }; & ([scriptblock]::Create($t.ToString())) # REC Rules screen pictures"'
+        $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true
+        # PowerShell 7 hands on a module path that Windows PowerShell cannot use; COR_ settings would load a foreign file into it
+        foreach ($k in @($si.EnvironmentVariables.Keys | Where-Object { $_ -match '(?i)^(PSModulePath|COR_|COMPLUS_)' })) { $si.EnvironmentVariables.Remove($k) }
+        $p = [System.Diagnostics.Process]::Start($si); $r.Proc = $p; $r.Id = $p.Id; $global:ShotRun = $r; $global:ShotFolder = $r.Folder
+        try { $p.PriorityClass = 'BelowNormal' } catch {}
+        $r.Out = $p.StandardOutput.ReadToEndAsync()
+        $code = "Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'`n" + $global:ShotSource + "`n'@`n[RecShotRun]::Go('" + $r.Folder.Replace("'", "''") + "', [int[]]@(" + ($global:ShotPlan -join ',') + "))`n#RUN`n"
+        $p.StandardInput.Write($code.Replace("`r", '')); $p.StandardInput.Flush()
+        if ($global:GuardCtl) { $global:GuardCtl.ShotPipe = $p.StandardInput }
+        Add-TL 'PICTURES' 'Pictures from the graphics card started (at random moments until DONE is typed)'
+    } catch { $global:ShotText = 'not taken: ' + $_.Exception.Message; Add-Note ('Pictures from the graphics card: ' + $global:ShotText); Stop-ScreenHelper }
+}
+
+# Ends the helper: it is asked first and stopped after a few seconds. Only the program that this script started is touched.
+function Stop-ScreenHelper {
+    $r = $global:ShotRun; if (-not $r -or -not $r.Proc -or $r.Ended) { return }
+    if ($global:GuardCtl) { $global:GuardCtl.ShotPipe = $null }
+    $r | Add-Member -NotePropertyName Alone -NotePropertyValue ([bool]$r.Proc.HasExited) -Force   # it ended before it was asked to
+    try { $r.Proc.StandardInput.WriteLine('STOP'); $r.Proc.StandardInput.Close() } catch {}
+    try { if (-not $r.Proc.WaitForExit(5000)) { $r.Proc.Kill(); [void]$r.Proc.WaitForExit(3000) } } catch {}
+    $r.Ended = Get-Date
+}
+
+# Windows may log the text that was given to the helper as a suspicious script. It is this script's own only from that program and while it ran.
+function Test-ScreenHelperTime([int]$procId, $when) {
+    $r = $global:ShotRun; if (-not $r -or $r.Id -ne $procId -or -not $when) { return $false }
+    return ([datetime]$when -ge $r.Started.AddSeconds(-1) -and (-not $r.Ended -or [datetime]$when -le $r.Ended.AddSeconds(1)))
+}
+
+# 'changed' only when the file is gone or has other contents; a file that cannot be read (another program holds it open) says nothing and is listed as such
+function Test-ShotFile([string]$path, [string]$sha) {
+    if (-not (Test-Path -LiteralPath $path)) { return 'changed' }
+    $h = ''; try { $h = [string](Get-FileSha $path -OwnArtifact) } catch {}
+    if ($h -notmatch '^[0-9A-Fa-f]{64}$') { return 'not checked' }
+    return $(if ($h -eq $sha) { 'same' } else { 'changed' })
+}
+
+function Stop-ScreenPictures {
+    $r = $global:ShotRun; if (-not $r -or $r.Ended) { return }
+    Stop-ScreenHelper
+    try {
+        $text = ''; if ($r.Out -and $r.Out.Wait(3000)) { $text = [string]$r.Out.Result }
+        $lines = @($text -split "`r?`n" | Where-Object { $_ }); $miss = @($lines | Where-Object { $_ -like 'MISS|*' }); $bad = @()
+        $list = @(foreach ($l in ($lines | Where-Object { $_ -like 'SHOT|*' })) {
+            $f = $l.Split('|'); if ($f.Count -lt 7) { continue }
+            $state = Test-ShotFile (Join-Path $r.Folder $f[2]) $f[5]; if ($state -eq 'changed') { $bad += $f[2] }
+            [PSCustomObject]@{ Time = [datetime]::ParseExact($f[1], 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); File = $f[2]; Why = $f[3]; Size = $f[4]; Sha256 = $f[5]; Empty = ($f[6] -eq '1'); State = $state }
+        })
+        $global:Shots = @($list)
+        $why = $(if ($miss.Count) { ($miss[0].Split('|', 3))[2] } else { '' })
+        if ($list.Count -eq 0) { $global:ShotText = 'not taken: the graphics driver gave no picture. Only one program at a time can ask it, so another recorder (for example AMD''s own) may have been using it' + $(if ($why) { " ($why)" } else { '' }) }
+        else {
+            $global:ShotText = '{0} saved in the folder SCREENSHOTS' -f $list.Count
+            $e = @($list | Where-Object { $_.Empty }).Count; if ($e) { $global:ShotText += '; {0} show one plain colour only' -f $e }
+            if ($miss.Count) { $global:ShotText += '; some moments gave no picture ({0})' -f $why }
+            foreach ($s in $list) { Add-TL 'PICTURES' ('Picture from the graphics card: SCREENSHOTS/{0} ({1})' -f $s.File, $s.Why) $s.Time }
+        }
+        Add-Note ('Pictures from the graphics card: ' + $global:ShotText)
+        if ($bad.Count) { Add-Finding 'CHECK' 'Tampering evidence' 'A picture from the graphics card was changed or removed after it was taken' ('{0} of {1}: {2}' -f $bad.Count, $list.Count, ($bad -join ', ')) }
+        # with no picture at all the driver is the likely reason; after good pictures an early end is worth a look
+        if ($r.Alone -and $list.Count -gt 0) { Add-Finding 'CHECK' 'Monitoring' 'The pictures from the graphics card stopped before the match was over (the driver or the small program that takes them ended)' ('last picture {0:HH:mm:ss}, match end {1:HH:mm:ss}' -f $list[-1].Time, $global:MatchEnd) $list[-1].Time }
+    } catch { $global:ShotText = 'the result could not be read: ' + $_.Exception.Message; Add-Note ('Pictures from the graphics card: ' + $global:ShotText) }
+}
+
+# Moves the pictures into the folder that becomes the zip, with a list that says when each one was taken.
+function Save-ScreenPictures([string]$work) {
+    if (-not $global:ShotFolder -or -not (Test-Path -LiteralPath $global:ShotFolder)) { return }
+    $files = @(Get-ChildItem -LiteralPath $global:ShotFolder -File -Filter 'shot_*.jpg')
+    if ($files.Count) {
+        $to = [string](New-Item -ItemType Directory -Path (Join-Path $work 'SCREENSHOTS') -Force -ErrorAction Stop).FullName
+        foreach ($f in $files) { Copy-Item -LiteralPath $f.FullName -Destination $to -Force -ErrorAction Stop }
+        $late = @(foreach ($s in $global:Shots) { if ($s.State -ne 'changed') { $s.State = Test-ShotFile (Join-Path $to $s.File) $s.Sha256; if ($s.State -eq 'changed') { $s } } })
+        if ($late.Count) { Add-Finding 'CHECK' 'Tampering evidence' 'A picture from the graphics card was changed or removed after it was taken' ('{0} of {1}, after the match: {2}' -f $late.Count, $global:Shots.Count, (@($late | ForEach-Object { $_.File }) -join ', ')) }
+        $t = @('PICTURES FROM THE GRAPHICS CARD', 'These come from the graphics driver, so they also show windows that hide from recordings and screenshots.', 'How to use them: open the recording at the same time. Something in the picture that the recording does not show was hidden from it.', 'A picture only shows one moment, so a clean set does not prove that nothing was hidden.', '')
+        $t += @($global:Shots | ForEach-Object { '{0:yyyy-MM-dd HH:mm:ss}  {1}  {2,-13}  {3}  sha256 {4}{5}' -f $_.Time, $_.File, $_.Why, $_.Size, $_.Sha256, $(if ($_.State -eq 'changed') { '  CHANGED OR MISSING' } elseif ($_.State -ne 'same') { '  the fingerprint could not be checked again' } elseif ($_.Empty) { '  one plain colour' } else { '' }) })
+        foreach ($f in $files) { if (@($global:Shots | Where-Object { $_.File -eq $f.Name }).Count -eq 0) { $t += '{0}  is in the folder, but the program that takes the pictures did not report it' -f $f.Name } }
+        Set-Content -LiteralPath (Join-Path $to '00_LIST.txt') -Value $t -Encoding UTF8
+    }
+    Remove-Item -LiteralPath $global:ShotFolder -Recurse -Force -ErrorAction SilentlyContinue; $global:ShotFolder = $null
+}
+# the picture taken closest to a moment, for the finding about a hidden window
+function Get-NearPicture($when) {
+    if (-not $when) { return '' }
+    $n = @($global:Shots | Where-Object { [math]::Abs(($_.Time - [datetime]$when).TotalSeconds) -le 120 } | Sort-Object { [math]::Abs(($_.Time - [datetime]$when).TotalSeconds) })
+    if ($n.Count) { return (' | picture from the graphics card: SCREENSHOTS/{0}' -f $n[0].File) }
+    return ''
 }
 
 # =========================================================================
@@ -6412,6 +6713,7 @@ function Start-SessionGuard {
                                 $pp = $ln.Split('|'); if ($pp.Count -lt 5) { continue }
                                 $key = 'h' + $pp[0] + '|' + $pp[3]; if ($knownOvl.ContainsKey($key)) { continue }; $knownOvl[$key] = 1
                                 Rec 'HIDDENWIN' (Get-NameOf ([int]$pp[0])) ([int]$pp[0]) 0 (Get-FileOf ([int]$pp[0])) $ln $null $null $null
+                                try { if ($ctl.ShotPipe) { $ctl.ShotPipe.WriteLine('NOW'); $ctl.ShotPipe.Flush() } } catch {}   # one more picture from the graphics card, now
                             }
                         } catch {}
                     }
@@ -7003,6 +7305,8 @@ $global:FindingCatalog = @(
     @{ Rx = 'Software \|[^|]*cleaning tool that erases Windows records ran in the 7 days'; Cat = 'Cleaning tools'; Pri = 3; Meaning = 'A cleaning tool such as CCleaner or BleachBit ran in the week before the check. It deletes some of the records this check reads. Many people run it regularly.'; Look = 'Only matters together with other findings, for example missing records.' }
     @{ Rx = 'Tampering evidence \|[^|]*Event Log service was started again without'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The Windows Event Log service started at a time when Windows itself did not start. It was stopped and started by hand, or it crashed and Windows restarted it. While it is stopped, nothing is written to any event log.'; Look = 'Compare the time in the detail line with the session and with the other findings.' }
     @{ Rx = 'Tampering evidence \|[^|]*journal \(USN\) was deleted and created again in the 30 days'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The file-change journal is much younger than the Windows installation, so it was deleted and created again. Deleting it erases the record of files that were created, renamed and deleted. Some "tweak" scripts and disk tools do this too.'; Look = 'Check the date in the detail line; a date just before the session matters most.' }
+    @{ Rx = 'Tampering evidence \|[^|]*picture from the graphics card was changed'; Cat = 'Evidence tampering'; Pri = 1; Meaning = 'The script takes pictures of the screen through the graphics driver and notes the fingerprint of each one at once. One of these files was changed or deleted before it was packed.'; Look = 'Ask what the player did on the PC at that time and look at the recording around it.' }
+    @{ Rx = 'Monitoring \|[^|]*pictures from the graphics card stopped before'; Cat = 'Script health'; Pri = 2; Meaning = 'The small program that takes pictures through the graphics driver ended before the match was over. A crash of the graphics driver does this; so does somebody who closes the program.'; Look = 'Look at the recording around the time of the last picture. Without anything else it proves nothing.' }
     @{ Rx = 'Tampering evidence \|[^|]*did not write a test entry to its event log'; Cat = 'Evidence tampering'; Pri = 2; Meaning = 'The check started a tiny PowerShell, which Windows always writes to its event log, and the entry never appeared. Event logging may be frozen (a known trick that pauses the logging service). A badly damaged Windows can also do this.'; Look = 'Treat the event-log findings of this run as unreliable and rely on the video and the other sources.' }
     @{ Rx = 'Software \|[^|]*(File Explorer search box|Open or Save window|recently opened files list \(RecentDocs\))'; Cat = 'Recent files'; Pri = 2; Meaning = 'Windows remembers what was typed into the File Explorer search box, which files were picked in Open and Save windows (and by which program), and which files were opened recently. It keeps these after the files are deleted. One of them has the name of a cheat, executor or injector.'; Look = 'Ask the player about the name in the detail line; a search alone is weaker than a file that was opened.' }
     @{ Rx = 'Overlay \|[^|]*hidden from screen recording[^|]*no verified identity'; Cat = 'Hidden from recording'; Pri = 1; Meaning = 'A window asked Windows to keep it out of screenshots and recordings, and nobody signed its program. Cheat menus do this so that the recording does not show them.'; Look = 'Compare the time with the recording: something on screen that the recording does not show. Check the program in the detail line.' }
@@ -7335,6 +7639,15 @@ function Build-ReportHtml {
             if ($b.Count -gt 15) { [void]$h.AppendLine(('<div class="mu">... {0} more in 00_ALL_FLAGS.csv</div>' -f ($b.Count - 15))) }
             [void]$h.AppendLine('</details></div>')
         }
+    }
+    if ($global:ShotText) {
+        [void]$h.AppendLine('<h2>Pictures from the graphics card</h2><div class="card"><div class="mu">' + (ConvertTo-Html2 $global:ShotText) + '</div>')
+        if (@($global:Shots).Count) {
+            [void]$h.AppendLine('<div>They also show windows that hide from the recording. Compare each one with the recording at the same time: something that is only in the picture was hidden. Extract the ZIP first, or the pictures stay empty here.</div><div class="grid">')
+            foreach ($s in $global:Shots) { [void]$h.AppendLine(('<a href="SCREENSHOTS/{0}" target="_blank" style="color:inherit"><img src="SCREENSHOTS/{0}" loading="lazy" width="230" alt="{1}"><br>{1}{2}</a>' -f $s.File, $s.Time.ToString('HH:mm:ss'), $(if ($s.Why -eq 'hidden window') { ' (a hidden window opened)' } else { '' }))) }
+            [void]$h.AppendLine('</div>')
+        }
+        [void]$h.AppendLine('</div>')
     }
     [void]$h.AppendLine('<h2>Security posture</h2><div class="card"><table><tr><th>Protection</th><th>State</th><th></th><th>Note</th></tr>')
     foreach ($p in @($global:Posture)) {
@@ -7851,6 +8164,7 @@ function Save-FinalPackage {
         try { Copy-Item -Path (Join-Path $global:Tier1Folder '*') -Destination $work -Recurse -Force -ErrorAction Stop; Remove-Item -LiteralPath $global:Tier1Folder -Recurse -Force -ErrorAction SilentlyContinue; $global:Tier1Folder = $null }
         catch { Set-Collector 'Package step: Tier 1 files' 'Failed' ('the files are still in {0}: {1}' -f $global:Tier1Folder, $_.Exception.Message) }
     }
+    try { Save-ScreenPictures $work } catch { Add-Note ('The pictures from the graphics card could not be packed; they are still in {0}: {1}' -f $global:ShotFolder, $_.Exception.Message) }
     try { Invoke-StartSealRecheck $work } catch { Add-Note "Start-seal recheck failed: $($_.Exception.Message)"; Set-Collector 'Package step: start seal check' 'Failed' $_.Exception.Message }; Mark-Phase 'start-seal recheck'
     # compared first: what it finds must be in every report. It used to run after the summary, the timeline and the web page were written.
     $diff = @('Tier 1: snapshot comparison is not used.')
@@ -8630,7 +8944,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.15'
+$global:ToolVersion = 'V12.3.16'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -9284,7 +9598,7 @@ function Scan-EventCorrelation([string]$label = 'SCAN') {
     $ownIds = @{}; $psRx = $global:OwnToolRx; $sess = $global:SessionStart
     foreach ($e in @(Get-EventLogRecords 'Microsoft-Windows-PowerShell/Operational' @(4104) $days 4000 @(3))) {
         # during this run only this window can be this script; a text that merely mentions it elsewhere is not left out
-        try { $mine = ([int]$e.ProcessId -eq $PID -and $sess -and $e.TimeCreated -ge $sess); if ($mine -or ([string]$e.Properties[2].Value -match $psRx -and ([int]$e.ProcessId -eq $PID -or -not $sess -or $e.TimeCreated -lt $sess))) { $ownIds[[string]$e.Properties[3].Value] = $true } } catch {}
+        try { $mine = (([int]$e.ProcessId -eq $PID -and $sess -and $e.TimeCreated -ge $sess) -or (Test-ScreenHelperTime ([int]$e.ProcessId) $e.TimeCreated)); if ($mine -or ([string]$e.Properties[2].Value -match $psRx -and ([int]$e.ProcessId -eq $PID -or -not $sess -or $e.TimeCreated -lt $sess))) { $ownIds[[string]$e.Properties[3].Value] = $true } } catch {}
     }
     $blocks = [ordered]@{}
     foreach ($pe in @(Get-Parsed 'PowerShell' 'Microsoft-Windows-PowerShell/Operational' @(4104) $days 4000 @(3) { param($e) $ownIds.ContainsKey([string]$e.Properties[3].Value) })) {
@@ -15495,7 +15809,7 @@ function Test-ReportConsistency([string]$flagsText, [string]$summaryText, $findi
 # Leftover staging folders from an earlier interrupted run (reported, never deleted by the script)
 function Get-StaleWork([string]$tempDir, [int]$olderThanHours = 12) {
     $out = @()
-    try { foreach ($d in @(Get-ChildItem -LiteralPath $tempDir -Directory -Filter 'recrep_*' -ErrorAction SilentlyContinue)) { if ($d.LastWriteTime -lt (Get-Date).AddHours(-$olderThanHours)) { $out += $d.FullName } } } catch {}
+    try { foreach ($d in @(Get-ChildItem -LiteralPath $tempDir -Directory -Filter 'rec*_*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(recrep|recshots)_' })) { if ($d.LastWriteTime -lt (Get-Date).AddHours(-$olderThanHours)) { $out += $d.FullName } } } catch {}
     return @($out)
 }
 # make sure no background runspace or job object survives the package build
@@ -19261,7 +19575,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.15 build 2026-12-25d'
+$global:BuildStamp = '12.3.16 build 2026-12-25e'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {
@@ -19445,11 +19759,13 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     $global:SamplerCtx.MatchStart = $global:MatchStart
     Add-TL 'MATCH' 'Match window opened (start-of-match snapshot taken)'
     Start-MouseWatch
+    Start-ScreenPictures
 
     Write-Host ""
     Write-Host "=== SET-UP COMPLETE - YOU MAY NOW PLAY YOUR MATCH ===" -ForegroundColor $theme.Header
     Write-Host "Do NOT close this window. The checks stop if you close it." -ForegroundColor Red
     if ($tier -ne '1') { Write-Host "Reminder: only reopen $(if ($tier -eq '2') { 'DISCORD APP, BROWSER and TASK MANAGER' } else { 'DISCORD APP and TASK MANAGER' }) - anything else = automatic fail." -ForegroundColor Red }
+    if ($global:ShotRun) { Write-Host "While you play, a few pictures of your main screen are saved for staff. They go into the ZIP you send." -ForegroundColor Gray }
     Write-Banner @('PLAY YOUR MATCH. Keep Roblox open.', 'When the match is over: do NOT close Roblox yet. Come back here and type DONE.', 'If Roblox crashes or closes during the match, the whole run must be restarted.') 'Green'
 
     $ready = $null
@@ -19467,6 +19783,7 @@ Start-BgForensic 'download folders, browser history, Recycle Bin, hardware ident
     } catch {}
     Add-TL 'MATCH' 'Player typed DONE - match window closed'
     Stop-MouseWatch
+    Stop-ScreenPictures
     Section "After Match Is Finished"
     Write-Host "Checking the game first. Keep Roblox OPEN and wait. Do not close this window." -ForegroundColor Gray
     if (-not (Test-SameRobloxSession $global:MatchRobloxPids)) { Add-InvalidReason $(if (@($global:MatchRobloxPids | Where-Object { $_ }).Count -eq 0) { 'Roblox was not open when the match window opened, so the game was not checked from the start' } else { 'Roblox was closed, crashed or reopened during the match (a different Roblox session was running at the end)' }); Write-RestartNotice }
@@ -19571,12 +19888,13 @@ finally {
     try { if ($global:AbortRun -or -not $global:NormalFinish) { $global:SamplerCtx.Hard = $true } } catch {}
     try { Stop-AllBackground } catch {}
     try { if ($global:MouseWatchOn) { [void][RecMouse]::Stop() } } catch {}
+    try { Stop-ScreenPictures } catch {}
     try { if (-not (Restore-ProxyBaseline)) { Write-Host "Your proxy setting was NOT put back. Ask staff. They can run:  netsh winhttp reset proxy" -ForegroundColor Red } } catch {}
     try { if (-not (Restore-ProcessAudit)) { Write-Host "A Windows audit setting was NOT put back. Ask staff to check it." -ForegroundColor Red } } catch {}
     try { Stop-EtwTraceQuiet } catch {}
     try { Stop-AutorunsList } catch {}
     # files of a run that stopped before they were packed go into the zip for staff as well
-    foreach ($wf in @($global:Tier1Folder, $global:UnpackedFolder | Where-Object { $_ })) {
+    foreach ($wf in @($global:Tier1Folder, $global:UnpackedFolder, $global:ShotFolder | Where-Object { $_ })) {
         try { if (Test-Path -LiteralPath $wf) { $to = Join-Path (Get-AcFolder) ('NOT-PACKED-' + (Split-Path $wf -Leaf)); Copy-Item -LiteralPath $wf -Destination $to -Recurse -Force -ErrorAction Stop; foreach ($cf in @(Get-ChildItem -LiteralPath $to -Recurse -File -Force)) { try { $cf.LastWriteTime = Get-Date } catch {} }; Remove-Item -LiteralPath $wf -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
     }
     # written last, so that any clean-up failure above is in it

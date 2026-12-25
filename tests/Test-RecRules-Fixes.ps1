@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.15).
+﻿# Regression tests for the REC Rules script (V12.3.16).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2492,6 +2492,94 @@ T executed starter 'the start command of the league is not flagged in the PowerS
 T static clickpause 'a click in the window can no longer hold the script before the menu: this is dealt with before the script writes anything itself' {
     $a = $source.IndexOf('[RecClick]::Off(); [void][RecClick]::Release(); [RecClick]::Watch('); $p = $source.IndexOf("param([string]`$StartLevel = '')"); $before = $source.Substring($p, $a - $p)
     $a -gt 0 -and $before -notmatch '(?m)^\s*(Write-Host|Clear-Host|Read-Host)' -and $before -match '\[powershell\]::Create\(\)[^\r\n]*Loading REC Rules' -and $a -lt $source.IndexOf('WINDOW GUARDS') -and $source.Contains('if ($global:NativeOk -and $global:ClickMode -lt 0)') -and @([regex]::Matches($source, '(?m)^\$global:ClickMode = -1')).Count -eq 1 }
+
+# ---- pictures from the graphics card: the driver is replaced by a stand-in, everything else is the shipped helper in its own program ----
+foreach ($n in '$global:EnableScreenPictures', '$global:ShotPlan', '$global:ShotSource') { Import-Assignment $n }
+$script:ShotReal = $global:ShotSource; $script:ShotPlanReal = @($global:ShotPlan)
+$script:ShotFake = $global:ShotSource.Substring(0, $global:ShotSource.IndexOf('public class RecAmdShot')) + @'
+public class RecAmdShot : IDisposable
+{
+    static int n; public string Why = ""; public int Width, Height, Format;
+    public bool Open() { return true; }
+    public void Dispose() { }
+    public byte[] Grab(int ms)
+    {
+        n++; Format = new int[] { 3, 5, 13, 3 }[(n - 1) % 4]; Width = n == 2 ? 3840 : 64; Height = n == 2 ? 2160 : 48; byte[] b = new byte[Width * Height * 4];
+        for (int i = 0; i < b.Length; i += 4)
+        {
+            bool second = n != 4 && i >= b.Length / 2; byte r = second ? (byte)30 : (byte)200, g = second ? (byte)160 : (byte)40, l = 90;
+            if (Format == 13) { uint v = ((uint)r << 2) | ((uint)g << 12) | ((uint)l << 22) | 0xC0000000; Array.Copy(BitConverter.GetBytes(v), 0, b, i, 4); }
+            else { b[i] = Format == 5 ? r : l; b[i + 1] = g; b[i + 2] = Format == 5 ? l : r; b[i + 3] = 255; }
+        }
+        return b;
+    }
+}
+
+'@ + $global:ShotSource.Substring($global:ShotSource.IndexOf('// Takes the pictures at moments')).Replace('TotalSeconds >= 5;', 'TotalSeconds >= 1;')
+function Set-ShotTest([string]$code) {
+    $global:EnableForensics = $true; $global:EnableScreenPictures = $true; $global:ShotSource = $code; $global:ShotRun = $null; $global:Shots = @(); $global:ShotFolder = $null; $global:ShotText = ''
+    $global:GuardCtl = [hashtable]::Synchronized(@{}); $global:MatchEnd = Get-Date; $global:ShotPlan = @(3, 2, 1, 1, 1, 1, 9, 0)
+}
+function Wait-Shots([int]$count, [int]$seconds = 25) { $c = [Diagnostics.Stopwatch]::StartNew(); while ($c.Elapsed.TotalSeconds -lt $seconds -and -not $global:ShotRun.Proc.HasExited -and @(Get-ChildItem -LiteralPath $global:ShotFolder -Filter '*.jpg').Count -lt $count) { [Threading.Thread]::Sleep(150) }; [Threading.Thread]::Sleep(300) }
+function Clear-ShotTest { try { Stop-ScreenHelper } catch {}; if ($global:ShotFolder) { Remove-Item -LiteralPath $global:ShotFolder -Recurse -Force -ErrorAction SilentlyContinue }; $global:GuardCtl = $null; $global:ShotSource = $script:ShotReal; $global:ShotRun = $null; $global:Shots = @(); $global:ShotFolder = $null; $global:ShotText = '' }
+
+T executed screenpictures 'the pictures are taken in a program of its own, have the right colours, get an extra one for a hidden window, and are packed with a list' {
+    try {
+        Set-ShotTest $script:ShotFake; function Test-AmdDriver { $true }; Start-ScreenPictures; $id = $global:ShotRun.Id; $folder = $global:ShotFolder; Wait-Shots 3
+        $global:GuardCtl.ShotPipe.WriteLine('NOW'); $global:GuardCtl.ShotPipe.Flush(); Wait-Shots 4 10; Stop-ScreenPictures
+        $s = @($global:Shots); $gone = -not (Get-Process -Id $id -ErrorAction SilentlyContinue)
+        # read by Windows PowerShell, because PowerShell 7 can come without the picture library
+        $read = 'Add-Type -AssemblyName System.Drawing; (@(foreach ($p in [Console]::In.ReadToEnd().Trim().Split([char]10)) { $b = New-Object System.Drawing.Bitmap $p.Trim(); foreach ($y in 0.2, 0.8) { $c = $b.GetPixel([int]($b.Width / 2), [int]($b.Height * $y)); [string][math]::Round($c.R / 10) + '','' + [math]::Round($c.G / 10) + '','' + [math]::Round($c.B / 10) }; ''w'' + $b.Width; $b.Dispose() }) -join '' '')'
+        $keep = $env:PSModulePath; $env:PSModulePath = $null; try { $px = [string](@($s | ForEach-Object { Join-Path $folder $_.File }) | & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command $read) } finally { $env:PSModulePath = $keep }
+        $w = Join-Path $sandbox 'shotpack'; [void][IO.Directory]::CreateDirectory($w); Save-ScreenPictures $w; $list = [IO.File]::ReadAllText((Join-Path $w 'SCREENSHOTS\00_LIST.txt'))
+        $why = ($s | ForEach-Object { $_.Why }) -join ','; $near = Get-NearPicture $s[3].Time
+        $ok = $s.Count -eq 4 -and $why -eq 'start,random,random,hidden window' -and $px -eq '20,4,9 3,16,9 w64 20,4,9 3,16,9 w1920 20,4,9 3,16,9 w64 20,4,9 20,4,9 w64' -and $s[3].Empty -and -not $s[0].Empty -and $gone -and @($global:Findings).Count -eq 0
+        $ok = $ok -and @(Get-ChildItem -LiteralPath (Join-Path $w 'SCREENSHOTS') -Filter '*.jpg').Count -eq 4 -and $list.Contains($s[2].Sha256) -and -not $list.Contains('CHANGED') -and -not [IO.Directory]::Exists($folder) -and $near.EndsWith($s[3].File) -and $global:ShotText -match '^4 saved'
+        if ($ok) { $true } else { "$($s.Count) | $why | $px | gone $gone | $($global:ShotText) | $near | $(@($global:Findings).Count)" }
+    } finally { Clear-ShotTest }
+}
+T executed screenpictures 'a picture that was changed or deleted is reported, one that another program holds open is not, and an early end after good pictures is reported' {
+    try {
+        Set-ShotTest $script:ShotFake; function Test-AmdDriver { $true }; Start-ScreenPictures; Wait-Shots 3; $f = @(Get-ChildItem -LiteralPath $global:ShotFolder -Filter '*.jpg' | Sort-Object Name | ForEach-Object { $_.FullName })
+        $global:ShotRun.Proc.Kill(); [void]$global:ShotRun.Proc.WaitForExit(5000)
+        [IO.File]::WriteAllText($f[0], 'x'); [IO.File]::Delete($f[1]); $h = [IO.File]::Open($f[2], 'Open', 'Read', 'None')
+        try { Stop-ScreenPictures } finally { $h.Dispose() }
+        $t = @($global:Findings | ForEach-Object { '{0}/{1}' -f (Get-FindingInfo $_).Cat, (Get-FindingInfo $_).Pri }) -join ' '; $d = [string]@($global:Findings)[0].Detail
+        if ($t -eq 'Evidence tampering/1 Script health/2' -and $d -match '^2 of 3' -and -not $d.Contains([IO.Path]::GetFileName($f[2]))) { $true } else { "$t | $d" }
+    } finally { Clear-ShotTest }
+}
+T executed screenpictures 'a picture that is changed between the end of the match and the packing is reported too' {
+    try {
+        Set-ShotTest $script:ShotFake; function Test-AmdDriver { $true }; Start-ScreenPictures; Wait-Shots 1; Stop-ScreenPictures; $n = @($global:Findings).Count
+        [IO.File]::WriteAllText((Join-Path $global:ShotFolder $global:Shots[0].File), 'x'); $w = Join-Path $sandbox 'shotlate'; [void][IO.Directory]::CreateDirectory($w); Save-ScreenPictures $w
+        $n -eq 0 -and @($global:Findings).Count -eq 1 -and @($global:Findings)[0].Detail -match 'after the match' -and [IO.File]::ReadAllText((Join-Path $w 'SCREENSHOTS\00_LIST.txt')).Contains('CHANGED')
+    } finally { Clear-ShotTest }
+}
+T executed screenpictures 'a graphics driver that never answers ends the helper by itself, and that is only written down' {
+    try {
+        Set-ShotTest $script:ShotFake.Replace('n++; Format', 'Thread.Sleep(60000); n++; Format').Replace('> 15L * 10000000L', '> 2L * 10000000L'); function Test-AmdDriver { $true }; Start-ScreenPictures; $ended = $global:ShotRun.Proc.WaitForExit(25000); Stop-ScreenPictures
+        if ($ended -and @($global:Findings).Count -eq 0 -and $global:Collectors.Count -eq 0 -and $global:ShotText -match '^not taken') { $true } else { "$ended $(@($global:Findings).Count) $($global:Collectors.Count) $($global:ShotText)" }
+    } finally { Clear-ShotTest }
+}
+T executed screenpictures 'a PC without an AMD driver gets no helper, no finding and no gap' {
+    try {
+        Set-ShotTest $script:ShotFake; function Test-AmdDriver { $false }
+        Start-ScreenPictures; Stop-ScreenPictures; $w = Join-Path $sandbox 'shotnone'; [void][IO.Directory]::CreateDirectory($w); Save-ScreenPictures $w
+        $null -eq $global:ShotRun -and @($global:Findings).Count -eq 0 -and $global:Collectors.Count -eq 0 -and $global:ShotText -match 'no AMD graphics driver' -and @(Get-ChildItem -LiteralPath $w).Count -eq 0
+    } finally { Clear-ShotTest }
+}
+T executed screenpictures 'the helper ends when the script that started it is gone' {
+    try { Set-ShotTest $script:ShotFake; function Test-AmdDriver { $true }; Start-ScreenPictures; Wait-Shots 1; $global:ShotRun.Proc.StandardInput.Close(); $global:ShotRun.Proc.WaitForExit(12000) } finally { Clear-ShotTest }
+}
+T executed screenpictures 'text that Windows logged for the helper counts as this script only from that program and while it ran' {
+    try {
+        $t = Get-Date '2026-12-25 12:00:00'; $global:ShotRun = [PSCustomObject]@{ Id = 4242; Started = $t; Ended = $t.AddMinutes(10) }
+        (Test-ScreenHelperTime 4242 $t.AddMinutes(1)) -and -not (Test-ScreenHelperTime 4243 $t.AddMinutes(1)) -and -not (Test-ScreenHelperTime 4242 $t.AddMinutes(11)) -and -not (Test-ScreenHelperTime 4242 $t.AddMinutes(-1))
+    } finally { Clear-ShotTest }
+}
+T static screenpictures 'the driver capture is opened for each picture and not kept, the library comes only from System32, and a hidden window asks for a picture' {
+    $script:ShotPlanReal.Count -eq 8 -and $script:ShotPlanReal[7] -eq 0 -and $script:ShotPlanReal[0] -le 60 -and $script:ShotPlanReal[2] -ge 30 -and $script:ShotReal.Contains('LoadLibraryExW("amfrt64.dll", IntPtr.Zero, 0x800)') -and $script:ShotReal -notmatch '(?i)roblox|OpenProcess|ReadProcessMemory' -and $source -match "Rec 'HIDDENWIN'[^\r\n]*\r?\n[^\r\n]*ShotPipe\.WriteLine\('NOW'\)"
+}
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

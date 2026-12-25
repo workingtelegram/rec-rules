@@ -1,3 +1,15 @@
+# REC Rules V12.3.16: pictures from the graphics card show what the recording cannot (build 2026-12-25e)
+
+Tests: 574 of 574 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (8 new). **Not run yet: this version as Administrator, and the pictures during a real Roblox match.**
+
+- A cheat menu can ask Windows to leave it out of recordings and screenshots. The graphics driver does not follow that request. During the match the script now takes a few pictures through the driver at random moments (one at the start, then every 40 to 80 seconds, later every 2 to 4 minutes, at most 40), and one more as soon as it sees a window that hides itself (at most 10).
+- They are in the findings ZIP in the folder `SCREENSHOTS`, with a list of times and fingerprints, and in `00_REPORT.html`. A finding about a hidden window names the picture closest in time. Staff compare the picture with the recording at the same second.
+- The player is told on screen that pictures are saved.
+- **AMD graphics cards only.** On other cards there are no pictures; the report says so, and it does not count against the player. Only one program at a time can use this function of the driver, so there are also no pictures while another recorder uses it (for example AMD's own).
+- Tried with a real hidden window on a Radeon RX 7600: it was missing in a normal screenshot and visible in the picture. Speed, measured with a full-screen 3D test page and a running screen recording: at most one skipped frame per picture (8.5 ms at 240 FPS), and no break in the recording. Not measured in Roblox.
+- The pictures are taken by a small program of its own that the script starts and ends. A driver that crashes or hangs cannot stop the checks. It never touches Roblox.
+- New findings: a picture was changed or deleted after it was taken, and the pictures stopped before the match was over.
+
 # REC Rules V12.3.15: a click on the empty window no longer stops the start (build 2026-12-25d)
 
 Tests: 566 of 566 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6. **Not run yet from start to end: this version as Administrator.** The checks are the same as in V12.3.11.

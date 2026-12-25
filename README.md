@@ -1,6 +1,6 @@
-# REC Rules V12.3.15
+# REC Rules V12.3.16
 
-Checks a player's PC before and after a competitive Roblox match, and makes one ZIP with the results for staff.
+Checks a player's PC before, during and after a competitive Roblox match, and makes one ZIP with the results for staff.
 
 > **Still being tested.** L2 has had two real runs and L3 none. A flag is a reason to look, not proof of cheating. See [docs/TESTING.md](docs/TESTING.md).
 
@@ -50,9 +50,11 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 | **INCOMPLETE** | A check could not finish, so nothing can be concluded from it. |
 | **INVALID** | The run does not count, for example because Roblox was closed. Run it again. |
 
+**Pictures (AMD graphics cards only).** The folder `SCREENSHOTS` in the FINDINGS zip has pictures of the match that also show windows hidden from the recording. Compare each one with the recording at the same time. Something that is only in the picture was hidden. No pictures is not a sign of cheating.
+
 **Was the script changed?** `00_MANIFEST.json` in the ZIP shows the SHA-256 of the script that ran. It must be:
 
-`6861B8C5A2BAE5803CEAD65A6FBE115C97A19BFA3FD49AB3E3702D679613C3DA`
+`3C51CDAAA918DC092499DE3BCE0203E48F16E3B16C2B9AF5B434E35A29E5E02A`
 
 ## What is in here
 
@@ -60,7 +62,7 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 |---|---|
 | `run.ps1` | What the PowerShell command starts |
 | `L1.cmd`, `L2.cmd`, `L3.cmd` | Double-click to start (from the ZIP) |
-| `recrules_v12.3.15.ps1` | The script |
+| `recrules_v12.3.16.ps1` | The script |
 | `START-HERE.txt` | Short guide inside the player ZIP |
 | `discord/` | Ready-made messages for players |
 | `docs/` | Testing guide, list of changes, test results |
