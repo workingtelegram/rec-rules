@@ -1,4 +1,4 @@
-# REC Rules V12.3.20
+# REC Rules V12.3.21
 
 Checks a player's PC before, during and after a competitive Roblox match, and makes one ZIP with the results for staff.
 
@@ -62,7 +62,7 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 
 **Was the script changed?** `00_MANIFEST.json` in the ZIP shows the SHA-256 of the script that ran. It must be:
 
-`059D3EF32519A9F24925E7CBCB23D8BFBFE790D2AD19BEDEEA0853447088D17B`
+`46514ACF2C237F888EAA007491845A8D106C725FFC80EA1849021C550CAAD545`
 
 ## What is in here
 
@@ -70,7 +70,7 @@ Open the ZIP the player sent, then the FINDINGS zip inside it, then `flags.txt`.
 |---|---|
 | `run.ps1` | What the PowerShell command starts |
 | `L1.cmd`, `L2.cmd`, `L3.cmd` | Double-click to start (from the ZIP) |
-| `recrules_v12.3.20.ps1` | The script |
+| `recrules_v12.3.21.ps1` | The script |
 | `START-HERE.txt` | Short guide inside the player ZIP |
 | `discord/` | Ready-made messages for players |
 | `docs/` | Testing guide, list of changes, test results |

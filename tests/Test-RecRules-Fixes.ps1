@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.20).
+﻿# Regression tests for the REC Rules script (V12.3.21).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2231,12 +2231,17 @@ T executed browser 'L2 says the browser can be opened again and does not ask to 
     try { foreach ($tier in '2', '3') { $script:said = ''; Show-ReopenWarning; $o[$tier] = $script:said }
         $tier = '2'; $global:CloseLog = @((& $row 'chrome.exe' 'Failed to close: x' $true), (& $row 'game.exe' 'Failed to close: x')); $script:said = ''; Show-ReopenWarning; $fake = $script:said } finally { $global:CloseLog = @() }
     $o['2'] -match 'BROWSER  \(did it close\? Open it again now' -and $o['2'] -notmatch 'still open' -and $o['3'] -match 'still open: chrome\.exe\)' -and $o['3'] -match 'Not even a browser' -and ($o['2'] + $o['3']) -notmatch 'XboxService' -and $fake -match 'still open: chrome\.exe, game\.exe' }
-T executed browser 'a program that ended by itself while it was being closed counts as closed; a service is named as left running on purpose' {
+T executed browser 'a program that ended by itself while it was being closed counts as closed; a service is not shown to the player' {
     . $closeStubs; $script:said = ''; function Write-Host($Object) { $script:said += [string]$Object + "`n" }; function Get-ProcTable { Row 'powershell.exe' $PID 50; Row 'part.exe' 70; Row 'svc.exe' 71; Row 'stuck.exe' 72 }
     function Get-CimInstance { [PSCustomObject]@{ ProcessId = 71; Name = 'Svc' } }; $script:asked = @{}; function taskkill { $global:LASTEXITCODE = 128; 'not found' }; function Stop-Process { throw 'cannot' }
     function Get-Process { param($Id) $script:asked["$Id"]++; if ($Id -ne 70 -or $script:asked["$Id"] -eq 1) { [PSCustomObject]@{ Id = $Id; StartTime = $script:t0 } } }
     Invoke-CloseNonEssential; $st = @{}; foreach ($x in $global:CloseLog) { $st[$x.Name] = $x.Status }; $global:CloseLog = @()
-    $st['part.exe'] -eq 'Closed (already exited)' -and $st['stuck.exe'] -like 'Failed*' -and $script:said -match 'on purpose \(background services, nothing for you to do\): svc\.exe' -and $script:said -match 'Could NOT be closed[^\n]*\n\s+stuck\.exe' -and $script:said -notmatch 'Could NOT[\s\S]*svc\.exe' }
+    $st['part.exe'] -eq 'Closed (already exited)' -and $st['stuck.exe'] -like 'Failed*' -and $st['svc.exe'] -eq 'Left running (Windows service)' -and $script:said -notmatch 'svc\.exe|part\.exe' -and $script:said -match 'Could NOT be closed[^\n]*\n\s+stuck\.exe' -and $script:said -notmatch 'Could NOT[\s\S]*svc\.exe' }
+T executed browser 'the closing step names no closed program on screen but keeps every name for staff; read-only mode still lists them' {
+    . $closeStubs; function Write-Host($Object) { $script:said += [string]$Object + "`n" }; function Invoke-ManualCloseRecheck { }; function Get-ProcTable { Row 'powershell.exe' $PID 50; Row 'medal.exe' 60; Row 'spotify.exe' 61; Row 'game.exe' 62; Row 'game.exe' 64 }
+    $said = @{}; $names = @{}; $dup = @{}
+    try { foreach ($mode in $true, $false) { $script:said = ''; $global:AllowSystemChanges = $mode; Invoke-CloseNonEssential; $said["$mode"] = $script:said; $names["$mode"] = (@($global:CloseLog | ForEach-Object { $_.Name } | Sort-Object) -join ','); $dup["$mode"] = @($global:DuplicateReport).Count } } finally { $global:AllowSystemChanges = $true; $global:CloseLog = @() }
+    $said['True'] -match 'Closing apps that are not needed' -and $said['True'] -match 'Done\.' -and $said['True'] -notmatch '\.exe|process number' -and $names['True'] -eq 'game.exe,game.exe,spotify.exe' -and $dup['True'] -eq 2 -and $said['False'] -match 'spotify\.exe' -and $said['False'] -match 'game\.exe' }
 T static browser 'L2 and L3 warn about the browser before the player types YES' {
     $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $a = $m.IndexOf('Your BROWSER closes too. That is normal'); $b = $m.IndexOf('Your BROWSER closes too. Keep it closed'); $y = $m.IndexOf('Type YES to start'); $a -gt 0 -and $b -gt $a -and $y -gt $b }
 

@@ -49,7 +49,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.20'
+$global:HelperBuild = 'V12.3.21'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -287,7 +287,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1904,7 +1904,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2375,7 +2375,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2524,7 +2524,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2611,7 +2611,7 @@ using System.Threading;
 // "keep it" flag: Windows forgets it at the next restart, so a slot can never stay off for good.
 public static class RecPci
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     public sealed class Dev
     {
         public string Id = "", Name = "", Parent = "", Service = "", Maker = "", Driver = "", Serial = "";
@@ -2856,7 +2856,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -3081,7 +3081,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -3342,7 +3342,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.20";
+    public const string Build = "V12.3.21";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -10025,12 +10025,6 @@ function Invoke-CloseNonEssential {
                 SizeMB = Get-SizeMB $p.Path; StartTime = $p.Created; Whitelisted = (Get-ProcVerdict $p.Name $p.Path).Spare }
         }
     }
-    if ($dups) {
-        Write-Host "Programs running with MULTIPLE instances:" -ForegroundColor Yellow
-        foreach ($g in $dups) { Write-Host ("  {0,-28} x{1}" -f $g.Name, $g.Count) -ForegroundColor Yellow }
-        Write-Host ""
-    }
-
     $global:ExcludedReport = @()
     $candidates = @()
     # This script's own process and the processes above it (the terminal hosting it) are never closed.
@@ -10054,7 +10048,6 @@ function Invoke-CloseNonEssential {
         if ($spareIt -and $p.Name -match $closableShells -and -not $ancestors.ContainsKey([int]$p.PID)) { $spareIt = $false }
         if (-not $spareIt -and $v.Path -and (Get-BaseName $v.Path) -match $keepTools -and (Get-RecognisedTool $v $p.Name $v.Path)) {
             $spareIt = $true; $v.Reason = 'recording or accessibility program with a valid signature of its maker (' + $v.Signer + ')'
-            Write-Host ("Kept open: {0} (recording or accessibility program)" -f $p.Name) -ForegroundColor Gray
             Add-Note ('{0} was kept open at the cleanup step: {1}' -f $p.Name, $v.Reason)
         }
         # the window this script runs in: closing it would end the script half way, with nothing put back
@@ -10084,8 +10077,9 @@ function Invoke-CloseNonEssential {
         return
     }
 
-    $verb = $(if ($global:AllowSystemChanges) { 'Closing' } else { 'Listing (not closing)' })
-    Write-Host "$verb $($candidates.Count) program(s) that are not verified Windows / Roblox / recorder / recognised security software / allowed VPN$(if ($global:SpareDiscord) { ' / Discord' })..." -ForegroundColor Cyan
+    # The player only sees that apps are being closed. Which ones is in the findings: 12_closed_processes and the timeline.
+    if ($global:AllowSystemChanges) { Write-Host "Closing apps that are not needed for the match..." -ForegroundColor Cyan }
+    else { Write-Host "Listing (not closing) $($candidates.Count) program(s) that are not needed for the match..." -ForegroundColor Cyan }
     Write-Host ""
 
     # Close parents before their children. Killing a child first makes apps like Discord (Electron)
@@ -10138,8 +10132,8 @@ function Invoke-CloseNonEssential {
         $log += [PSCustomObject]@{ Name = $p.Name; PID = $p.PID; Path = $p.Path; SizeMB = Get-SizeMB $p.Path
             Signed = ($sig.Status -eq 'Valid'); Publisher = $sig.Publisher; StartTime = $p.Created
             Suspicious = $susp; Notes = ($reason -join '; '); Status = $status }
-        $col = if ($status -like 'Closed*') { 'Green' } else { 'DarkYellow' }
-        Write-Host ("{0,-25} process number {1,-7} {2}" -f $p.Name, $p.PID, $status) -ForegroundColor $col
+        # in read-only mode the player closes them by hand and needs the names
+        if (-not $global:AllowSystemChanges) { Write-Host ("{0,-25} process number {1,-7} {2}" -f $p.Name, $p.PID, $status) -ForegroundColor DarkYellow }
         Add-TL 'CLEANUP' ("{0} (process number {1}) {2} -> {3}" -f $p.Name, $p.PID, $p.Path, $status)
         if ($status -like 'Left running*' -and -not $v.Verified) {
             Add-Finding 'CHECK' 'Software' 'A program with no verified identity was left running at the cleanup step' ("{0} (process number {1}) {2}: {3} :: {4}" -f $p.Name, $p.PID, $p.Path, $status, $v.Reason)
@@ -10158,14 +10152,10 @@ function Invoke-CloseNonEssential {
         return
     }
 
-    Write-Host ""
-    $closed = @($log | Where-Object { $_.Status -like 'Closed*' }).Count
-    Write-Host "Closed $closed of $($candidates.Count)." -ForegroundColor Green
-    $services = @($log | Where-Object { $_.Status -eq 'Left running (Windows service)' })
-    if ($services.Count -gt 0) { Write-Host ("Left running on purpose (background services, nothing for you to do): " + ((@($services | ForEach-Object { $_.Name } | Select-Object -Unique)) -join ', ')) -ForegroundColor Gray }
+    Write-Host "Done. Apps that are not needed are closed." -ForegroundColor Green
     $failed = @($log | Where-Object { $_.Status -notlike 'Closed*' -and $_.Status -ne 'Left running (Windows service)' })
     if ($failed.Count -gt 0) {
-        Write-Host "Could NOT be closed (explain them on camera):" -ForegroundColor DarkYellow
+        Write-Host "Except these, which could NOT be closed (explain them on camera):" -ForegroundColor DarkYellow
         foreach ($f in $failed) { Write-Host ("  {0} (process number {1}) {2}" -f $f.Name, $f.PID, $f.Path) -ForegroundColor DarkYellow }
     }
     Show-AppStateAfterCleanup $appsBefore
@@ -10182,7 +10172,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.20'
+$global:ToolVersion = 'V12.3.21'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -20841,7 +20831,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.20 build 2026-12-25l'
+$global:BuildStamp = '12.3.21 build 2026-12-25m'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

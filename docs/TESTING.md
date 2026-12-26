@@ -1,9 +1,9 @@
-# REC Rules V12.3.20: testing
+# REC Rules V12.3.21: testing
 
 This repo is for testing only. Do not use this script to decide real matches yet: Tier 3 has only been run as Administrator in read-only mode with a practice game, and Tier 2 only twice (see "Still to be tested").
 
 ## Status
-- Automated tests: 659 of 659 passed on Windows 11 with Windows PowerShell 5.1, and 659 of 659 with PowerShell 7.4.6. The results are in `docs/test_results.json`.
+- Automated tests: 660 of 660 passed on Windows 11 with Windows PowerShell 5.1, and 660 of 660 with PowerShell 7.4.6. The results are in `docs/test_results.json`.
 - Practice runs on a real Windows 11 PC, without administrator rights and without starting a game: Tier 1, Tier 2 and Tier 3 went through all collection, report and ZIP steps. Upload size: about 2 MB (Tier 1) and 13 MB (Tier 2 and 3).
 - First real run as Administrator (24 December 2026, Windows 11, Tier 1, version 12.3.5): it went through from the first question to the upload ZIP, the result was COMPLIANT, and the internet setting was put back. The match window was only 7 seconds long. The four problems seen in that run are fixed since 12.3.6.
 - First real Tier 2 run as Administrator (24 December 2026, Windows 11, version 12.3.6): it finished. Roblox was deleted, downloaded, installed and checked in about 1 minute 20 seconds. The match window was 51 seconds. The result was REVIEW REQUIRED: some flags were true (a program outside the allowed list was open), some were false alarms, which 12.3.8 changes. That change has not been tried on an open game yet.
@@ -28,8 +28,8 @@ This repo is for testing only. Do not use this script to decide real matches yet
 - This build changes the PC: Tiers 2 and 3 delete and reinstall Roblox (Roblox Studio is in the same folder and goes too), close unrecognised programs, and switch off card slots that nothing uses until the check ends. Save your work first.
 - Sign in to Windows with an administrator account. If you type the password of another account at the Administrator question, the script stops, because it would look at the wrong account.
 - Check the script is unchanged. Expected SHA-256:
-  `059D3EF32519A9F24925E7CBCB23D8BFBFE790D2AD19BEDEEA0853447088D17B`
-  In PowerShell: `Get-FileHash .\recrules_v12.3.20.ps1`
+  `46514ACF2C237F888EAA007491845A8D106C725FFC80EA1849021C550CAAD545`
+  In PowerShell: `Get-FileHash .\recrules_v12.3.21.ps1`
 - Open `templates/REC-test-notes.txt` in Notepad and fill it in as you go. Write what actually happened, even if it looks wrong.
 
 ## How to run it
@@ -37,7 +37,7 @@ This repo is for testing only. Do not use this script to decide real matches yet
 2. Download the repo (Code > Download ZIP), extract it, and `cd` into the folder.
 3. `Set-ExecutionPolicy -Scope Process Bypass`
 4. `Get-ChildItem -Recurse | Unblock-File`
-5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.20.ps1`
+5. Run the tests (Test 1), then open a new Administrator window and run `.\recrules_v12.3.21.ps1`
 
 Players start it with `L1.cmd`, `L2.cmd` or `L3.cmd` (see the README on the front page).
 

@@ -1,3 +1,10 @@
+# REC Rules V12.3.21: no list of closed programs on screen (build 2026-12-25m)
+
+Tests: 660 of 660 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). Not tried yet: a real run of this version.
+
+- The closing step in Tier 2 and 3 only says that apps are being closed, not which ones. Only a program that could not be closed is still named.
+- Staff still get every name in the findings (`12_closed_processes`, `09_duplicate_processes` and the timeline).
+
 # REC Rules V12.3.20: the reinstall starts by itself (build 2026-12-25l)
 
 Tests: 659 of 659 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). Not tried yet: a real run of this version.
