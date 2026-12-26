@@ -1,4 +1,4 @@
-REC RULES V12.3.18 - TESTER NOTES
+REC RULES V12.3.19 - TESTER NOTES
 Fill this in while you test. Short answers are fine. Do not fix or tidy anything. Write what actually happened, even if it looks wrong.
 
 === ABOUT THE PC ===
@@ -37,6 +37,8 @@ Did it say COMPLIANT on a clean PC? YES / NO
 Did the script finish by itself? YES / NO
 Was the run code at the end the same as at the start? YES / NO
 Tier 2 and 3: did the Roblox reinstall finish by itself? How many minutes did it take? 
+Tier 2 and 3: did the window say that card slots are OFF, and at the end that they are back on? 
+Tier 2 and 3: did any device (mouse, internet, sound, screen) stop for a moment when that happened? Which one: 
 Tier 2 and 3: did the script make the Autoruns list by itself, or did a window open? 
 Which windows did the script ask you to show on camera? 
 Was your internet setting back afterwards? (type: netsh winhttp show proxy) 

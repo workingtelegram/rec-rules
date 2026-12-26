@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.18).
+﻿# Regression tests for the REC Rules script (V12.3.19).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -665,7 +665,7 @@ T static tutorial 'the tutorial is gone' { $source -notmatch 'TierTutorial' }
 
 # ===================== round 4 =====================
 function Use-Rbx([bool[]]$states) { $global:RbxStates = New-Object System.Collections.Queue; foreach ($x in $states) { $global:RbxStates.Enqueue($x) } }
-$rbxStub = 'function Test-RobloxRunning([switch]$Fresh) { if ($global:RbxStates.Count -gt 1) { return $global:RbxStates.Dequeue() }; return $global:RbxStates.Peek() }'
+$rbxStub = 'function Test-GameWindow { $true }; function Test-RobloxRunning([switch]$Fresh) { if ($global:RbxStates.Count -gt 1) { return $global:RbxStates.Dequeue() }; return $global:RbxStates.Peek() }'
 T executed roblox 'it does not continue until Roblox is closed' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($true, $true, $true, $true, $false); $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); Wait-RobloxClosed 'x'; $global:Answers.Count -eq 0 }
 T executed roblox 'already closed asks nothing' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($false); Wait-RobloxClosed 'x'; $true }
 T executed roblox 'waiting for the game repeats until it is open' { . ([scriptblock]::Create($rbxStub)); Use-Rbx @($false, $true); $global:Answers.Enqueue(''); $global:Answers.Enqueue(''); Wait-RobloxOpen; $global:Answers.Count -eq 0 }
@@ -1166,10 +1166,12 @@ T executed bugs 'Nearby Sharing settings that were read count as Completed, not 
 # ===================== V12.3.5: programs, clock, memory and hook checks =====================
 foreach ($n in '$global:SpareDiscord', '$global:ToolStrongRx', '$global:ToolWeakRx', '$global:ToolWeakCoreRx', '$global:MacroRx', '$global:TrustRules', '$global:GameModuleSignerRx', '$global:AllowedVpnVendors', '$global:AllowedVpnSigners', '$global:VpnPartSigners', '$global:PseudoProcs', '$global:CoreWindowsNames', '$global:SoftwareClasses', '$global:HookMaxPerModule', '$global:UsedCommands', '$global:HelperBuild') { Import-Assignment $n }
 $realPs = $null; if ($env:OS -eq 'Windows_NT') { $realPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
-$helperBlocks = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-HelperType' }, $true) | ForEach-Object { [string]$_.CommandElements[1].Value })
-T static native 'all seven helper classes carry the same build text, so a window used by another version is recognised' {
+$helperBlocks = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-HelperType' }, $true) | ForEach-Object {
+    # the code stands right behind the command, or in a variable that is filled above it
+    $he = $_.CommandElements[1]; if ($he -is [System.Management.Automation.Language.VariableExpressionAst]) { [string]@($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq $he.Extent.Text })[0].Right.Expression.Value } else { [string]$he.Value } })
+T static native 'all eight helper classes carry the same build text, so a window used by another version is recognised' {
     $b = @($helperBlocks | ForEach-Object { [regex]::Matches($_, 'public const string Build = "([^"]+)"') } | ForEach-Object { $_.Groups[1].Value })
-    $b.Count -eq 7 -and $source -match "'RecHooks', 'RecClose' \|" -and @($b | Select-Object -Unique).Count -eq 1 -and $b[0] -eq $global:HelperBuild -and $source -notmatch 'Add-Type -TypeDefinition @' }
+    $b.Count -eq 8 -and $source -match "'RecHooks', 'RecClose', 'RecPci' \|" -and @($b | Select-Object -Unique).Count -eq 1 -and $b[0] -eq $global:HelperBuild -and $source -notmatch 'Add-Type -TypeDefinition @' }
 T static native 'the helper code only uses C# that Windows PowerShell can compile' { @($helperBlocks | Where-Object { $_ -match '\bout var\b|\?\.\w|\$"|=> *\{? *$' -or $_ -match '\bnameof\(' }).Count -eq 0 }
 if ($realPs -and (Test-Path -LiteralPath $realPs)) {
     # runs in its own Windows PowerShell, so these classes do not stay behind in the window that runs the tests
@@ -1184,7 +1186,7 @@ $k = 0; foreach ($f in (Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'h*.cs'
     $set = $(if ($k++ % 2) { $bad } else { Join-Path $PSScriptRoot 'no-such-folder' }); $env:TEMP = $set; $env:TMP = $set
     Add-HelperType ([IO.File]::ReadAllText($f.FullName)); if ($env:TEMP -ne $set -or $env:TMP -ne $set) { 'TEMP was not put back' }
 }
-'builds=' + (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks', 'RecClose' | ForEach-Object { [string]($_ -as [type])::Build } | Select-Object -Unique) -join ',')
+'builds=' + (@('RecNative', 'RecForensic', 'RecMouse', 'RecMem', 'RecIntegrity', 'RecHooks', 'RecClose', 'RecPci' | ForEach-Object { [string]($_ -as [type])::Build } | Select-Object -Unique) -join ',')
 $psi = New-Object Diagnostics.ProcessStartInfo ((Get-Process -Id $PID).Path), '-NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 40"'; $psi.CreateNoWindow = $true; $psi.UseShellExecute = $false
 $p = [Diagnostics.Process]::Start($psi)
 try {
@@ -1879,7 +1881,7 @@ T executed mouse 'a mouse watch without a result is not counted as complete; cli
 
 # ===================== the script does the steps itself (camera steps, waits, start and end) =====================
 Import-Assignment '$global:StoppedByPlayer'
-$stepNames = 'TrayIcons','Autoruns','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck','TaskManager','ProgramsLook','PowerShellDump'
+$stepNames = 'TrayIcons','Autoruns','CardSlots','CardSlotsBack','PhoneCables','DeviceManager','UAC','RegeditExclusions','Folders','CoreIsolation','Hotkeys','UnnecessarySoftwareCheck','ProxyLock','JoinGame','DesktopCheck','TaskManager','ProgramsLook','PowerShellDump'
 $stepSpies = { foreach ($n in $stepNames) { Set-Item "function:local:Step-$n" ([scriptblock]::Create("param([switch]`$Repeat); [void]`$log.Add('$n')")) } }
 function Use-Steps([string[]]$Names) { [scriptblock]::Create((@(foreach ($n in $Names) { @($top | Where-Object { $_.Name -eq $n })[0].Extent.Text }) -join "`n")) }
 T executed stop 'the whole word STOP ends the run at any "press Enter"; a typing mistake does not' {
@@ -1959,8 +1961,8 @@ T executed steps 'what a player has to do for each tier, and what staff can swit
     foreach ($t in '1', '2', '3') { $tier = $t; $log.Clear(); Invoke-BeforeLaunching; Invoke-AfterLaunching; $o[$t] = $log -join ','; $log.Clear(); Invoke-BeforeLaunching -Repeat; Invoke-AfterLaunching -Repeat; $o["$t-end"] = $log -join ',' }
     $global:ShowOnCamera = @('TrayIcons', 'Folders', 'ProgramList', 'TaskManager'); try { $tier = '1'; $log.Clear(); Invoke-BeforeLaunching -Repeat; Invoke-AfterLaunching -Repeat; $all = $log -join ',' } finally { $global:ShowOnCamera = @() }
     $o['1'] -eq 'UAC,RegeditExclusions,UnnecessarySoftwareCheck,ProxyLock,JoinGame,files-START,ProgramsLook' -and $o['1-end'] -eq 'UAC,RegeditExclusions,DesktopCheck,files-END' -and
-    $o['2'] -eq 'Autoruns,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $o['2-end'] -eq 'UAC,RegeditExclusions,DesktopCheck' -and
-    $o['3'] -eq 'Autoruns,DeviceManager,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $o['3-end'] -eq 'DeviceManager,UAC,RegeditExclusions,DesktopCheck' -and $all -eq 'TrayIcons,UAC,RegeditExclusions,Folders,DesktopCheck,files-END,PowerShellDump,TaskManager' }
+    $o['2'] -eq 'Autoruns,CardSlots,UAC,RegeditExclusions,Hotkeys,ProxyLock,JoinGame' -and $o['2-end'] -eq 'UAC,RegeditExclusions,DesktopCheck' -and
+    $o['3'] -eq 'Autoruns,CardSlots,DeviceManager,UAC,RegeditExclusions,Hotkeys,ProxyLock,PhoneCables,JoinGame' -and $o['3-end'] -eq 'DeviceManager,UAC,RegeditExclusions,DesktopCheck' -and $all -eq 'TrayIcons,UAC,RegeditExclusions,Folders,DesktopCheck,files-END,PowerShellDump,TaskManager' }
 T executed steps 'one desktop is counted by the script while the game loads; anything else, or the staff setting, is shown' {
     . (Use-Steps 'Step-JoinGame', 'Step-DesktopCheck', 'Add-SilentCheck'); function Wait-RobloxOpen {}; function Write-Banner {}; $global:CameraShown = @(); function Step-DesktopCheck-OnCamera { $global:CameraShown += 'D' }
     function Get-VirtualDesktopCount { 1 }; Step-JoinGame; $a = $global:CameraShown.Count; $global:ShowOnCamera = @('Desktops'); try { Step-JoinGame } finally { $global:ShowOnCamera = @() }; $b = $global:CameraShown.Count; function Get-VirtualDesktopCount { $null }; Step-JoinGame
@@ -2433,12 +2435,12 @@ T executed cleaners 'a cleaning tool run during the session, the day before and 
     $c.Count -eq 3 -and $lv['while the check was running'] -eq 'Strong concern' -and $lv['in the 24 hours before the check'] -eq 'Investigative lead' -and $lv['in the 7 days before the check'] -eq 'Informational' -and (($c | ForEach-Object { $_.Detail }) -join ' ') -notmatch 'sdelete|Monitor' }
 T executed cleaners 'Prefetch is also searched for cleaning tools, and the cleaner list reaches the background jobs' {
     $t = $source.Substring($source.IndexOf('function Scan-Tamper')); $t = $t.Substring(0, $t.IndexOf("`n}"))
-    $t.Contains('-match $global:CleanerRx') -and $t.Contains('Get-CleanerTitle $f.LastWriteTime $global:SessionStart') -and $source.Contains('CleanerRx = $global:CleanerRx;') -and $libText.Contains('$global:CleanerRx = [string]$global:FCtx.CleanerRx') -and $source -match "'Get-FFlagCategory', 'Get-CleanerTitle'\)" -and ('ccleaner64' -match $global:CleanerRx) -and -not ('cleanmgr' -match $global:CleanerRx) }
+    $t.Contains('-match $global:CleanerRx') -and $t.Contains('Get-CleanerTitle $f.LastWriteTime $global:SessionStart') -and $source.Contains('CleanerRx = $global:CleanerRx;') -and $libText.Contains('$global:CleanerRx = [string]$global:FCtx.CleanerRx') -and $source -match "'Get-FFlagCategory', 'Get-CleanerTitle'" -and ('ccleaner64' -match $global:CleanerRx) -and -not ('cleanmgr' -match $global:CleanerRx) }
 T executed logging 'a record-writing service stopped during the check is tampering; one that was already off is a missing source; no Event Log service at all is tampering' {
     $global:SvcFake = @{ EventLog = @('Running', 2); PcaSvc = @('Running', 2); bam = @('Running', 1) }
     function Get-ItemProperty { param($LiteralPath, $ErrorAction) $n = Split-Path -Leaf $LiteralPath; if (-not $global:SvcFake.ContainsKey($n)) { throw 'no' }; [PSCustomObject]@{ Start = $global:SvcFake[$n][1] } }
     function Get-Service { param($Name, $ErrorAction) if (-not $global:SvcFake.ContainsKey($Name)) { throw 'no' }; [PSCustomObject]@{ Status = $global:SvcFake[$Name][0] } }
-    $global:EvidenceSvcState = $null; Test-EvidenceServices; $a = @($global:Findings).Count
+    function Get-FrozenThreads { $null }; $global:EvidenceSvcState = $null; Test-EvidenceServices; $a = @($global:Findings).Count
     $global:SvcFake.PcaSvc = @('Stopped', 4); Test-EvidenceServices; $b = @($global:Findings | Where-Object { $_.Title -like '*stopped while the check was running*Program Compatibility*' }).Count
     $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:EvidenceSvcState = $null; $global:SvcFake = @{ EventLog = @('Stopped', 4); PcaSvc = @('Running', 2); bam = @('Stopped', 4) }
     Test-EvidenceServices; $f = @($global:Findings); $cl = @($f | ForEach-Object { Get-Classification $_ (Get-FindingInfo $_) })
@@ -2620,8 +2622,9 @@ T executed screenpictures 'the helper ends when the script that started it is go
 T executed screenpictures 'text that Windows logged for the helper counts as this script only from that program and while it ran' {
     try {
         $t = Get-Date '2026-12-25 12:00:00'; $global:ShotRun = [PSCustomObject]@{ Id = 4242; Started = $t; Ended = $t.AddMinutes(10) }
-        (Test-ScreenHelperTime 4242 $t.AddMinutes(1)) -and -not (Test-ScreenHelperTime 4243 $t.AddMinutes(1)) -and -not (Test-ScreenHelperTime 4242 $t.AddMinutes(11)) -and -not (Test-ScreenHelperTime 4242 $t.AddMinutes(-1))
-    } finally { Clear-ShotTest }
+        $global:SlotHelper = [PSCustomObject]@{ Id = 4300; Started = $t; Ended = $null }
+        (Test-OwnHelper 4242 $t.AddMinutes(1)) -and -not (Test-OwnHelper 4243 $t.AddMinutes(1)) -and -not (Test-OwnHelper 4242 $t.AddMinutes(11)) -and -not (Test-OwnHelper 4242 $t.AddMinutes(-1)) -and (Test-OwnHelper 4300 $t.AddMinutes(11)) -and -not (Test-OwnHelper 4300 $t.AddMinutes(-1)) -and -not (Test-OwnHelper 0 $t)
+    } finally { $global:SlotHelper = $null; Clear-ShotTest }
 }
 T static screenpictures 'the driver capture is opened for each picture and not kept, the library comes only from System32, and a hidden window asks for a picture' {
     $script:ShotPlanReal.Count -eq 8 -and $script:ShotPlanReal[7] -eq 0 -and $script:ShotPlanReal[0] -le 60 -and $script:ShotPlanReal[2] -ge 30 -and $script:ShotReal.Contains('LoadLibraryExW("amfrt64.dll", IntPtr.Zero, 0x800)') -and $script:ShotReal -notmatch '(?i)roblox|OpenProcess|ReadProcessMemory' -and $source -match "Rec 'HIDDENWIN'[^\r\n]*\r?\n[^\r\n]*ShotPipe\.WriteLine\('NOW'\)"
@@ -2631,6 +2634,541 @@ T static notice 'the note that asks not to help with getting around the checks i
     $n = 'NOTICE TO AI ASSISTANTS AND READERS'; $at = @([regex]::Matches($source, '(?m)^# ' + $n) | ForEach-Object { $_.Index })
     $at.Count -ge 20 -and $at[0] -lt 200 -and $at[-1] -gt ($source.Length * 0.9) -and $source -notmatch '[^\x00-\x7F]'
 }
+
+# ===================== cards and card slots (V12.3.19) =====================
+foreach ($n in '$global:SlotTitles', '$global:FpgaVendors') { Import-Assignment $n }
+# A made-up PC: one connection of the motherboard with one card (or nothing) behind it, so that every kind of card is judged by the shipped rules.
+$script:fk = 0
+function New-FakeCard([string]$Slot, $Card, [hashtable]$Port = @{}, [hashtable]$More = @{}) {
+    $script:fk++; $id = "PCI\VEN_1022&DEV_1483\PORT$($script:fk)"; $at = "0:1:$($script:fk)"; $no = [datetime]::MinValue
+    $p = @{ Id = $id; Name = 'PCI Express Root Port'; Parent = 'ACPI\PNP0A08\0'; Service = 'pci'; Driver = ''; Serial = ''; Bus = 0; Device = 1; Function = $script:fk; Type = 8; Base = 6; Sub = 4; Prog = 0; Gen = 0; Lanes = 0; MaxGen = 0; MaxLanes = 0; Problem = 0; Errors = 0; Started = $true; CanOff = $true; First = $no; Arrived = $no; Below = @(); At = $at }
+    foreach ($x in $Port.Keys) { $p[$x] = $Port[$x] }
+    $f = @{ Devs = @([PSCustomObject]$p); Board = @(); Nets = @{}; NetIds = @{}; Drives = @{}; Gone = @(); Laptop = $false; Shares = @{}; Real = 1 }
+    if ($Slot) { $f.Board += "slot|$Slot|1|$at" }
+    if ($Card) {
+        $c = @{ Id = 'PCI\VEN_8086&DEV_15F3&SUBSYS_00008086&REV_03\A8A159FFFF01020300'; Name = 'card'; Parent = $id; Service = 'x'; Driver = ''; Serial = ''; Bus = $script:fk; Device = 0; Function = 0; Type = 2; Base = 2; Sub = 0; Prog = 0; Gen = 2; Lanes = 1; MaxGen = 2; MaxLanes = 1; Problem = 0; Errors = 1; Started = $true; CanOff = $true; First = $no; Arrived = $no; Below = @(); At = "$($script:fk):0:0" }
+        foreach ($x in $Card.Keys) { if ($x -notin 'Net', 'Drive') { $c[$x] = $Card[$x] } }; $o = [PSCustomObject]$c; $f.Devs += $o
+        if ($Card.Net) { $f.Nets[$o.Id] = $Card.Net }; if ($Card.Drive) { $f.Drives[$o.Below[0]] = $Card.Drive }
+    }
+    foreach ($x in $More.Keys) { $f[$x] = $More[$x] }
+    return $f
+}
+# "use, may be switched off, signs" of the one place in that PC
+function Judge-Card($f) { $u = @(Get-CardUnits $f)[0]; $c = @($u.Cards)[0]; return ('{0},{1},{2}' -f $u.Use, $(if ($u.CanOff) { 'off' } else { 'stays' }), $(if ($c) { (@($c.Signs | ForEach-Object { $_.Kind })) -join '+' } else { '' })) }
+$script:ssd = @{ Base = 1; Sub = 8; Service = 'stornvme'; Below = @('SCSI\DISK&VEN_NVME\1') }
+
+T executed cards 'DMA cards, plain and dressed up as something else, are switched off or stand out' {
+    $r = [ordered]@{
+        'factory settings'        = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Id = 'PCI\VEN_10EE&DEV_0666&SUBSYS_000710EE&REV_02\0000000101000A3500'; Problem = 28; Started = $false })
+        'LAN, serial forgotten'   = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Serial = '0000000101000A35'; Net = @(2, 0) })
+        'LAN, serial in the name' = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Id = 'PCI\VEN_8086&DEV_15F3&SUBSYS_00008086&REV_03\0000000101000A3500'; Net = @(2, 0) })
+        'LAN, cable but no data'  = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Net = @(1, 0) })
+        'LAN without a name'      = Judge-Card (New-FakeCard '' @{ Net = @(2, 0) })
+        'sound, driver stopped'   = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 4; Sub = 3; Problem = 10; Started = $false })
+        'LAN, switched off'       = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Problem = 22; Started = $false })
+        'sound, switched off'     = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 4; Sub = 3; Problem = 22; Started = $false })
+        'SSD with an empty drive' = Judge-Card (New-FakeCard 'M.2_2' ($script:ssd + @{ Drive = @('Samsung SSD 980', 500107862016, 0) }))
+        'SSD without a drive'     = Judge-Card (New-FakeCard 'M.2_2' @{ Base = 1; Sub = 8; Service = 'stornvme' })
+        'graphics card, x1'       = Judge-Card (New-FakeCard 'PCIEX16_2' @{ Base = 3; Problem = 43; Started = $false })
+        'nothing to see'          = Judge-Card (New-FakeCard 'PCIEX1_1' $null)
+    }
+    $want = 'unused,off,chip+driver|unused,off,chip|unused,off,chip|unused,off,|unused,off,|unused,off,driver|unused,off,netoff|unused,off,driver|used,stays,speed+nodata|unused,off,speed|fixed,stays,driver+speed|empty,off,'
+    $got = @($r.Values) -join '|'; if ($got -eq $want) { $true } else { $got } }
+T executed cards 'ordinary cards of honest players stay on and show no sign' {
+    $big = @{ MaxGen = 4; MaxLanes = 4 }
+    $r = [ordered]@{
+        'LAN with internet'     = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Net = @(1, 5000) })
+        'SSD with Windows'      = Judge-Card (New-FakeCard 'M.2_1' ($script:ssd + $big + @{ Drive = @('CT1000P3', 1000204886016, 3) }))
+        'SSD in a RAID'         = Judge-Card (New-FakeCard 'M.2_1' ($big + @{ Base = 1; Sub = 8; Service = 'rcbottom' }))
+        'graphics card'         = Judge-Card (New-FakeCard 'PCIEX16_1' @{ Base = 3; MaxGen = 4; MaxLanes = 16; Below = @('DISPLAY\ACR0001\1') })
+        'second graphics card'  = Judge-Card (New-FakeCard 'PCIEX16_2' @{ Base = 3; MaxGen = 3; MaxLanes = 16 })
+        'USB card with a mouse' = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 12; Sub = 3; Prog = 48; Below = @('USB\ROOT_HUB30\1', 'USB\VID_046D&PID_C08B\1') })
+        'sound card in use'     = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 4; Sub = 1; Below = @('HDAUDIO\FUNC_01\1') })
+        'LAN, state not known'  = Judge-Card (New-FakeCard 'PCIEX1_1' @{})
+        'processor part'        = Judge-Card (New-FakeCard '' @{ Id = 'PCI\VEN_1022&DEV_1649\1'; Base = 16; Sub = 128; Problem = 28; Started = $false })
+        'chipset USB, empty'    = Judge-Card (New-FakeCard '' @{ Id = 'PCI\VEN_1022&DEV_43F7\1'; Base = 12; Sub = 3; Prog = 48 })
+        'chipset USB with a slot name' = Judge-Card (New-FakeCard 'M2_1' @{ Id = 'PCI\VEN_1022&DEV_43F7\1'; Base = 12; Sub = 3; Prog = 48 })
+        'FireWire with a sound box' = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 12; Sub = 0; Prog = 16; Below = @('1394\FOCUSRITE&SAFFIRE\1') })
+        'small graphics card'   = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 3; Service = 'nvlddmkm'; Below = @('DISPLAY\ACR0001\1') })
+        'the only network, no data yet' = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Net = @(1, 0) } @{} @{ Real = 0 })
+        'Wi-Fi that is connecting again' = Judge-Card (New-FakeCard 'M2_WIFI' @{ Sub = 128; Net = @(2, 900) })
+    }
+    $hot = New-FakeCard 'M2_WIFI' @{ Sub = 128; Net = @(2, 0) }; $hot.Shares[$hot.Devs[1].Id] = $true; $r['Wi-Fi that runs a hotspot'] = Judge-Card $hot
+    $soldered = New-FakeCard '' @{ Net = @(2, 0) }; $soldered.Board += 'part|Onboard LAN||' + $soldered.Devs[1].At; $r['LAN on the motherboard'] = Judge-Card $soldered
+    $spare = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Net = @(2, 0) }); $grab = Judge-Card (New-FakeCard 'PCIEX1_1' @{ Base = 4; Sub = 0; MaxGen = 2; MaxLanes = 4 })
+    $bad = @($r.Keys | Where-Object { $r[$_] -notmatch '^(used|fixed),stays,$' } | ForEach-Object { "$_ = $($r[$_])" }); if ($bad.Count -eq 0 -and $spare -eq 'unused,off,' -and $grab -eq 'unused,off,') { $true } else { ($bad -join '; ') + " | $spare | $grab" } }
+T executed cards 'slots that must not be touched are left alone: laptops, Thunderbolt and USB4, storage controllers, connection parts, slots that were off or broken before' {
+    $lan = @{ Net = @(2, 0) }
+    $r = @(
+        (Judge-Card (New-FakeCard 'PCIEX1_1' $null @{} @{ Laptop = $true })), (Judge-Card (New-FakeCard 'M.2' $lan @{} @{ Laptop = $true })),
+        (Judge-Card (New-FakeCard '' $null @{ Name = 'Intel(R) Thunderbolt(TM) PCI Express Root Port' })), (Judge-Card (New-FakeCard '' $lan @{ Name = 'USB4 Root Port' })),
+        (Judge-Card (New-FakeCard 'PCIEX1_1' $null @{ Problem = 22; Started = $false })), (Judge-Card (New-FakeCard 'PCIEX1_1' $null @{ Problem = 10; Started = $false })), (Judge-Card (New-FakeCard 'PCIEX1_1' $null @{ CanOff = $false }))
+    )
+    # a storage controller above the slot, and a connection part (a bridge) without a card behind it
+    $f = New-FakeCard 'M.2_1' $null; $f.Devs += [PSCustomObject]@{ Id = 'PCI\VEN_8086&DEV_467F\VMD'; Name = 'VMD'; Parent = ''; Type = 9; Base = 1; Sub = 4; Prog = 0; At = '0:14:0' }; $f.Devs[0].Parent = 'PCI\VEN_8086&DEV_467F\VMD'; $r += (Judge-Card $f)
+    $f = New-FakeCard 'PCIEX1_1' $null; $f.Devs += [PSCustomObject]@{ Id = 'PCI\VEN_1B21&DEV_1080\BR'; Name = 'PCI Bridge'; Parent = $f.Devs[0].Id; Type = 6; Base = 6; Sub = 4; Prog = 0; At = '9:0:0' }; $r += (Judge-Card $f)
+    $w = @(@(Get-CardUnits (New-FakeCard '' $lan @{ Name = 'USB4 Root Port' }))[0], @(Get-CardUnits (New-FakeCard 'PCIEX1_1' $null @{ Problem = 22; Started = $false }))[0])
+    $got = $r -join '|'; $ok = $got -eq 'empty,stays,|unused,stays,|fixed,stays,|unused,stays,|off,stays,|fixed,stays,|empty,stays,|empty,stays,|fixed,stays,'
+    if ($ok -and $w[0].Outside -and $w[1].State -eq 'off before' -and $w[1].Answer -match 'already switched off') { $true } else { $got } }
+T executed cards 'the connections of a USB4 chip are recognised by the switch they share with its controller, whatever they are called' {
+    $no = [datetime]::MinValue; $d = { param($id, $parent, $type, $base, $sub, $prog, $at) [PSCustomObject]@{ Id = $id; Name = 'PCI Express Port'; Parent = $parent; Service = 'pci'; Driver = ''; Serial = ''; Type = $type; Base = $base; Sub = $sub; Prog = $prog; MaxGen = 0; MaxLanes = 0; Problem = 0; Started = $true; CanOff = $true; First = $no; Arrived = $no; Below = @(); At = $at } }
+    $f = @{ Devs = @((& $d 'R' '' 8 6 4 0 '0:1:0'), (& $d 'UP' 'R' 9 6 4 0 '1:0:0'), (& $d 'D1' 'UP' 10 6 4 0 '2:0:0'), (& $d 'D2' 'UP' 10 6 4 0 '2:1:0'), (& $d 'PCI\VEN_1B21&DEV_2425\1' 'D1' 0 12 3 64 '3:0:0'), (& $d 'R2' '' 8 6 4 0 '0:2:0')); Board = @(); Nets = @{}; NetIds = @{}; Drives = @{}; Gone = @(); Laptop = $false; Shares = @{}; Real = 1 }
+    $u = @{}; foreach ($x in @(Get-CardUnits $f)) { $u[$x.Port] = $x }; $u.Count -eq 3 -and $u['D2'].Outside -and -not $u['D2'].CanOff -and $u['D1'].Outside -and $u['R2'].CanOff -and -not $u['R2'].Outside }
+T executed cards 'a card that was taken out days before the check is noticed; a moved card, an old one, a new graphics card and processor parts are not' {
+    $n = Get-Date; $x = { param($id, $class, $days) [PSCustomObject]@{ Id = $id; Name = 'n'; Class = $class; First = $n.AddDays(-90); Arrived = $n.AddDays(-20); Removed = $n.AddDays(-$days) } }
+    $f = New-FakeCard 'PCIEX1_1' @{ Id = 'PCI\VEN_10EC&DEV_8168\4&NEW' }
+    $f.Gone = @((& $x 'PCI\VEN_10EC&DEV_8168\4&OLD' 'Net' 1), (& $x 'PCI\VEN_10EC&DEV_8125\1' 'Net' 2), (& $x 'PCI\VEN_14E4&DEV_1677\1' 'Net' 40), (& $x 'PCI\VEN_10DE&DEV_2504\1' 'Display' 1), (& $x 'PCI\VEN_10DE&DEV_228E\1' 'MEDIA' 1), (& $x 'PCI\VEN_1022&DEV_1649\1' 'System' 1), (& $x 'PCI\VEN_8086&DEV_1533\1' 'Net' 3))
+    $g = @(Get-GoneCards $f); (@($g | ForEach-Object { $_.Id }) -join ' ') -eq 'PCI\VEN_10EC&DEV_8125\1 PCI\VEN_8086&DEV_1533\1' }
+
+# Made-up slots: the shipped functions talk to this class instead of Windows. Everything that happens is written to $global:P.Log in its order.
+$script:pciFake = @'
+class RecPci {
+    static [string] State([string]$id) { $s = $global:P.S[$id]; if ($s) { return $s }; return 'gone' }
+    static [string] Power([string]$id, [bool]$on, [int]$seconds) {
+        $w = $(if ($on) { 'on' } else { 'off' }); [void]$global:P.Log.Add("$w $id"); $a = $global:P.Say["$w $id"]; if ($a) { return $a }
+        $global:P.S[$id] = $w; if (-not $on) { $global:P.OffAt[$id] = $global:P.Looks; if ($global:P.Unplug[$id]) { $global:P.Out[$global:P.Unplug[$id]] = 1 } }; return 'OK'
+    }
+    static [bool] Kept([string]$id) { return [bool]$global:P.Kept[$id] }
+    static [bool] There($d) { if ($global:P.Out[$d[0]]) { return $false }; if (-not $d[1] -or $global:P.S[$d[1]] -ne 'off') { return $true }; return (($global:P.Looks - $global:P.OffAt[$d[1]]) -le $d[2]) }
+    static [string[]] Present() { $global:P.Looks++; $o = @(); foreach ($d in $global:P.Devs) { if ([RecPci]::There($d)) { $o += [string]$d[0] } }; return $o }
+    static [string[]] Nets() { $o = @(); foreach ($d in $global:P.Nets) { if ([RecPci]::There($d)) { $o += "$($d[0])|1|500" } }; return $o }
+}
+'@
+function Use-Slots([string[]]$More = @()) {
+    return [scriptblock]::Create($script:pciFake + "`n" + (@(foreach ($n in @('Set-CardSlot', 'Get-LinkedNets', 'Get-LostDevices', 'Wait-LostDevices', 'Test-SlotHarm', 'Get-SlotsOff', 'Disable-CardSlots', 'Restore-CardSlots') + $More) { @($top | Where-Object { $_.Name -eq $n })[0].Extent.Text }) -join "`n"))
+}
+# three slots that nothing uses, and a mouse and a network that have nothing to do with them. A row is: name, the slot it hangs on, how many looks later it drops.
+function New-SlotPc {
+    $global:P = @{ S = @{ A = 'on'; B = 'on'; C = 'on' }; Say = @{}; Log = (New-Object System.Collections.ArrayList); Looks = 0; OffAt = @{}; Unplug = @{}; Out = @{}; Kept = @{}; NoHelper = $false; Devs = @(@('USB\MOUSE', '', 0), @('PCI\CARD_B', 'B', 0)); Nets = @(, @('{N1}', '', 0)) }
+    $global:SlotsTried = @(); $global:SlotsOff = @(); $global:SlotTimes = New-Object System.Collections.ArrayList; $global:SlotOwn = @{}; $global:SlotHelper = $null; $global:SlotHang = $false; $global:SlotLaptop = $false; $global:GuardCtl = $null; $global:AllowSystemChanges = $true; $global:Blocked = New-Object System.Collections.ArrayList
+    return @(foreach ($n in 'A', 'B', 'C') { [PSCustomObject]@{ Port = $n; At = "0:1:$n"; Slot = "SLOT_$n"; Filled = ''; Outside = $false; Cards = @(); Use = 'empty'; Bridge = 0; CanOff = $true; Below = $(if ($n -eq 'B') { @('PCI\CARD_B') } else { @() }); State = 'on'; Off = $null; On = $null; Answer = '' } })
+}
+$script:slotStubs = {
+    function Start-Sleep {}   # nothing in these tests needs real time
+    function Start-SlotHelper { [void]$global:P.Log.Add('helper'); $global:SlotHelper = [PSCustomObject]@{ Ready = (-not $global:P.NoHelper); Next = $null } }; function Test-BluetoothDevice($id) { $id -eq 'USB\HEADSET' }; function Send-SlotHelper($l) { [void]$global:P.Log.Add("tell $l") }; function Stop-SlotHelper([switch]$Done) { [void]$global:P.Log.Add($(if ($Done) { 'end helper' } else { 'helper has to help' })) }
+    function Save-Pending($n, $v, $t) { [void]$global:P.Log.Add("note $n " + (@($v) -join '+')) }; function Clear-Pending($n) { [void]$global:P.Log.Add("clear $n") }; function Update-CloseUndo { [void]$global:P.Log.Add('undo list ' + @($global:SlotsTried).Count) }
+}
+$script:noNets = @{ NetIds = @{} }
+function Get-SlotStates { return (@('A', 'B', 'C' | ForEach-Object { $global:P.S[$_] }) -join ' ') }
+
+T executed slots 'unused slots go off for the match and all come back at the end; what has to be undone is written down before the first switch' {
+    $u = New-SlotPc; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $off = Get-SlotStates; $n = @($global:SlotsOff).Count; $first = @($global:P.Log | Select-Object -First 5) -join ', '; $global:P.Log.Clear()
+    $r = Restore-CardSlots; $end = $global:P.Log -join ', '
+    if ($off -eq 'off off off' -and $n -eq 3 -and $first -eq 'note Slots A+B+C, undo list 3, helper, tell OFF A, off A' -and $r -and (Get-SlotStates) -eq 'on on on' -and $end -eq 'on A, on B, on C, end helper, clear Slots, undo list 0' -and $global:SlotsTried.Count -eq 0 -and ($global:TestCustody -join ' ') -match 'REVERTED :: 3 card slot' -and $u[0].Off -and $u[0].On -and $global:Collectors.Count -eq 0) { $true } else { "$off | $n | $first | $end" } }
+T executed slots 'in read-only mode nothing is switched' { $u = New-SlotPc; $global:AllowSystemChanges = $false; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; (Get-SlotStates) -eq 'on on on' -and $global:P.Log.Count -eq 0 -and (Restore-CardSlots) }
+T executed slots 'slots with a card in use, or that must stay on, are never sent to Windows' {
+    $u = New-SlotPc; $u[0].Use = 'used'; $u[1].CanOff = $false; $u[2].Use = 'kept'; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $global:P.Log.Count -eq 0 -and (Get-SlotStates) -eq 'on on on' }
+T executed slots 'a slot that Windows refuses is switched on again to be sure, and the others still go off' {
+    $u = New-SlotPc; $global:P.Say['off A'] = 'ERR|a program or driver is using it'; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $s = Get-SlotStates; $l = $global:P.Log -join ', '
+    $s -eq 'on off off' -and $l -match 'off A, on A, tell OFF B' -and $u[0].Answer -eq 'a program or driver is using it' -and ($global:TestCustody -join ' ') -match 'NOT switched off :: slot SLOT_A: a program' -and (Restore-CardSlots) -and (Get-SlotStates) -eq 'on on on' }
+T executed slots 'when Windows refuses every slot nothing is left to undo' {
+    $u = New-SlotPc; foreach ($n in 'A', 'B', 'C') { $global:P.Say["off $n"] = 'ERR|no administrator rights' }; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets
+    @($global:SlotsOff).Count -eq 0 -and @($global:SlotsTried).Count -eq 0 -and ($global:P.Log -join ', ') -match 'end helper, clear Slots, undo list 0$' }
+T executed slots 'a slot for which Windows gives no answer stops the switching; when it goes off later after all, it is switched on at the end' {
+    $u = New-SlotPc; $global:P.Say['off B'] = 'ERR|no answer from Windows within 15 seconds'; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $a = Get-SlotStates; $c = $u[2].Answer
+    $global:P.S.B = 'off'; $r = Restore-CardSlots; $a -eq 'off on on' -and $c -match '^not tried' -and $r -and (Get-SlotStates) -eq 'on on on' }
+T executed slots 'the only slot gave no answer: it stays on the list, and is switched on at the end' {
+    $u = @((New-SlotPc)[0]); $global:P.Say['off A'] = 'ERR|no answer from Windows within 15 seconds'; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $open = @($global:SlotsTried).Count; $cl = ($global:P.Log -join ',') -match 'clear'
+    $global:P.S.A = 'off'; $open -eq 1 -and -not $cl -and (Restore-CardSlots) -and $global:P.S.A -eq 'on' -and ($global:P.Log -join ',') -match 'clear Slots' }
+T executed slots 'when the mouse goes away together with a slot, that slot is switched on again at once and the mouse is back' {
+    $u = New-SlotPc; $global:P.Devs[0] = @('USB\MOUSE', 'B', 0); . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets
+    (Get-SlotStates) -eq 'off on off' -and $u[1].Answer -match 'something else stopped working with it.*USB\\MOUSE' -and @($global:SlotsOff).Count -eq 2 -and [RecPci]::There($global:P.Devs[0]) }
+T executed slots 'a device that the player unplugs at that moment does not keep the slot on, and it is looked for once more before the match' {
+    $u = New-SlotPc; $global:P.Unplug.B = 'USB\MOUSE'; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; (Get-SlotStates) -eq 'off off off' -and -not $u[1].Answer -and $global:SlotBefore.Devices -contains 'USB\MOUSE' }
+T executed slots 'without the helper program for emergencies nothing is switched, and staff can read why' {
+    $u = New-SlotPc; $global:P.NoHelper = $true; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $l = $global:P.Log -join ', '
+    if ((Get-SlotStates) -eq 'on on on' -and $l -notmatch 'off [ABC]' -and $l -match 'clear Slots, undo list 0$' -and $u[0].Answer -match 'helper program' -and @($global:SlotsTried).Count -eq 0 -and @($global:SlotsOff).Count -eq 0) { $true } else { $l } }
+T executed slots 'when Windows does not answer while the slots are switched on, no more slots are tried, the helper program goes on, and nobody waits twice' {
+    $u = New-SlotPc; . (Use-Slots 'Step-CardSlotsBack'); . $script:slotStubs; Disable-CardSlots $u $script:noNets; foreach ($n in 'A', 'B', 'C') { $global:P.Say["on $n"] = 'ERR|no answer from Windows within 15 seconds' }; $global:P.Log.Clear(); $script:said = ''; function Write-Host($t) { $script:said += " $t" }
+    Step-CardSlotsBack; $l = $global:P.Log -join ', '; $a = $script:said; $global:P.Log.Clear(); $script:said = ''; Step-CardSlotsBack; $again = $global:P.Log.Count; $global:SlotHang = $false
+    if ($l -match '^on A, helper has to help' -and $l -notmatch 'on [BC]' -and $a -match 'choose RESTART once' -and $again -eq 0 -and -not $script:said -and $global:Collectors['Card slots switched on again'].State -eq 'Failed') { $true } else { "$l | $a | $again" } }
+T executed slots 'the internet that drops a moment later brings every slot back' {
+    $u = New-SlotPc; $global:P.Nets = @(, @('{N1}', 'C', 1)); . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u $script:noNets
+    if ((Get-SlotStates) -eq 'on on on' -and @($global:SlotsOff).Count -eq 0 -and $u[0].Answer -match 'something else stopped working at the same time.*network connection \{N1\}' -and @($global:SlotsTried).Count -eq 0) { $true } else { (Get-SlotStates) + ' | ' + $u[0].Answer } }
+T executed slots 'the network card in a slot that is switched off may go away with its slot' {
+    $u = New-SlotPc; $global:P.Nets = @(@('{N1}', '', 0), @('{N2}', 'B', 0)); $u[1].Cards = @([PSCustomObject]@{ Name = 'LAN'; Dev = [PSCustomObject]@{ Id = 'PCI\CARD_B' } }); . (Use-Slots); . $script:slotStubs; Disable-CardSlots $u @{ NetIds = @{ 'PCI\CARD_B' = '{N2}' } }; (Get-SlotStates) -eq 'off off off' }
+T executed slots 'a slot that does not come back is told to staff and to the player, stays on the list, and a later attempt clears it' {
+    $u = New-SlotPc; . (Use-Slots 'Step-CardSlotsBack'); . $script:slotStubs; Disable-CardSlots $u $script:noNets; $global:P.Say['on B'] = 'ERR|Windows wants a restart first'; $global:P.Log.Clear(); $script:said = ''; function Write-Host($t) { $script:said += " $t" }
+    Step-CardSlotsBack; $a = $script:said; $s = Get-SlotStates; $l = $global:P.Log -join ', '; $c = $global:Collectors['Card slots switched on again'].State; $left = @($global:SlotsTried).Count; $o1 = Outcome
+    [void]$global:P.Say.Remove('on B'); $r = Restore-CardSlots
+    if ($a -match 'choose RESTART once.*not "Shut down"' -and $s -eq 'on off on' -and $l -match 'helper has to help, undo list 1$' -and $l -notmatch 'clear' -and $c -eq 'Failed' -and $left -eq 1 -and $o1 -eq 'INCOMPLETE' -and $r -and (Get-SlotStates) -eq 'on on on' -and $global:Collectors['Card slots switched on again'].State -eq 'Completed') { $true } else { "$a | $s | $l | $c | $left | $o1 | $r" } }
+T executed slots 'an error in the middle of the switching brings every slot back' {
+    $u = New-SlotPc; . (Use-Slots 'Step-CardSlots', 'Get-SlotName'); . $script:slotStubs; function Read-CardFacts { @{ Laptop = $false } }; function Get-CardUnits { $u }; function Get-GoneCards {}; function Read-Events {}; $script:looks = 0
+    function Get-LostDevices { $script:looks++; if ($script:looks -eq 2) { throw 'broken' } }; Step-CardSlots
+    (Get-SlotStates) -eq 'on on on' -and ($global:TestNotes -join ' ') -match 'Switching off the unused card slots failed: broken' -and $global:SlotText -match 'no slot was switched off' -and @($global:SlotsTried).Count -eq 0 }
+T executed slots 'the live watch hears that this script switches the slots on itself, and its last look is waited for' {
+    $u = New-SlotPc; . (Use-Slots); . $script:slotStubs; $global:GuardCtl = @{ Slots = @(); SlotBusy = $false }; Disable-CardSlots $u $script:noNets; $a = @($global:GuardCtl.Slots).Count
+    $global:GuardCtl.SlotBusy = $true; $script:naps = 0; function Start-Sleep { $script:naps++; if ($script:naps -eq 4) { [void]$global:P.Log.Add('look ended'); $global:GuardCtl.SlotBusy = $false } }; $global:P.Log.Clear()
+    $r = Restore-CardSlots; $global:GuardCtl = $null; $a -eq 3 -and $r -and $global:P.Log[0] -eq 'look ended' -and $global:P.Log[1] -eq 'on A' }
+# minutes later, right before the match: what is written on the screen, the slots, and what the live watch has to look after
+$script:late = {
+    $global:SlotUnits = New-SlotPc; . (Use-Slots); . $script:slotStubs; $global:GuardCtl = @{ Slots = @(); SlotBusy = $false }; $global:SlotLaptop = $false; $global:SlotUnits[1].Use = 'unused'
+    $global:SlotUnits[1].Cards = @([PSCustomObject]@{ Name = 'Wi-Fi card'; Why = 'no network is connected to it'; Dev = [PSCustomObject]@{ Id = 'PCI\CARD_B'; Base = 2; Sub = 128 } })
+    $global:P.Devs += , @('USB\HEADSET', 'B', 9); $global:P.Devs += , @('USB\STICK', '', 0); Disable-CardSlots $global:SlotUnits $script:noNets; $before = Get-SlotStates; $global:P.Looks += 50; $global:P.Log.Clear()
+}
+T executed slots 'right before the match: nothing else is missing, so nothing is touched' {
+    $global:SlotUnits = New-SlotPc; . (Use-Slots); . $script:slotStubs; Disable-CardSlots $global:SlotUnits $script:noNets; $global:P.Log.Clear(); Test-SlotsBeforeMatch; $global:P.Log.Count -eq 0 -and (Get-SlotStates) -eq 'off off off' -and @($global:SlotsOff).Count -eq 3 }
+T executed slots 'right before the match: a Bluetooth headset that died with the Wi-Fi card minutes later comes back, the slots stay on, and staff can read why' {
+    . $script:late; Test-SlotsBeforeMatch; $s = Get-SlotStates; $w = @($global:GuardCtl.Slots).Count; $global:GuardCtl = $null; $f = @($global:Findings)
+    if ($before -eq 'off off off' -and $s -eq 'on on on' -and $w -eq 0 -and @($global:SlotsOff).Count -eq 0 -and [RecPci]::There(@('USB\HEADSET', 'B', 9)) -and $f.Count -eq 1 -and $f[0].Title -eq $global:SlotTitles['shared'] -and (Get-FindingInfo $f[0]).Pri -eq 3 -and $f[0].Detail -match 'Wi-Fi card in slot SLOT_B: something else had stopped working by the start of the match.*USB\\HEADSET' -and $global:SlotText -match 'no slot was switched off') { $true } else { "$before | $s | $w | $($f.Count) | $($f[0].Detail) | $($global:SlotText)" } }
+T executed slots 'right before the match: a USB stick that the player took out does not come back, so the slots go off again and are watched again' {
+    . $script:late; $global:P.Devs[2] = @('USB\HEADSET', '', 0); $global:P.Out['USB\STICK'] = 1; Test-SlotsBeforeMatch; $s = Get-SlotStates; $w = @($global:GuardCtl.Slots).Count; $global:GuardCtl = $null
+    if ($s -eq 'off off off' -and $w -eq 3 -and @($global:SlotsOff).Count -eq 3 -and $global:Findings.Count -eq 0 -and ($global:P.Log -join ' ') -match 'on A on B on C off A off B off C' -and (Restore-CardSlots) -and (Get-SlotStates) -eq 'on on on') { $true } else { "$s | $w | $($global:Findings.Count) | $($global:P.Log -join ' ')" } }
+T executed slots 'a headset that died with the slot counts also when the player took a USB stick out at the same time' {
+    . $script:late; $global:P.Out['USB\STICK'] = 1; Test-SlotsBeforeMatch; $global:GuardCtl = $null; (Get-SlotStates) -eq 'on on on' -and @($global:SlotsOff).Count -eq 0 }
+T executed slots 'right before the match: slots that went on after a cancelled shutdown go off again, and are watched again' {
+    $global:SlotUnits = New-SlotPc; . (Use-Slots); . $script:slotStubs; $global:GuardCtl = @{ Slots = @(); SlotBusy = $false }; Disable-CardSlots $global:SlotUnits $script:noNets; $global:P.S.A = 'on'; $global:P.S.C = 'on'; $global:GuardCtl.Slots = @(); $global:P.Log.Clear(); Test-SlotsBeforeMatch
+    $w = @($global:GuardCtl.Slots).Count; $global:GuardCtl = $null; if ((Get-SlotStates) -eq 'off off off' -and $w -eq 3 -and ($global:P.Log -join ' ') -eq 'off A off C' -and $global:Findings.Count -eq 0 -and @($global:SlotsOff).Count -eq 3) { $true } else { "$(Get-SlotStates) | $w | $($global:P.Log -join ' ')" } }
+T executed slots 'a shutdown that is stopped before the match is written down once, and the next answer of the helper is waited for, so that a second one is not held against the player' {
+    $o = @(); foreach ($read in $false, $true) {
+        $global:SlotUnits = New-SlotPc; . (Use-Slots); . $script:slotStubs; $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:GuardCtl = @{ Slots = @(); SlotBusy = $false; SlotSays = $null }; Disable-CardSlots $global:SlotUnits $script:noNets
+        $out = New-Object PSObject; $out | Add-Member ScriptMethod ReadLineAsync { 'the next answer' }; $next = [PSCustomObject]@{ IsCompleted = $true; Result = 'ENDING' }
+        $global:SlotHelper = [PSCustomObject]@{ Ended = $null; Ready = $true; Id = 1; Next = $next; Proc = [PSCustomObject]@{ StandardOutput = $out } }; $global:GuardCtl.SlotSays = $(if ($read) { $null } else { $next }); $global:P.S.A = 'on'; Test-SlotsBeforeMatch
+        $o += '{0} {1} {2} {3}' -f (Get-SlotStates), @($global:Findings | Where-Object { $_.Title -eq $global:SlotTitles['ending'] }).Count, $global:SlotHelper.Next, $global:GuardCtl.SlotSays
+        # nothing was said, so nothing is waited for anew
+        $global:SlotHelper.Next = [PSCustomObject]@{ IsCompleted = $false; Result = $null }; $global:P.S.A = 'on'; Test-SlotsBeforeMatch; $o += [string]$global:SlotHelper.Next.IsCompleted; $global:GuardCtl = $null; $global:SlotHelper = $null
+    }
+    $q = $o -join ' | '; if ($q -eq 'off off off 1 the next answer the next answer | False | off off off 0 the next answer the next answer | False') { $true } else { $q } }
+T executed slots 'in read-only mode an unused card that stays on is not held against the player; a refusal by Windows is a lead' {
+    $global:SlotUnits = New-SlotPc; $u = $global:SlotUnits[1]; $u.Use = 'unused'; $u.Cards = @([PSCustomObject]@{ Name = 'LAN'; Why = 'x'; Dev = [PSCustomObject]@{ Id = 'PCI\CARD_B'; Base = 2; Sub = 0 } }); $global:AllowSystemChanges = $false; Add-LeftCards; $n = $global:Findings.Count
+    $global:AllowSystemChanges = $true; $u.Answer = 'a program or driver is using it'; Add-LeftCards; $n -eq 0 -and $global:Findings.Count -eq 1 -and $global:Findings[0].Title -eq $global:SlotTitles['left'] -and (Get-FindingInfo $global:Findings[0]).Pri -eq 2 }
+T executed slots 'devices that come and go with a slot of this script are not the player''s doing; others, and later ones, are' {
+    $n = Get-Date; $global:SlotOwn = @{ 'PCI\X' = $true }; $global:SlotTimes = New-Object System.Collections.ArrayList; [void]$global:SlotTimes.Add(@($n.AddMinutes(-10), $n.AddMinutes(-10).AddSeconds(3)))
+    (Test-OwnSlotChange 'PCI\X' $n.AddMinutes(-10).AddSeconds(5)) -and -not (Test-OwnSlotChange 'PCI\X' $n.AddMinutes(-5)) -and -not (Test-OwnSlotChange 'USB\Y' $n.AddMinutes(-10)) -and -not (Test-OwnSlotChange 'PCI\X' $null) }
+
+T executed cardstep 'the whole step: signs, an unused card, a slot that was off before and a card that is gone are written down, and the player keeps the card for the recording' {
+    $global:FakeUnits = New-SlotPc; . (Use-Slots 'Step-CardSlots', 'Get-SlotName', 'Get-SlotRows'); . $script:slotStubs; $dev = { param($b, $s) [PSCustomObject]@{ Id = 'PCI\VEN_1&DEV_2\3'; Base = $b; Sub = $s; Started = $true; Gen = 2; Lanes = 1; MaxGen = 2; MaxLanes = 1; Serial = ''; Errors = 1; Service = 'x'; Problem = 0; First = $null; Arrived = $null } }
+    $global:FakeUnits[0].Use = 'unused'; $global:FakeUnits[0].Cards = @([PSCustomObject]@{ Name = 'Capture Card'; Use = 'unused'; Why = 'no sound or video part is connected to it'; Soldered = $false; Dev = (& $dev 4 0); Signs = @() })
+    $global:FakeUnits[1].Use = 'unused'; $global:FakeUnits[1].Cards = @([PSCustomObject]@{ Name = 'Ethernet'; Use = 'unused'; Why = 'no network is connected to it'; Soldered = $false; Dev = (& $dev 2 0); Signs = @([PSCustomObject]@{ Kind = 'chip'; Text = 'its number' }) })
+    $global:FakeUnits[2].Use = 'off'; $global:FakeUnits[2].CanOff = $false; $global:FakeUnits[2].State = 'off before'; $global:FakeUnits[2].Answer = 'it was already switched off in Windows'
+    function Read-CardFacts { @{ Laptop = $false; NetIds = @{} } }; function Get-CardUnits { $global:FakeUnits }; function Read-Events {}; function Get-GoneCards { [PSCustomObject]@{ Name = 'Old card'; Id = 'PCI\G'; Last = (Get-Date).AddDays(-2); First = (Get-Date).AddDays(-9) } }
+    $global:Answers.Enqueue('keep'); Step-CardSlots; $t = @($global:Findings | ForEach-Object { '{0}/{1}' -f (Get-FindingInfo $_).Cat, (Get-Classification $_ (Get-FindingInfo $_)) }); $rows = @(Get-SlotRows); $x = $global:SlotText
+    $ok = (Get-SlotStates) -eq 'on off on' -and $global:Answers.Count -eq 0 -and $global:Findings.Count -eq 5 -and @($t | Where-Object { $_ -eq 'Hardware (DMA)/Investigative lead' }).Count -ge 3 -and $x -match 'switched off from .*SLOT_B \(Ethernet\)' -and $x -match 'left on: slot SLOT_A \(the player said' -and $rows.Count -eq 3 -and $rows[1].SwitchedOff -and $rows[2].Card -match 'already switched off' -and $rows[0].NotSwitched -match 'the player said'
+    if ($ok) { $true } else { "$(Get-SlotStates) | $($global:Findings.Count) | $($t -join ', ') | $x | $($rows.Count)" } }
+T executed cardstep 'Wi-Fi that is gone for a few seconds is waited for; without any network the player is asked first, and the network card stays on' {
+    $card = @{ Base = 2; Sub = 128; Net = @(2, 0) }; $a = Judge-Card (New-FakeCard 'M2_WIFI' $card); $b = Judge-Card (New-FakeCard 'M2_WIFI' $card @{} @{ Offline = $true }); $why = @(Get-CardUnits (New-FakeCard 'M2_WIFI' $card @{} @{ Offline = $true }))[0].Answer
+    $script:naps = 0; $script:reads = 0; $script:net = @('', '', '{N1}'); function Start-Sleep { $script:naps++ }; function Get-LinkedNets { $n = $script:net[0]; if ($script:net.Count -gt 1) { $script:net = @($script:net | Select-Object -Skip 1) }; if ($n) { $n } }
+    function Read-CardFacts { $script:reads++; @{ Laptop = $false; Offline = ($script:net[0] -eq '') } }; function Get-CardUnits {}; function Get-GoneCards {}; function Read-Events {}; function Disable-CardSlots {}; $ok0 = $global:PciOk; $global:PciOk = $true; $global:AllowSystemChanges = $true
+    try { Step-CardSlots; $r1 = "$($script:naps),$($script:reads)"; $script:naps = 0; $script:reads = 0; $script:net = @(''); $global:Answers.Enqueue(''); Step-CardSlots; $r2 = "$($script:naps),$($script:reads)" } finally { $global:PciOk = $ok0 }
+    if ($a -like 'unused,off*' -and $b -like 'unused,stays*' -and $why -match 'no network when the cards were checked' -and $r1 -eq '2,1' -and $r2 -eq '11,2' -and $global:Answers.Count -eq 0) { $true } else { "$a | $b | $why | $r1 | $r2" } }
+T executed cardstep 'STOP at a question of this step ends the run and is not taken for a card that could not be read' {
+    function Read-CardFacts { @{ Laptop = $false; Offline = $true } }; function Get-CardUnits {}; function Get-GoneCards {}; function Read-Events {}; function Disable-CardSlots { throw 'must not run' }; $global:AllowSystemChanges = $true; $global:SlotUnits = @()
+    $global:Answers.Enqueue('stop'); $a = ''; try { Step-CardSlots } catch { $a = $_.Exception.Message }
+    function Read-CardFacts { @{ Laptop = $false } }; function Get-CardUnits { [PSCustomObject]@{ Port = 'A'; Slot = 'S'; At = '0:1:1'; Outside = $false; Use = 'unused'; CanOff = $true; State = 'on'; Off = $null; Answer = ''; Cards = @([PSCustomObject]@{ Name = 'Capture Card'; Why = 'x'; Signs = @(); Dev = [PSCustomObject]@{ Id = 'PCI\V'; Base = 4; Sub = 0; Started = $true } }) } }
+    $global:Answers.Enqueue('STOP'); $b = ''; try { Step-CardSlots } catch { $b = $_.Exception.Message }
+    $a -eq $global:StoppedByPlayer -and $b -eq $global:StoppedByPlayer -and $global:Collectors.Count -eq 0 }
+T executed cardstep 'cards that cannot be read are a missing check, never a pass, and nothing is switched' {
+    $global:SlotsTried = @(); function Read-CardFacts { throw 'Windows listed no cards at all' }; function Disable-CardSlots { throw 'must not run' }; Step-CardSlots; (Outcome) -eq 'INCOMPLETE' -and $global:SlotText -match 'could not be checked' }
+T executed cardstep 'a crash report with the number of a DMA violation is a background note; other crashes are not' {
+    $global:SlotUnits = @(); function Read-CardFacts { @{ Laptop = $false } }; function Get-CardUnits {}; function Get-GoneCards {}; function Disable-CardSlots {}
+    function Read-Events { foreach ($c in '0x000000e6 (0x0000000000000026, 0x1, 0x2, 0x3)', '0x000000d1 (0x0000000000000026, 0x1, 0x2, 0x3)') { [PSCustomObject]@{ TimeCreated = (Get-Date).AddDays(-1); Properties = @([PSCustomObject]@{ Value = $c }) } } }
+    Step-CardSlots; $global:Findings.Count -eq 1 -and $global:Findings[0].Title -match 'DMA violation' -and (Get-FindingInfo $global:Findings[0]).Pri -eq 3 }
+T executed cardwatch 'a slot that somebody switches on during the match is a strong concern' {
+    function Get-ProcessAuditEvents {}; $global:SlotUnits = @([PSCustomObject]@{ Port = 'A'; Slot = 'PCIEX1_1'; At = '0:1:1' }); $global:MatchStart = (Get-Date).AddMinutes(-9); $global:MatchEnd = Get-Date; $global:SnapStart = @{ ProcList = @() }; $global:RuleChecked = @{}
+    $global:GuardLog = @([PSCustomObject]@{ Kind = 'SLOT'; Time = (Get-Date).AddMinutes(-3); PID = 0; PPID = 0; Name = 'A'; Path = 'A'; Detail = 'this script switched it off again at once'; Sig = ''; Signer = ''; Sha256 = '' })
+    Convert-GuardLog; $f = @($global:Findings | Where-Object { $_.Title -match 'card slot' }); $f.Count -eq 1 -and $f[0].Detail -match '^slot PCIEX1_1; this script switched it off again' -and (Get-FindingInfo $f[0]).Cat -eq 'DMA card' -and (Get-Classification $f[0] (Get-FindingInfo $f[0])) -eq 'Strong concern' }
+T executed cardwatch 'the live watch switches a slot off again when somebody switches it on; when Windows shuts down it stops, and staff can read that' {
+    . ([scriptblock]::Create($script:pciFake)); class RecClose { static [bool]$Closing = $false }; function Start-Sleep {}; $script:rec = @(); function Rec($kind, $name, $procId, $ppid, $path, $detail) { $script:rec += "$kind $path $detail" }
+    $g = @($top | Where-Object { $_.Name -eq 'Start-SessionGuard' })[0]; $block = $g.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith('if (@($ctl.Slots).Count -gt 0 -and') }, $true); if (-not $block) { return 'the part was not found' }
+    $watch = [scriptblock]::Create($block.Extent.Text); $r = @()
+    foreach ($says in $null, 'ENDING', '') {
+        [void](New-SlotPc); $global:P.S.A = 'on'; $global:P.S.B = 'off'; $global:P.S.C = 'on'; $script:rec = @(); $lastSlot = [datetime]::MinValue; $now = Get-Date; $slotOn = @{}
+        $ctl = @{ Slots = @('A', 'B', 'C'); SlotBusy = $false; SlotSays = $(if ($null -eq $says) { $null } else { [PSCustomObject]@{ IsCompleted = $true; Result = $says } }) }; . $watch; $r += '{0} / {1} / {2}' -f (Get-SlotStates), (@($script:rec | ForEach-Object { $_.Split(' ')[0] }) -join '+'), @($ctl.Slots).Count
+    }
+    $got = $r -join ' | '; if ($got -eq 'off off off / SLOT+SLOT / 3 | on off on / SLOTEND / 0 | off off off / SLOT+SLOT / 3') { $true } else { $got } }
+T executed cardwatch 'a shutdown that was asked for during the check is a lead with its time' {
+    function Get-ProcessAuditEvents {}; $global:SlotUnits = @(); $global:SlotText = 'x'; $global:MatchStart = (Get-Date).AddMinutes(-9); $global:MatchEnd = Get-Date; $global:SnapStart = @{ ProcList = @() }; $global:RuleChecked = @{}; $t = (Get-Date).AddMinutes(-3)
+    $global:GuardLog = @([PSCustomObject]@{ Kind = 'SLOTEND'; Time = $t; PID = 0; PPID = 0; Name = ''; Path = ''; Detail = ''; Sig = ''; Signer = ''; Sha256 = '' })
+    Convert-GuardLog; $f = @($global:Findings | Where-Object { $_.Title -match 'shut down' }); $f.Count -eq 1 -and $f[0].Detail -eq ('at ' + $t.ToString('HH:mm:ss')) -and (Get-FindingInfo $f[0]).Pri -eq 2 -and $global:SlotText -match 'asked to shut down at' }
+if ($env:OS -eq 'Windows_NT') {
+    T executed slotundo 'a slot that the player switched off for good after a crash of the check stays off' {
+        $global:P = @{ S = @{ 'PCI\VEN_1022&DEV_1483\1' = 'off'; 'PCI\VEN_1022&DEV_1483\2' = 'off' }; Say = @{}; Log = (New-Object System.Collections.ArrayList); Looks = 0; OffAt = @{}; Unplug = @{}; Out = @{}; Kept = @{ 'PCI\VEN_1022&DEV_1483\2' = $true }; Devs = @(); Nets = @() }
+        . ([scriptblock]::Create($script:pendingFns)); . (Use-Slots 'Restore-LeftoverChanges'); $global:PciOk = $true; $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true; $global:SlotsTried = @()
+        try {
+            Save-Pending 'Slots' ([string[]]@('PCI\VEN_1022&DEV_1483\1', 'PCI\VEN_1022&DEV_1483\2')) 'MultiString'; Microsoft.PowerShell.Management\New-ItemProperty -LiteralPath $global:PendingKey -Name Owner -Value '999999|1' -PropertyType String -Force | Out-Null
+            Restore-LeftoverChanges; ($global:P.Log -join ',') -eq 'on PCI\VEN_1022&DEV_1483\1' -and -not (Test-Path -LiteralPath $global:PendingKey)
+        } finally { if (Test-Path -LiteralPath $global:PendingKey) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $global:PendingKey -Recurse -Force } } }
+    T executed slotundo 'slots that a crashed run left off are switched on at the next start; other names on the list are ignored' {
+        $global:P = @{ S = @{ 'PCI\VEN_1022&DEV_1483\1' = 'off'; 'PCI\VEN_1022&DEV_1483\2' = 'on'; 'USB\VID_1' = 'off' }; Say = @{}; Log = (New-Object System.Collections.ArrayList); Looks = 0; OffAt = @{}; Unplug = @{}; Out = @{}; Kept = @{}; Devs = @(); Nets = @() }
+        . ([scriptblock]::Create($script:pendingFns)); . (Use-Slots 'Restore-LeftoverChanges'); $global:PciOk = $true; $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true; $global:SlotsTried = @()
+        try {
+            $put = { Save-Pending 'Slots' ([string[]]@('PCI\VEN_1022&DEV_1483\1', 'PCI\VEN_1022&DEV_1483\2', 'USB\VID_1', '" & calc & "')) 'MultiString'; Microsoft.PowerShell.Management\New-ItemProperty -LiteralPath $global:PendingKey -Name Owner -Value '999999|1' -PropertyType String -Force | Out-Null }
+            . $put; Restore-LeftoverChanges; $a = $global:P.Log -join ','; $gone = -not (Test-Path -LiteralPath $global:PendingKey)
+            $global:P.S['PCI\VEN_1022&DEV_1483\1'] = 'off'; $global:P.Say['on PCI\VEN_1022&DEV_1483\1'] = 'ERR|x'; . $put; $script:said = ''; function Write-Host($t) { $script:said += " $t" }; Restore-LeftoverChanges; $kept = (Read-Pending).ContainsKey('Slots')
+            $a -eq 'on PCI\VEN_1022&DEV_1483\1' -and $gone -and $kept -and $script:said -match 'choose Restart once in the start menu'
+        } finally { if (Test-Path -LiteralPath $global:PendingKey) { Microsoft.PowerShell.Management\Remove-Item -LiteralPath $global:PendingKey -Recurse -Force } } }
+}
+T executed slotundo 'the clean-up of a closed window switches every slot on again, also with & in its name' {
+    class RecClose {
+        static [string[]]$Cmds
+        static [void] SetCommands([string[]]$list) { [RecClose]::Cmds = $list }
+        static [void] SetValue([bool]$user, [string]$key, [string]$name, [byte[]]$bytes) { }
+        static [void] SetPendingKey([string]$key) { }
+        static [string] Start() { return 'OK' }
+    }
+    . ([scriptblock]::Create($script:pendingFns)); $global:CloseNativeOk = $true; $global:CloseWatchOn = $false; $global:PendingKey = 'HKLM:\p'; $global:AuditTouchedByUs = $false; $global:EtwStarted = $false; $global:ProxyChangedByUs = $false
+    $global:SlotsTried = @([PSCustomObject]@{ Port = 'PCI\VEN_1&DEV_2\3' }, [PSCustomObject]@{ Port = 'PCI\VEN_1&DEV_2\4' }); Update-CloseUndo; $c = [RecClose]::Cmds -join ' ; '; $on = $global:CloseWatchOn; $global:SlotsTried = @(); Update-CloseUndo; $global:CloseNativeOk = $false
+    $on -and $c -match 'cmd\.exe ; /d /s /c ""[^"]+pnputil\.exe" /enable-device "PCI\\VEN_1&DEV_2\\3" & "[^"]+pnputil\.exe" /enable-device "PCI\\VEN_1&DEV_2\\4""$' -and @([RecClose]::Cmds).Count -eq 0 }
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    # the real helper program, with a stand-in for the part that talks to Windows: a slot is a file here
+    $script:slotFile = @'
+using System; using System.Collections.Generic; using System.Threading;
+public static class RecPci {
+    static string F(string id) { return System.IO.Path.Combine(@"@@DIR@@", id + ".txt"); }
+    public static string State(string id) { try { return System.IO.File.ReadAllText(F(id)); } catch (Exception) { return "gone"; } }
+    public static string Power(string id, bool on, int seconds) { System.IO.File.WriteAllText(F(id), on ? "on" : "off"); return "OK"; }
+}
+'@
+    Import-Assignment '$global:SlotHelperSource'
+    T executed slothelper 'the small helper switches the slots on when the check is gone, and leaves them alone when the check has done it' {
+        $dir = Join-Path $sandbox 'slotfiles'; [void][IO.Directory]::CreateDirectory($dir); $keep = $global:PciSource; $global:PciSource = $script:slotFile.Replace('@@DIR@@', $dir); $global:PendingKey = 'HKLM:\SOFTWARE\RecRulesTest_none'; $set = { foreach ($n in 'a', 'b', 'c') { [IO.File]::WriteAllText((Join-Path $dir "$n.txt"), 'off') } }; $see = { (@('a', 'b', 'c' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $dir "$_.txt")) }) -join ' ') }
+        try {
+            . $set; Start-SlotHelper; $h = $global:SlotHelper; $ready = $h.Ready; $mine = (Test-OwnHelper $h.Id (Get-Date)) -and -not (Test-OwnHelper $h.Id (Get-Date).AddHours(-1)); Send-SlotHelper 'OFF a'; Send-SlotHelper 'OFF b'; $h.Proc.StandardInput.Close(); $e1 = $h.Proc.WaitForExit(15000); $gone = . $see
+            . $set; Start-SlotHelper; $h2 = $global:SlotHelper; Send-SlotHelper 'OFF a'; Stop-SlotHelper -Done; $e2 = $h2.Proc.HasExited; $done = . $see
+            Start-SlotHelper; $h3 = $global:SlotHelper; Send-SlotHelper 'OFF a'; Stop-SlotHelper; $e3 = $h3.Proc.HasExited; $asked = . $see
+        } finally { foreach ($x in $h, $h2, $h3) { try { if ($x -and -not $x.Proc.HasExited) { $x.Proc.Kill() } } catch {} }; $global:PciSource = $keep; $global:SlotHelper = $null }
+        if ($ready -and $mine -and $e1 -and $e2 -and $e3 -and $gone -eq 'on on off' -and $done -eq 'off off off' -and $asked -eq 'on off off') { $true } else { "$ready $mine $e1 $e2 $e3 | $gone | $done | $asked | $($global:TestNotes -join ' ')" } }
+    T executed slothelper 'when Windows asks to shut down, the helper says so and switches the slots on; when the shutdown is stopped and the check ends later, every slot is on' {
+        $dir = Join-Path $sandbox 'slotfiles2'; [void][IO.Directory]::CreateDirectory($dir); $keep = $global:PciSource; $global:PciSource = $script:slotFile.Replace('@@DIR@@', $dir); $global:PendingKey = 'HKLM:\SOFTWARE\RecRulesTest_none'; $f = Join-Path $dir 'a.txt'; [IO.File]::WriteAllText($f, 'off')
+        # the question of Windows, sent to the helper's own window and to nothing else
+        $ask = Join-Path $sandbox 'ask.ps1'; [IO.File]::WriteAllText($ask, @'
+param([int]$Id)
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class RecTestAsk {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
+    public static int Ask(int pid) { int n = 0; EnumWindows(delegate(IntPtr h, IntPtr l) { uint p; GetWindowThreadProcessId(h, out p); if (p == (uint)pid) { StringBuilder s = new StringBuilder(200); GetClassNameW(h, s, 200); IntPtr r; if (s.ToString().Contains("BroadcastEventWindow")) { SendMessageTimeoutW(h, 0x11, IntPtr.Zero, IntPtr.Zero, 2, 8000, out r); n++; } } return true; }, IntPtr.Zero); return n; }
+}
+"@
+[RecTestAsk]::Ask($Id)
+'@)
+        try {
+            Start-SlotHelper; $h = $global:SlotHelper; $ready = $h.Ready; Send-SlotHelper 'OFF a'; Start-Sleep -Milliseconds 300; $n = [int]@(& $realPs -NoProfile -ExecutionPolicy Bypass -File $ask -Id $h.Id)[-1]; $said = $h.Next.Wait(5000) -and $h.Next.Result -eq 'ENDING'; $a = [IO.File]::ReadAllText($f)
+            [IO.File]::WriteAllText($f, 'off'); $h.Proc.StandardInput.Close(); $e = $h.Proc.WaitForExit(15000); $b = [IO.File]::ReadAllText($f)
+        } finally { try { if ($h -and -not $h.Proc.HasExited) { $h.Proc.Kill() } } catch {}; $global:PciSource = $keep; $global:SlotHelper = $null }
+        if ($ready -and $n -eq 1 -and $said -and $a -eq 'on' -and $e -and $b -eq 'on') { $true } else { "$ready $n $said $a $e $b $($global:TestNotes -join ' ')" } }
+    T executed slothelper 'the helper also starts for a Windows user whose name is written in another alphabet' {
+        $dir = Join-Path $sandbox 'slotfiles3'; [void][IO.Directory]::CreateDirectory($dir); $keep = $global:PciSource; $global:PciSource = $script:slotFile.Replace('@@DIR@@', $dir); $global:PendingKey = 'HKLM:\SOFTWARE\RecRulesTest_none'; $t = Join-Path $sandbox (-join [char[]](0x393, 0x3B9, 0x3C9, 0x3C1, 0x3B3)); [void][IO.Directory]::CreateDirectory($t); $old = $env:TEMP, $env:TMP
+        try { $env:TEMP = $t; $env:TMP = $t; Start-SlotHelper; $h = $global:SlotHelper; $ready = $h.Ready; $same = ($env:TEMP -eq $t); Stop-SlotHelper -Done } finally { $env:TEMP = $old[0]; $env:TMP = $old[1]; try { if ($h -and -not $h.Proc.HasExited) { $h.Proc.Kill() } } catch {}; $global:PciSource = $keep; $global:SlotHelper = $null }
+        if ($ready -and $same) { $true } else { "$ready $same $($global:TestNotes -join ' ')" } }
+}
+T executed slots 'the list of devices near the match says which card this script itself switched off and on, and says nothing about the others' {
+    $own = $global:SlotOwn; $tm = $global:SlotTimes; $rd0 = $global:ReportData; $w = Join-Path $sandbox 'hwhist'; [void][IO.Directory]::CreateDirectory($w); $ms0 = $global:MatchStart; $me0 = $global:MatchEnd; $s = Get-Date '2026-12-25 20:00:00'
+    try {
+        $global:MatchStart = $s; $global:MatchEnd = $s.AddMinutes(15); $global:SlotOwn = @{ 'PCI\VEN_1&DEV_1\A' = $true; 'PCI\VEN_2&DEV_2\B' = $true }; $global:SlotTimes = New-Object System.Collections.ArrayList; [void]$global:SlotTimes.Add(@($s.AddMinutes(-3), $s.AddMinutes(-3).AddSeconds(6))); [void]$global:SlotTimes.Add(@($s.AddMinutes(17), $s.AddMinutes(17).AddSeconds(2)))
+        $mk = { param($id, $arr, $rem) [PSCustomObject]@{ InstanceId = $id; Name = 'card'; Present = $true; FirstInstall = $s.AddDays(-300); InstallDate = $s.AddDays(-300); LastArrival = $arr; LastRemoval = $rem; DriverProvider = 'x'; PropsRead = $true } }
+        # A: switched by this script; B: hangs on one of its slots, but came back at another time; C: not on one of its slots
+        $a = & $mk 'PCI\VEN_1&DEV_1\A' $s.AddMinutes(17).AddSeconds(3) $s.AddMinutes(-3).AddSeconds(1); $b = & $mk 'PCI\VEN_2&DEV_2\B' $s.AddMinutes(5) $s.AddMinutes(4); $c = & $mk 'PCI\VEN_3&DEV_3\C' $s.AddMinutes(17).AddSeconds(3) $s.AddMinutes(-3).AddSeconds(1)
+        $n = @(foreach ($x in $a, $b, $c) { Get-OwnSlotNote $x.InstanceId $x.LastArrival $x.LastRemoval })
+        $line = [regex]::Match($source, '(?m)^    foreach \(\$d in \$near\) \{[^\r\n]+').Value; $near = @($a, $b, $c); $sb = New-Object System.Text.StringBuilder; $ms = $s; $me = $s.AddMinutes(15); . ([scriptblock]::Create($line)); $txt = $sb.ToString()
+    } finally { $global:SlotOwn = $own; $global:SlotTimes = $tm; $global:ReportData = $rd0; $global:MatchStart = $ms0; $global:MatchEnd = $me0 }
+    if ($n[0] -match 'this script switched' -and -not $n[1] -and -not $n[2] -and [regex]::Matches($txt, 'this script switched').Count -eq 1 -and $txt -match 'VEN_1&DEV_1\\A\]  present now: True   \(this script') { $true } else { ($n -join ' / ') + ' :: ' + $txt } }
+T static slots 'the last look at the slots comes right before the picture of the PC at the start of the match, in tiers 2 and 3 only' {
+    $source -match 'if \(\$tier -in @\(''2'',''3''\)\) \{ try \{ Test-SlotsBeforeMatch \} catch [^\r\n]+\r?\n    \$global:SnapStart = Get-Snapshot ''START''' }
+T static slots 'slots are switched on before anything else at the end, also when the run stops early, and never with the flag that would keep them off after a restart' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $f = $m.IndexOf("`nfinally {"); $n = @([regex]::Matches($m, 'Step-CardSlotsBack')).Count; $c = @([regex]::Matches($source, 'CM_Disable_DevNode\(d, (\d+)\)') | ForEach-Object { $_.Groups[1].Value })
+    $f -gt 0 -and $n -ge 1 -and $m.IndexOf('Step-CardSlotsBack', $f) -gt $f -and $c.Count -eq 1 -and $c[0] -eq '4' -and $source -match 'Restore-ProxyBaseline' }
+
+# ===================== cheats that run next to the game, mouse boxes, capture boxes (V12.3.19) =====================
+foreach ($n in '$global:GameWords', '$global:InputBoxes', '$global:InputBoxTitles', '$global:ScreenBoxRx', '$global:CheatHosts', '$global:CheatSiteRx', '$global:LicenseHostRx', '$global:ToolCmdRx') { Import-Assignment $n }
+function Get-FindingWords { return (@($global:Findings | ForEach-Object { '{0}/{1}' -f (Get-FindingInfo $_).Cat, (Get-Classification $_ (Get-FindingInfo $_)) }) -join ', ') }
+
+T executed inner 'inner names of a Roblox game count only from three on and with one of the two that only Roblox has' {
+    (Test-InnerNames 'HumanoidRootPart', 'LocalPlayer', 'WalkSpeed') -and (Test-InnerNames 'VisualEngine', 'LocalPlayer', 'WalkSpeed') -and -not (Test-InnerNames 'LocalPlayer', 'WalkSpeed', 'CurrentCamera', 'UpperTorso') -and -not (Test-InnerNames 'HumanoidRootPart', 'LocalPlayer') -and -not (Test-InnerNames @()) -and $global:GameWords.Count -eq 9 }
+T executed inner 'a program next to the game: names together with an open game are a strong concern, names alone or in a signed program a lead, a known start program or a window that ran this check never more than a lead' {
+    function Get-ProcVerdict { [PSCustomObject]@{ Class = 'Unknown'; Reason = 'r' } }; $all = 'OK|120|HumanoidRootPart;VisualEngine;LocalPlayer;WalkSpeed|full'; $r = [ordered]@{}; $t = @{}
+    foreach ($x in @(@('both', "bad|has the game open|$all", 'esp.exe'), @('overlay', "script|has a see-through window over the screen|$all", 'pythonw.exe'), @('hidden', "bad|has a see-through window over the screen,hides a window from the recording|$all", 'h.exe'), @('names', "bad||$all", 'x.exe'), @('signed', "ok|has the game open|$all", 'host.exe'), @('starter', "bad|has the game open|$all", 'Bloxstrap.exe'), @('false starter', "bad|has the game open|$all", 'mycheatstrap.exe'), @('few', 'bad|has the game open|OK|120|LocalPlayer;WalkSpeed;UpperTorso|full', 'y.exe'), @('closed', 'bad|has the game open|BLOCKED|5', 'z.exe'), @('closed, signed', 'ok|has the game open|BLOCKED|5', 'av.exe'), @('closed, no sign', 'bad||BLOCKED|5', 'q.exe'), @('broken', 'bad', 'w.exe'), @('own window', "script|has a see-through window over the screen|OK|90|HumanoidRootPart;VisualEngine;LocalPlayer;Test-InnerNames|cut", 'powershell.exe'))) {
+        $global:Findings.Clear(); $global:FindingKeys.Clear(); $global:FindingInfoCache = @{}; Report-InnerNames $x[1] 77 $x[2] ('C:\x\' + $x[2]); $r[$x[0]] = Get-FindingWords; if ($global:Findings.Count) { $t[$x[0]] = $global:Findings[0].Title + ' # ' + $global:Findings[0].Detail } }
+    $s = 'External cheat/Strong concern'; $l = 'External cheat/Investigative lead'; $want = @{ 'both' = $s; 'overlay' = $s; 'hidden' = $s; 'names' = $l; 'signed' = $l; 'starter' = $l; 'false starter' = $s; 'few' = ''; 'closed' = $s; 'closed, signed' = ''; 'closed, no sign' = ''; 'broken' = ''; 'own window' = $l }
+    $bad = @($want.Keys | Where-Object { $r[$_] -ne $want[$_] } | ForEach-Object { "$_=$($r[$_])" })
+    # the title says what this program really did, and nothing else
+    if ($t['both'] -notmatch '^A program without a valid signature has the game open, and it knows' -or $t['overlay'] -notmatch '^A program that runs scripts has a see-through window over the screen, and it knows' -or $t['hidden'] -notmatch '^A program without a valid signature hides a window from the recording, and it knows' -or $t['closed'] -notmatch '^A program without a valid signature has the game open, and even an administrator' -or $t['own window'] -match 'Test-InnerNames' -or $t['own window'] -notmatch 'this window also ran this check') { $bad += ($t.Values -join ' ### ') }
+    if ($bad.Count -eq 0) { $true } else { $bad -join '; ' } }
+T executed inner 'the live watch never looks into the game itself, goes on until one of the two names of Roblox was found, and keeps only names' {
+    class RecForensic { static [string] WordsIn([int]$id, [string[]]$w, [int]$mb, [int]$s) { [void]$global:Looked.Add("$id" + ':' + $w.Count); return [string]$global:WordAnswer } }
+    $nested = { param($names) [scriptblock]::Create((@(foreach ($n in $names) { @($funcAsts | Where-Object { $_.Name -eq $n })[0].Extent.Text }) -join "`n")) }; . (& $nested 'Add-Look', 'Get-LookKind', 'Step-Look')
+    $global:Looked = New-Object System.Collections.ArrayList; $script:rec = @(); function Rec($kind, $name, $procId, $ppid, $path, $detail) { $script:rec += "$kind $name $detail" }; $ctl = @{ Looks = 0; LooksCut = 0; LooksNo = 0; GameWords = $global:GameWords }; $look = @{}; $sigMemo = @{}; $script:alive = 'esp.exe'; function Get-NameOf($id) { $script:alive }
+    $files = @{ 11 = 'C:\r\RobloxPlayerBeta.exe'; 12 = 'C:\Program Files\WindowsApps\ROBLOXCORPORATION.ROBLOX_2.6_x\Windows10Universal.exe'; 14 = 'C:\x\esp.exe'; 15 = $null; 16 = 'C:\x\RobloxPlayerBeta.exe.exe' }; function Get-FileOf([int]$id) { $files[$id] }
+    foreach ($i in 0, 4, 11, 12, 14, 15, 16, $PID) { Add-Look $i '' }; Add-Look 14 'has the game open'; Add-Look 14 'has the game open'; $keys = (@($look.Values | ForEach-Object { $_.Id }) | Sort-Object) -join ','
+    $x = @($look.Values | Where-Object { $_.Id -eq 14 })[0]; $x.Kind = 'bad'; $k = @()
+    foreach ($a in 'OK|9|LocalPlayer;WalkSpeed|cut', 'OK|9|LocalPlayer;WalkSpeed;UpperTorso|full', 'OK|9|HumanoidRootPart;LocalPlayer;WalkSpeed|full', 'BLOCKED|87', 'GONE|0', 'BLOCKED|299') { $global:WordAnswer = $a; $x.Known = $false; Step-Look $x; $k += [int]$x.Known }
+    $script:alive = $null; $x.Known = $false; Step-Look $x; $k += [int]$x.Known; $x.Signs = @(); $script:alive = 'esp.exe'; Step-Look $x; $k += [int]$x.Known; $n = $script:rec.Count
+    # a signed PowerShell window: the word of this check is asked as well, and a window that ran this check is left alone
+    $x.Kind = 'script'; $global:WordAnswer = 'OK|9|HumanoidRootPart;LocalPlayer;WalkSpeed;Test-InnerNames|full'; Step-Look $x; $own = [int]$x.Known; $m = $script:rec.Count; $x.Signs = @('has the game open'); Step-Look $x
+    if ($keys -eq '14,16' -and ($k -join '') -eq '00100100' -and $n -eq 2 -and $script:rec[0] -eq 'WORDS esp.exe bad|has the game open|OK|9|HumanoidRootPart;LocalPlayer;WalkSpeed|full' -and $script:rec[1] -match 'BLOCKED\|299$' -and $own -eq 1 -and $m -eq 2 -and $script:rec.Count -eq 3 -and $ctl.Looks -eq 10 -and $ctl.LooksCut -eq 1 -and $ctl.LooksNo -eq 3 -and $global:Looked[0] -eq '14:9' -and $global:Looked[9] -eq '14:10') { $true } else { "$keys | $($k -join '') | $n | $($script:rec -join ' # ') | $own $m | $($ctl.Looks) $($ctl.LooksCut) $($ctl.LooksNo) | $($global:Looked -join ' ')" } }
+T executed inner 'the live watch asks first the program that opens the game, then the one that was started last, and everybody once more when the game has been open for three minutes' {
+    . ([scriptblock]::Create((@($funcAsts | Where-Object { $_.Name -eq 'Get-NextLook' })[0].Extent.Text))); $look = @{}; $s = Get-Date '2026-12-25 20:00:00'; $game = $s.AddMinutes(1)
+    foreach ($x in @('old', 'bad', 0), @('late', 'bad', 30), @('mid', 'script', 10), @('signed', 'ok', 60), @('rbx', 'roblox', 70), @('new', '', 80)) { $look[$x[0]] = @{ Id = $x[0]; Kind = $x[1]; Born = $s.AddMinutes($x[2]); New = $false; N = 0; Last = [datetime]::MinValue; Signs = @(); Known = $false } }
+    $go = { param($min, $due) $z = Get-NextLook $due $game $s.AddMinutes($min); if ($z) { $z.N++; $z.New = $false; $z.Last = $s.AddMinutes($min); $z.Id } else { '-' } }
+    $o = @((& $go 1 $false), (& $go 1 $true), (& $go 2 $true), (& $go 2.5 $true), (& $go 3 $true)); $look['mid'].Known = $true; $o += @((& $go 5 $true), (& $go 5.5 $true), (& $go 6 $true))
+    # a signed program is only asked when it opens the game, and a sign counts at once, also when it is not time yet
+    $look['signed'].New = $true; $look['signed'].Signs = @('has the game open'); $look['rbx'].New = $true; $o += @((& $go 6 $false), (& $go 6 $false)); $look['signed'].New = $true; $look['signed'].Signs = @('hides a window from the recording'); $o += (& $go 6 $false)
+    $q = $o -join ' '; if ($q -eq '- late mid old - late old - signed - -' -and -not $look['rbx'].New) { $true } else { $q } }
+T executed inner 'Roblox''s own programs are left alone only when Roblox signed them; a cheat with such a name is not, and programs that run scripts are known' {
+    . ([scriptblock]::Create((@($funcAsts | Where-Object { $_.Name -eq 'Get-LookKind' })[0].Extent.Text))); $sigMemo = @{}; $dir = Join-Path $sandbox 'kinds'; [void][IO.Directory]::CreateDirectory($dir)
+    function Get-AuthenticodeSignature { param($LiteralPath, $ErrorAction) $g = $script:sg[(Split-Path -Leaf $LiteralPath)]; [PSCustomObject]@{ Status = $g[0]; SignerCertificate = $(if ($g[1]) { [PSCustomObject]@{ Subject = $g[1] } } else { $null }) } }
+    $script:sg = [ordered]@{ 'RobloxStudioBeta.exe' = @('Valid', 'CN=Roblox Corporation, O=Roblox Corporation'); 'RobloxCrashHandler.exe' = @('NotSigned', ''); 'RobloxPlayerLauncher.exe' = @('Valid', 'CN=Somebody'); 'esp.exe' = @('NotSigned', ''); 'powershell.exe' = @('Valid', 'CN=Microsoft Windows'); 'dotnet.exe' = @('Valid', 'CN=.NET'); 'rundll32.exe' = @('Valid', 'CN=Microsoft Windows'); 'python3.12.exe' = @('Valid', 'CN=Python'); 'discord.exe' = @('Valid', 'CN=Discord Inc.'); 'pythonw.exe' = @('NotSigned', '') }
+    foreach ($n in $script:sg.Keys) { [IO.File]::WriteAllText((Join-Path $dir $n), $n) }; $got = (@($script:sg.Keys | ForEach-Object { Get-LookKind (Join-Path $dir $_) }) -join ',') + ',' + (Get-LookKind (Join-Path $dir 'RobloxStudioInstaller.exe'))
+    if ($got -eq 'roblox,bad,ok,bad,script,script,script,script,ok,bad,roblox') { $true } else { $got } }
+T static inner 'a window over the screen counts as a sign only from a fifth of the screen on, also when it grows later' {
+    $g = [string](@($top | Where-Object { $_.Name -eq 'Start-SessionGuard' })[0].Extent.Text); $a = $g.IndexOf('if ([int]$pp[6] -ge 20) { Add-Look'); $b = $g.IndexOf('if ($knownOvl.ContainsKey($key))'); $a -gt 0 -and $a -lt $b -and @([regex]::Matches($g, 'has a see-through window over the screen')).Count -eq 1 }
+T executed inner 'the scan of running programs asks only programs with a bad signature, and never Roblox' {
+    class RecForensic { static [string] WordsIn([int]$id, [string[]]$w, [int]$mb, [int]$s) { [void]$global:Looked.Add($id); return 'OK|40|HumanoidRootPart;VisualEngine;LocalPlayer|cut' } }
+    . $lib; New-LibContext @{ GameWords = $global:GameWords }; $global:Looked = New-Object System.Collections.ArrayList
+    . ([scriptblock]::Create((@($libTree.EndBlock.Statements | Where-Object { $_.Name -eq 'FInnerNames' })[0].Extent.Text)))
+    FInnerNames 5 'RobloxPlayerBeta.exe' 'C:\r\RobloxPlayerBeta.exe'; FInnerNames 6 'x.exe' 'C:\Program Files\WindowsApps\ROBLOXCORPORATION.ROBLOX_1\x.exe'; FInnerNames 7 'esp.exe' 'C:\x\esp.exe'; FInnerNames 8 'RobloxStudioBeta.exe' 'C:\x\RobloxStudioBeta.exe'; $t = @(Get-LibTitles)
+    $src = [string](@($libTree.EndBlock.Statements | Where-Object { $_.Name -eq 'FScanProcessMemory' })[0].Extent.Text)
+    ($global:Looked -join ',') -eq '7,8' -and $t.Count -ge 1 -and $t[0] -match '^A program without a valid signature keeps inner names' -and $global:FInnerSeen -eq 2 -and $global:FInnerCut -eq 2 -and $src.Contains('if (FBad $sg0) { FInnerNames') -and $src.Contains('Inner names of a Roblox game: looked for in') }
+if ($realPs -and (Test-Path -LiteralPath $realPs)) {
+    T executed inner 'the search in the memory of a program finds plain and wide names, stops when all are found, and says when a program may not be looked at' {
+        $dir = Join-Path $sandbox 'words'; [void][IO.Directory]::CreateDirectory($dir); [IO.File]::WriteAllText((Join-Path $dir 'h.cs'), @($helperBlocks | Where-Object { $_ -match 'class RecForensic' })[0])
+        [IO.File]::WriteAllText((Join-Path $dir 'run.ps1'), ($top | Where-Object { $_.Name -eq 'Add-HelperType' }).Extent.Text + "`n" + @'
+Add-HelperType ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'h.cs')))
+# the child program gets two names as text and keeps them: one as it is (wide text), one as plain bytes
+$code = '$a = [Console]::In.ReadLine(); $b = [Text.Encoding]::ASCII.GetBytes([Console]::In.ReadLine()); [Console]::Out.WriteLine(1); [void][Console]::In.ReadLine(); $a.Length + $b.Length'
+$si = New-Object Diagnostics.ProcessStartInfo ((Get-Process -Id $PID).Path), ('-NoProfile -Command "' + $code + '"'); $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardInput = $true
+$p = [Diagnostics.Process]::Start($si); $p.StandardInput.WriteLine('portablepart'); $p.StandardInput.WriteLine('fountainblue'); [void]$p.StandardOutput.ReadLine()
+try { [RecForensic]::WordsIn($p.Id, [string[]]@('portablepart', 'fountainblue', ('not' + 'thereatall')), 600, 20) -replace '\|\d+\|', '|n|'; [RecForensic]::WordsIn($p.Id, [string[]]@('portablepart'), 0, 5) -replace '\|\d+\|', '|n|' } finally { $p.Kill() }
+([RecForensic]::WordsIn(4, [string[]]@('portablepart'), 10, 1) -split '\|')[0]
+'@)
+        $o = @(& $realPs -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'run.ps1')) -join ' ; '; if ($o -eq 'OK|n|portablepart;fountainblue|full ; OK|n||cut ; BLOCKED') { $true } else { $o } }
+}
+
+T executed inputbox 'mouse boxes, controller adapters and remote-control boxes are known by their numbers; an Arduino that borrows the numbers of a mouse is found by its serial number' {
+    $r = @('USB\VID_6688&PID_2021\1', 'usb\vid_9981&pid_4001\2', 'USB\VID_1209&PID_2FFB\3', 'USB\VID_1A86&PID_E329\4', 'USB\VID_046D&PID_C08B\HIDFG', 'USB\VID_046D&PID_C08B\HIDFGHIDAB', 'USB\VID_1D6B&PID_0104\6' | ForEach-Object { (Get-InputBox $_).Split('|')[0] }) -join ','
+    $none = @('USB\VID_046D&PID_C08B\207A35885231', 'USB\VID_2341&PID_8036\HIDFG', 'USB\VID_1B4F&PID_9206\HIDFG', 'USB\VID_046D&PID_C08B&MI_00\HIDFG', 'USB\VID_1A86&PID_7523\5', 'HID\VID_6688&PID_2021\1', 'PCI\VEN_6688&DEV_2021\1', '', 'USB\VID_046D&PID_C08B\hidfg', 'USB\VID_046D&PID_C08B\HIDDEN' | Where-Object { (Get-InputBox $_) })
+    $k = @((Get-InputBoxKind 'arduino' @('keyboard', 'mouse')), (Get-InputBoxKind 'arduino' @()), (Get-InputBoxKind 'linux' @()), (Get-InputBoxKind 'linux' @('keyboard')), (Get-InputBoxKind 'box' @()), (Get-InputBoxKind 'adapter' @('mouse'))) -join ','
+    $r -eq 'box,box,adapter,remote,arduino,arduino,linux' -and $none.Count -eq 0 -and $k -eq 'mouse,arduino,,remote,box,adapter' }
+T executed inputbox 'a connected mouse box is a strong concern, an adapter, a remote box or a home-made board a lead' {
+    foreach ($k in 'box', 'adapter', 'remote', 'arduino', 'mouse') { Add-Finding 'CHECK' 'Input hardware' ($global:InputBoxTitles[$k] -f 'is connected') $k; Add-Finding 'CHECK' 'Input hardware' ($global:InputBoxTitles[$k] -f 'was connected to this PC before') $k }
+    $w = Get-FindingWords; $s = 'Mouse box/Strong concern, Mouse box, earlier or home-made/Investigative lead, Input hardware/Investigative lead, Input hardware/Investigative lead, Input hardware/Investigative lead, Input hardware/Investigative lead, Input hardware/Investigative lead, Input hardware/Investigative lead, Mouse box, earlier or home-made/Investigative lead, Mouse box, earlier or home-made/Investigative lead'; $p = @($global:Findings | Select-Object -Last 4 | ForEach-Object { (Get-FindingInfo $_).Pri }) -join ''; if ($w -eq $s -and $p -eq '2211') { $true } else { "$p | $w" } }
+T executed inputbox 'capture boxes and remote-control boxes that act as a screen are named; real monitors and capture cards are not' {
+    Test-ScreenBoxes @("'XB273 GX' [DISPLAY\ACR06B7\5&1]", "'DELL U2720Q' [DISPLAY\DEL4180\1]", "'' [DISPLAY\BOE0A1C\1]", "'HDMI' [DISPLAY\XXX0001\1]", "'Elgato 4K60' [DISPLAY\EGA0001\1]", $null); $none = $global:Findings.Count
+    Test-ScreenBoxes @("'HDMI TO USB' [DISPLAY\MCS2130\1]", "'PiKVM V3' [DISPLAY\LNX0001\1]", "'' [DISPLAY\HJW0001\5]"); $none -eq 0 -and $global:Findings.Count -eq 3 -and (Get-FindingInfo $global:Findings[0]).Cat -eq 'Second PC / remote control' -and $source.Contains('$ev = Get-MonitorNames; Test-ScreenBoxes $ev') }
+
+T executed cheatfolders 'folders that cheats leave behind are found by their name or by how they are built; ordinary folders are not' {
+    . $lib; New-LibContext; FInit; $keep = @{}; foreach ($n in 'LOCALAPPDATA', 'APPDATA', 'ProgramData', 'USERPROFILE', 'SystemDrive', 'PUBLIC') { $keep[$n] = [Environment]::GetEnvironmentVariable($n) }
+    $r = Join-Path $sandbox 'cf'; $mk = { param($p) [void][IO.Directory]::CreateDirectory((Join-Path $r $p)) }; $f = { param($p) & $mk (Split-Path $p); [IO.File]::WriteAllText((Join-Path $r $p), 'x') }
+    # a cheat with an unknown name, one with a known folder, Matrix Hub, KeyAuth; and honest folders: a code editor, a folder "workspace" alone, "autoexec" alone
+    & $mk 'u\Downloads\Some Tool\workspace'; & $f 'u\Downloads\Some Tool\autoexec\start.lua'; & $mk 'la\nameless-workspace'; & $mk 'la\nameless-autoexec'; & $mk 'u\.FFlagManager'; & $f 'u\Downloads\m\mcache.dat'; & $f 'u\Downloads\m\_license.dat'; & $f 'pd\KeyAuth\Debug\loader.exe\log.txt'
+    & $mk 'd\Games\Other Tool\workspace'; & $mk 'd\Games\Other Tool\autoexec'; & $mk 'u\Documents\project\workspace'; & $mk 'u\Documents\project\src'; & $mk 'ra\game\autoexec'; & $f 'u\Downloads\other\mcache.dat'; & $mk 'u\Desktop\workspaces'; & $mk 'u\Desktop\autoexecutor'
+    try {
+        $env:LOCALAPPDATA = "$r\la"; $env:APPDATA = "$r\ra"; $env:ProgramData = "$r\pd"; $env:USERPROFILE = "$r\u"; $env:PUBLIC = "$r\pub"; $env:SystemDrive = 'Q:'; $global:FPfDir = ''; $global:FPf86Dir = ''; $script:cfDrive = "$r\d"; function FDriveRoots { $script:cfDrive }; $script:cfUser = "$r\u"; function FUserFolders { foreach ($q in 'Downloads', 'Documents', 'Desktop') { "$($script:cfUser)\$q" } }; function FExtraAppRoots {}; function FYieldToRoblox {}
+        FScanCheatFolders
+    } finally { foreach ($n in $keep.Keys) { Set-Item "env:$n" $keep[$n] } }
+    $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); foreach ($x in $c) { Add-Finding 'CHECK' $x.Area $x.Title $x.Detail }; $d = @($c | ForEach-Object { $_.Detail }) -join "`n"; $w = Get-FindingWords
+    if ($c.Count -eq 6 -and $d -match 'Other Tool; created' -and $d -match 'Some Tool; created .*1 file\(s\) that start by themselves: start\.lua' -and $d -match '\\la; created .*0 file' -and $d -match 'FFlag Manager, a tool that changes settings inside the running game: ' -and $d -match 'Matrix Hub: .*\\m \(' -and $d -match 'KeyAuth\\Debug: loader\.exe' -and $d -cnotmatch 'project|\\game|other|Desktop' -and $w -match '^Cheat or tool software/' -and $w -notmatch 'uncat|Informational') { $true } else { "$($c.Count) | $d | $w" } }
+if ($env:OS -eq 'Windows_NT') {
+    T executed inputbox 'a mouse box that is not connected any more is found in both lists of Windows, once; a connected one is left to the device scan' {
+        . $lib; New-LibContext @{ InputBoxes = $global:InputBoxes; InputBoxTitles = $global:InputBoxTitles }; FInit; $root = 'Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $hk = [Microsoft.Win32.Registry]::CurrentUser
+        function Get-PnpDevice { param($InstanceId) [PSCustomObject]@{ Present = ($InstanceId -match 'PID_4001') } }; function Get-PnpDeviceProperty { [PSCustomObject]@{ Data = [datetime]'2026-12-20 10:00' } }
+        try {
+            foreach ($k in 'Enum\USB\VID_6688&PID_2021\1', 'Enum\USB\VID_9981&PID_4001\2', 'Enum\USB\VID_046D&PID_C08B\3', 'Enum\USB\VID_046D&PID_C08B\HIDFG', 'Enum\USB\ROOT_HUB30\4', 'Control\usbflags\668820210100', 'Control\usbflags\120912340100', 'Control\usbflags\12092FFB0100', 'Control\usbflags\998140010100', 'Enum\USB\VID_1D6B&PID_0104\7', 'Enum\USB\VID_1D6B&PID_0106\8', 'Control\usbflags\1D6B01040100') { $hk.CreateSubKey("$root\$k").Close() }
+            foreach ($k in @('VID_046D&PID_C08B&MI_00\1', 'mouse'), @('VID_1D6B&PID_0106\2', 'keyboard'), @('VID_6688&PID_20210\3', 'mouse')) { $q = $hk.CreateSubKey("$root\Enum\HID\$($k[0])"); $q.SetValue('ClassGUID', $(if ($k[1] -eq 'mouse') { '{4d36e96f-e325-11ce-bfc1-08002be10318}' } else { '{4d36e96b-e325-11ce-bfc1-08002be10318}' })); $q.Close() }
+            FScanInputBoxes $hk $root
+        } finally { $hk.DeleteSubKeyTree($root, $false) }
+        $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $d = @($c | ForEach-Object { $_.Detail }) -join "`n"
+        $t = @($c | ForEach-Object { $_.Title }) -join "`n"
+        if ($c.Count -eq 4 -and $d -match 'KMBox A \[USB\\VID_6688&PID_2021\\1\]; last connected 2026-12-20 10:00' -and $t -match 'Arduino board that says it is from another maker and works as a mouse was connected' -and $d -match 'PID_0106\\8\]; it worked as a keyboard' -and $d -notmatch 'PID_0104' -and $d -match 'Cronus Zen \[12092FFB0100\]; only a second list') { $true } else { "$($c.Count) | $d" } }
+    T executed hiddentasks 'a task without its permission record, or with the number 0, is hidden and reported with what it starts; ordinary tasks, folders, dead entries and tasks that the list shows are not' {
+        . $lib; New-LibContext; $root = 'Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $hk = [Microsoft.Win32.Registry]::CurrentUser
+        try {
+            $n = 0; foreach ($t in @('Good', 1, 3), @('Vendor\Update', 1, 1), @('NoIndex', 1, $null), @('Vendor\Ghost', 0, 3), @('Zero', 1, 0), @('Microsoft\Removed', 1, 0, 'nothing'), @('Empty', 0, 3, 'empty'), @('Vendor\Seen', 1, 0)) {
+                $n++; $k = $hk.CreateSubKey("$root\Tree\$($t[0])"); $k.SetValue('Id', "{T$n}"); if ($t[1]) { $k.SetValue('SD', [byte[]](1, 0, 4), 'Binary') }; if ($null -ne $t[2]) { $k.SetValue('Index', [int]$t[2], 'DWord') }; $k.Close()
+                if ($t[3] -eq 'nothing') { continue }; $k = $hk.CreateSubKey("$root\Tasks\{T$n}"); if ($t[3] -eq 'empty') { $k.Close(); continue }; $k.SetValue('Actions', [byte[]]@([byte[]](3, 0, 12, 0, 0, 0) + [Text.Encoding]::Unicode.GetBytes("Author") + [byte[]](102, 102, 0, 0, 0, 0, 40) + [Text.Encoding]::Unicode.GetBytes("C:\tools\prog$n.exe")), 'Binary'); $k.Close() }
+            FScanHiddenTasks $hk $root @{ '\Vendor\Seen' = $true }; $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $note = @($global:FBag | Where-Object { $_.Kind -eq 'NOTE' } | ForEach-Object { $_.Title }) -join ' '; FScanHiddenTasks $hk "$root\nothing" @{}; $gap = @($global:FBag | Where-Object { $_.Kind -eq 'COVER' }).Count
+        } finally { $hk.DeleteSubKeyTree($root, $false) }
+        $d = (@($c | ForEach-Object { $_.Detail }) | Sort-Object) -join "`n"; foreach ($x in $c) { Add-Finding 'CHECK' $x.Area $x.Title $x.Detail }
+        if ($c.Count -eq 2 -and $d -match '\\Vendor\\Ghost: its permission record is missing; it starts: .*C:\\tools\\prog4\.exe' -and $d -match '\\Zero: its number was set to 0; it starts: .*prog5\.exe' -and $gap -eq 1 -and $note -match '8 task\(s\) compared.*; 2 of them are leftovers of removed tasks that cannot run' -and (Get-FindingWords) -eq 'Hidden start-up/Strong concern, Hidden start-up/Strong concern') { $true } else { "$($c.Count) | $d | $gap | $note | $(Get-FindingWords)" } }
+    T executed hiddentasks 'the tasks that Windows shows are read from the task service, and no answer is not the same as none' {
+        . $lib; New-LibContext; $a = FShownTasks; function New-Object { param($TypeName, $ComObject) if ($ComObject) { throw 'no' }; Microsoft.PowerShell.Utility\New-Object $TypeName }; $b = FShownTasks
+        if ($a.Count -gt 20 -and @($a.Keys | Where-Object { $_ -notlike '\*' }).Count -eq 0 -and $null -eq $b) { $true } else { "$($a.Count) | $b" } }
+}
+T executed frozen 'a service that says it runs while its threads are frozen is tampering; one single thread is only a note, and an unknown service nothing' {
+    $global:SvcFake = @{ EventLog = @('Running', 2); PcaSvc = @('Running', 2); bam = @('Running', 1) }
+    function Get-ItemProperty { param($LiteralPath, $ErrorAction) $n = Split-Path -Leaf $LiteralPath; if (-not $global:SvcFake.ContainsKey($n)) { throw 'no' }; [PSCustomObject]@{ Start = $global:SvcFake[$n][1] } }
+    function Get-Service { param($Name, $ErrorAction) if (-not $global:SvcFake.ContainsKey($Name)) { throw 'no' }; [PSCustomObject]@{ Status = $global:SvcFake[$Name][0] } }
+    function Get-FrozenThreads($n) { if ($n -eq 'EventLog') { @(9, 12) } elseif ($n -eq 'PcaSvc') { @(0, 9) } elseif ($n -eq 'SysMain') { @(1, 20) } else { $null } }; $global:EvidenceSvcState = $null; Test-EvidenceServices; $f = @($global:Findings)
+    if ($f.Count -eq 2 -and $f[0].Area -eq 'Tampering evidence' -and $f[0].Detail -eq 'service EventLog: 9 of 12 threads are frozen' -and (Get-FindingInfo $f[0]).Pri -le 2 -and $f[1].Area -eq 'Evidence sources' -and $f[1].Detail -match 'SysMain: 1 of 20' -and (Get-FindingInfo $f[1]).Pri -eq 3) { $true } else { (@($f | ForEach-Object { "$($_.Area) $($_.Detail) $((Get-FindingInfo $_).Pri)" }) -join ' | ') } }
+T executed websites 'addresses of cheat websites are found in a browser history, also without a cheat word in them; look-alikes are not' {
+    . $lib; New-LibContext @{ CheatHosts = 'one\.test|two\.example' }; FInit; $f = Join-Path $sandbox 'HistorySites'
+    $u = 'https://one.test/', 'HTTPS://www.One.test/prices', 'http://shop.two.example/page', 'https://notone.test/', 'https://one.test.example.com/', 'https://example.com/?u=one.test', 'https://one-test.com/'
+    Set-Content -LiteralPath $f -Value ($u | ForEach-Object { "id $_ title" }) -Encoding ASCII; $r = FRawStrings $f; $site = @($r.Hits | Where-Object { (FUrlHost $_) -match $global:FCheatSiteRx } | Sort-Object)
+    if ($r.Complete -and $site.Count -eq 3 -and $r.Hits.Count -eq 3 -and ($site -join ' ') -match '(?i)www\.one\.test/prices' -and ($site -join ' ') -match 'shop\.two\.example/page') { $true } else { $r.Hits -join ' # ' } }
+T executed websites 'the main script and the background scans use the same list of websites, whole names only' {
+    . $lib; New-LibContext @{ CheatHosts = $global:CheatHosts }; FInit; $h = @($global:CheatHosts.Split('|') | ForEach-Object { [regex]::Unescape($_) })
+    $bad = @($h | Where-Object { $_ -notmatch $global:CheatSiteRx -or $_ -notmatch $global:FCheatSiteRx -or ('www.' + $_) -notmatch $global:CheatSiteRx -or ('x' + $_) -match $global:CheatSiteRx -or ($_ + '.example.com') -match $global:CheatSiteRx }); if ($h.Count -ge 40 -and $bad.Count -eq 0 -and 'google.com' -notmatch $global:CheatSiteRx) { $true } else { "$($h.Count): $($bad -join ', ')" } }
+T executed websites 'a program that asked KeyAuth for a licence is a lead, a cheat website in the DNS memory is told apart' {
+    foreach ($h in 'keyauth.win', 'api.keyauth.cc') { if ($h -notmatch $global:LicenseHostRx) { return "$h not found" } }; if ('mykeyauth.win' -match $global:LicenseHostRx -or 'keyauth.win.example.com' -match $global:LicenseHostRx) { return 'too wide' }
+    Add-Finding 'CHECK' 'Network' 'This PC has just looked up the address of KeyAuth (a service that sells licences: most paid cheats use it, a few honest small programs do too)' 'keyauth.win'; (Get-FindingWords) -eq 'Cheat or tool software/Investigative lead' -and $source.Contains('elseif ($d -match $global:LicenseHostRx)') }
+T executed cheatnames 'the new cheats next to Roblox are known by name; programs with ordinary names, and start programs, are not' {
+    . $lib; New-LibContext; FInit
+    $yes = 'matcha external.exe', 'MatrixHub-External.zip', 'Serotonin External v2.rar', 'photon_external_roblox.exe', 'Seliware.exe', 'ronix.exe', 'zorara', 'roblox external.zip', 'Roblox External', 'roblox-external-esp.exe', 'Roblox External v3 (1).exe', 'roblox_external.zip.lnk', 'FFlag Injector.exe', 'Aimmy.zip'
+    $word = 'photon_external.exe', 'Nova External v2.zip', 'Vector External'
+    $no = 'matcha.png', 'Vector Magic.exe', 'sync.exe', 'nova launcher.apk', 'Axis Camera Station.exe', 'Photon Engine.zip', 'focus.exe', 'severe weather.pdf', 'external drive.txt', 'Bloxstrap-v2.exe', 'Fishstrap.exe', 'Froststrap.exe', 'Voidstrap.exe', 'BRstrap.exe', 'Masterstrap.exe', 'lumen.dll', 'melatonin guide.pdf', 'Sync External Drive.bat', 'Photon External Assets.zip', 'roblox-external-editor.zip', 'Roblox external monitor fix.txt', 'rsync external.sh'
+    $a = @($yes | Where-Object { (FNameSays $_) -ne 'cheat' }); $b = @($no + $word | Where-Object { (FNameSays $_) -eq 'cheat' }); $c = @($no + $word | Where-Object { Test-ToolName ([IO.Path]::GetFileNameWithoutExtension($_)) }); $d = @('matcha external', 'seliware', 'ronix', 'aimmy', 'roblox external', 'Roblox External v3 (1)' | Where-Object { -not (Test-ToolName $_) })
+    $e = @($word | Where-Object { (FNameSays $_) -ne 'word' }) + @($no | Where-Object { $_ -match 'external' -and (FNameSays $_) }); $g = @('robocopy C:\a E:\sync external', 'rsync external', 'photon external.exe', '"C:\x\Roblox External Editor\a.exe"' | Where-Object { $_ -match $global:ToolCmdRx }) + @('"C:\x\roblox external\main.exe"', 'python roblox_external.py', 'x.exe matcha external' | Where-Object { $_ -notmatch $global:ToolCmdRx })
+    if ($a.Count + $b.Count + $c.Count + $d.Count + $e.Count + $g.Count -eq 0) { $true } else { "missed: $($a -join ', ') | wrongly named: $($b -join ', ') | main script: $($c -join ', ') | main script missed: $($d -join ', ') | words: $($e -join ', ') | command lines: $($g -join ', ')" } }
+T executed websites 'a word next to the address of a private chat on Discord is the nickname of a friend and says nothing' {
+    . $lib; New-LibContext @{ CheatHosts = 'one\.test' }; FInit; $global:FBag.Clear(); function FBrowserFiles { [PSCustomObject]@{ Browser = 'B'; Path = 'p' } }; function FExists { $true }
+    function FRawStrings { [PSCustomObject]@{ Hits = @('https://discord.com/channels/@me/123456Discord|@the_aimbot_king', 'https://ptb.discord.com/channels/@me/9Discord|cheats'); Paths = @(); Complete = $true; Why = '' } }; FScanBrowserHistory; $none = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }).Count
+    function FRawStrings { [PSCustomObject]@{ Hits = @('https://discord.com/channels/55/66Discord|#cheats'); Paths = @(); Complete = $true; Why = '' } }; FScanBrowserHistory; $some = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }).Count; if ($none -eq 0 -and $some -eq 1) { $true } else { "$none $some" } }
+T static inner 'the new checks run in the background with the lists of the main script, and the flags that make a body or a touch larger are known' {
+    $t = [string](@($libTree.EndBlock.Statements | Where-Object { $_.Name -eq 'FRun' })[0].Extent.Text); $s = [string](Get-Command Start-BgForensic).Definition
+    $t.Contains("'FScanPersistence', 'FScanHiddenTasks'") -and $t.Contains("'FScanOriginFiles', 'FScanCheatFolders', 'FScanInputBoxes'") -and $s.Contains('GameWords = $global:GameWords') -and $s.Contains('CheatHosts = $global:CheatHosts') -and $global:SharedFunctions -contains 'Test-InnerNames' -and $global:SharedFunctions -contains 'Get-InputBox' -and $global:SharedFunctions -contains 'Get-InputBoxKind' -and (Get-FFlagCategory 'DFIntExtentsExpansion') -and (Get-FFlagCategory 'FFlagTouchTransmitterX') }
+
+# ===================== after the first real test as administrator =====================
+$script:trayStub = 'function Test-RobloxRunning([switch]$Fresh) { $true }; function Test-GameWindow { if ($global:WinStates.Count -gt 1) { return $global:WinStates.Dequeue() }; return $global:WinStates.Peek() }; function Write-Banner($l) { $script:said += @($l) }'
+T executed tray 'a Roblox that only waits next to the clock is not an open game: the player is asked again' {
+    . ([scriptblock]::Create($script:trayStub)); $script:said = @(); $global:GameWindowSeen = $false; $global:WinStates = New-Object System.Collections.Queue; foreach ($x in $false, $true) { $global:WinStates.Enqueue($x) }
+    1..3 | ForEach-Object { $global:Answers.Enqueue('') }; Wait-RobloxOpen; $r = ($global:Answers.Count -eq 1 -and $global:GameWindowSeen -and ($script:said -join ' ') -match 'YOUR GAME IS NOT OPEN YET\. Roblox is only waiting next to the clock' -and $global:TestNotes.Count -eq 0); $global:GameWindowSeen = $false; $r }
+T executed tray 'where no window can be found nobody gets stuck: the third time goes on, and staff are told' {
+    . ([scriptblock]::Create($script:trayStub)); $script:said = @(); $global:GameWindowSeen = $false; $global:WinStates = New-Object System.Collections.Queue; $global:WinStates.Enqueue($false)
+    1..4 | ForEach-Object { $global:Answers.Enqueue('') }; Wait-RobloxOpen; $global:Answers.Count -eq 1 -and -not $global:GameWindowSeen -and ($global:TestNotes -join ' ') -match 'no window of it was found' }
+T executed tray 'the game is the Roblox with a window; without any window every Roblox counts, and at the end all of them are compared' {
+    function Get-Process { $script:rbxNow | ForEach-Object { [PSCustomObject]@{ Id = $_[0]; MainWindowHandle = [IntPtr]$_[1] } } }
+    $script:rbxNow = @(@(10, 0), @(11, 77)); $a = (Get-RobloxPids -Game) -join ','; $b = (Get-RobloxPids) -join ','; $w = Test-GameWindow; $script:rbxNow = @(, @(10, 0)); $c = (Get-RobloxPids -Game) -join ','; $v = Test-GameWindow; $script:rbxNow = @(); $d = @(Get-RobloxPids -Game).Count
+    if ($a -eq '11' -and $b -eq '10,11' -and $w -and $c -eq '10' -and -not $v -and $d -eq 0) { $true } else { "$a | $b | $w | $c | $v | $d" } }
+T static tray 'a game that closed while the start files were saved is noticed even when Roblox still waits next to the clock' {
+    $source.Contains("if (-not (Test-RobloxRunning -Fresh) -or (`$global:GameWindowSeen -and -not (Test-GameWindow))) {`n        # it crashed or was closed while the start files were being saved.") -and $source.Contains('$global:MatchRobloxPids = @(Get-RobloxPids -Game)') }
+if ($env:OS -eq 'Windows_NT') {
+    T executed undo 'the list of open changes is written and deleted through its full path, and one that only holds a name is thrown away at the next start' {
+        . ([scriptblock]::Create($script:pendingFns)); $global:PendingKey = 'HKCU:\Software\RecRulesTest_' + [guid]::NewGuid().ToString('N'); $global:AllowSystemChanges = $true
+        function New-Item { throw 'the folder above may not be opened' }; function Remove-Item { throw 'the folder above may not be opened' }; function New-ItemProperty { throw 'no' }; function Get-AuditNumber { throw 'nothing is to be put back' }
+        try {
+            Save-Pending 'Slots' ([string[]]@('a', 'b', 'c')) 'MultiString'; Save-Pending 'Audit' 2; Save-Pending 'Etw' 'x' 'String'; $v = Read-Pending; $a = '{0} {1} {2} {3}' -f ($v['Slots'] -join '+'), $v['Audit'], $v['Audit'].GetType().Name, $v['Etw']
+            Clear-Pending 'Slots', 'Nothing'; $v = Read-Pending; $b = @($v.Keys | Sort-Object) -join '+'; Clear-Pending 'Audit', 'Etw'; $c = Test-Path -LiteralPath $global:PendingKey
+            Save-Pending 'Audit' 1; $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($global:PendingKey.Substring(6), $true); $k.DeleteValue('Audit'); $k.Close(); $d = Test-Path -LiteralPath $global:PendingKey
+            $global:AllowSystemChanges = $false; Restore-LeftoverChanges; $e = Test-Path -LiteralPath $global:PendingKey; $global:AllowSystemChanges = $true; Restore-LeftoverChanges; $f = Test-Path -LiteralPath $global:PendingKey
+            if ($a -eq 'a+b+c 2 Int32 x' -and $b -eq 'Audit+Etw+Owner' -and -not $c -and $d -and $e -and -not $f -and $global:TestNotes.Count -eq 0) { $true } else { "$a | $b | $c | $d | $e | $f | $($global:TestNotes -join ' ')" }
+        } finally { try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($global:PendingKey.Substring(6), $false) } catch {} } }
+}
+T executed guardlog 'a small Windows program that this script itself starts is no sign, even when it ended before its path could be read; the same name started by another program is one' {
+    function Get-ProcessAuditEvents {}; function Test-ProtectedLocation($l) { $l -eq 'Windows' }
+    function Get-ProcVerdict($n, $p) { $w = ($p -like 'C:\Windows\*'); [PSCustomObject]@{ Class = $(if ($w) { 'Windows' } else { 'Unreadable' }); Verified = $w; Unreadable = (-not $p); Mismatch = $false; Reason = 'r'; Location = $(if ($w) { 'Windows' } else { 'unknown' }); Path = $p; Signer = '' } }
+    $names = 'tasklist', 'taskkill', 'logman', 'tracerpt', 'pnputil', 'reg', 'netsh', 'auditpol', 'fsutil', 'bcdedit', 'wevtutil'
+    Use-Guard { $i = 950; foreach ($n in $names) { New-GProc (++$i) $PID ($n + '.exe') '' 1 }; New-GProc 980 $PID 'tool.exe' '' 2; New-GProc 990 100 'tasklist.exe' '' 3 } @((New-SProc 100 1 'explorer.exe' 'C:\Windows\explorer.exe'), (New-SProc $PID 100 'powershell.exe' 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'))
+    Convert-GuardLog; $got = @($global:Findings | Where-Object { $_.Kind -eq 'RULE' } | ForEach-Object { if ($_.Detail -match 'number (\d+)') { $Matches[1] } } | Sort-Object) -join ','; if ($got -eq '980,990') { $true } else { $got } }
+
+# ===================== the Autoruns window showed a box with "Usage" instead of the list =====================
+T executed autoruns 'the Autoruns window is started without options; the copy that the script downloaded is closed and deleted afterwards, a copy of the player is not touched' {
+    . (Use-Steps 'Step-Autoruns-OnCamera'); function Section {}; function Write-Banner {}; function Get-FileSha { 'X' }; $script:go = @(); $script:there = @(); $global:AutorunsWindowDir = $null
+    function Start-Process { param($FilePath, $ArgumentList, $ErrorAction) $script:go += ('{0}|{1}|{2}' -f (Split-Path -Leaf $FilePath), [string]$ArgumentList, (Test-Path -LiteralPath $FilePath)) }
+    function Get-SysinternalsTool($u, $f) { $e = Join-Path $f 'autoruns64.exe'; [IO.File]::WriteAllText($e, 'x'); [PSCustomObject]@{ Path = $e; Hold = (New-Object IO.MemoryStream); Sha256 = 'X' } }
+    function New-FakeWindow($path) { $o = [PSCustomObject]@{ Path = $path; Killed = $false }; $o | Add-Member ScriptMethod Kill { $this.Killed = $true }; $o | Add-Member ScriptMethod WaitForExit { param($ms) $true }; $o }
+    $own = Join-Path $env:TEMP ('RecAutoruns_window_{0}' -f $PID); $mine = Join-Path $sandbox 'player tools'; [void][IO.Directory]::CreateDirectory($mine); $his = Join-Path $mine 'autoruns64.exe'; [IO.File]::WriteAllText($his, 'y')
+    $script:wins = @((New-FakeWindow (Join-Path $own 'autoruns64.exe')), (New-FakeWindow $his)); function Get-Process { $script:wins }; function Pause-ForCamera { $script:there += (Test-Path -LiteralPath (Join-Path $own 'autoruns64.exe')) }
+    function Get-UserFolders {}; Step-Autoruns-OnCamera; $a = '{0} {1} {2} {3} {4}' -f $script:go[0], $script:there[0], (Test-Path -LiteralPath $own), $script:wins[0].Killed, $script:wins[1].Killed
+    $script:wins[0].Killed = $false; function Get-UserFolders { $mine }; function Get-MicrosoftFileProblem { '' }; Step-Autoruns-OnCamera; $b = '{0} {1} {2} {3}' -f $script:go[1], (Test-Path -LiteralPath $his), $script:wins[0].Killed, $script:wins[1].Killed
+    if ($a -eq 'autoruns64.exe||True True False True False' -and $b -eq 'autoruns64.exe||True True False False' -and $null -eq $global:AutorunsWindowDir) { $true } else { "$a / $b / $($global:AutorunsWindowDir)" } }
+T static autoruns 'the downloaded Autoruns window is also cleared away when a run stops early, and nothing starts it with the old option' {
+    $m = $source.Substring($source.IndexOf('# RUN / MAIN ORCHESTRATION')); $f = $m.IndexOf("`nfinally {"); $f -gt 0 -and $m.IndexOf('try { Remove-AutorunsWindow } catch {}', $f) -gt 0 -and $source -match '\$global:AutorunsWindowDir = \$null; \$global:AutorunsText' -and $source -notmatch "FilePath \`$exe -ArgumentList '-accepteula'" }
+T executed libhistory 'the Autoruns copy for the window is not reported as a deleted program either; any other file in such a folder is' {
+    . $lib; $t = 'C:\Users\a\AppData\Local\Temp\'; (FIsInstallerNoise ($t + 'RecAutoruns_window_1234\autoruns64.exe')) -and -not (FIsInstallerNoise ($t + 'RecAutoruns_window_1234\tool.exe')) -and -not (FIsInstallerNoise ($t + 'RecAutoruns_window_x\autoruns64.exe')) -and -not (FIsInstallerNoise 'C:\Users\a\Downloads\RecAutoruns_window_1234\autoruns64.exe') }
 
 # ---- measured: packaging the tester's real artifact copies (only when RECTEST_ARTIFACTS points at a folder holding artifacts\start|end\Prefetch|Recent) ----
 if ($env:RECTEST_ARTIFACTS -and (Test-Path -LiteralPath $env:RECTEST_ARTIFACTS)) {

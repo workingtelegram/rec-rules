@@ -1,3 +1,33 @@
+# REC Rules V12.3.19: cards inside the PC, unused slots off during the match, and signs of external cheats (build 2026-12-25k)
+
+Tests: 658 of 658 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (77 new). **Tried as Administrator on an ordinary Windows 11 PC without cheats:** unused slots were switched off and on again in every case (42 of 42 checks), also when the window was closed, when the script was ended in Task Manager, and at the next start after the script and its helper were both ended. A whole Tier 3 run in read-only mode, with a practice game and a harmless made-up external cheat, found that cheat, left nothing unfinished, and the new checks flagged nothing else. **Not tried yet: a real DMA card, mouse box or external cheat, and a run of this version with the real game that changes settings and reinstalls Roblox.**
+
+Tier 2 and 3 (Tier 1 does none of this):
+
+Cards and card slots
+- Every card inside the PC is listed with its slot and with what the PC does with it (`31_cards_and_slots.csv`, and "Cards inside the PC" in the report).
+- A DMA card can copy the name of a normal card, but it cannot do that card's work. Flagged are: a card that the PC does nothing with, a card without a working driver, the programmable chip that DMA cards are built with, an "SSD" or "graphics card" that is only as fast as a DMA card, an empty drive in a card slot, a card connected from outside over Thunderbolt or USB4, a slot that was already switched off, a card that was taken out in the last 14 days, and a Windows crash because a device reached into memory that is not its own.
+- Slots that nothing uses are switched off before Roblox starts, and switched on again when the check ends. That also happens after STOP, after an error, when the window is closed or the script is ended in Task Manager, and at the next start of the script. Restarting the PC brings them back too (Restart, not Shut down).
+- Nothing is switched off before a small helper program stands by that switches everything on again if the script is gone.
+- A card that is in use is never touched (graphics card, SSD, the network that is connected, a hotspot, sound that is in use), and on a laptop nothing is switched off. If anything else stops when a slot goes off, that slot goes on again at once. If the Bluetooth of the PC sits on an unused Wi-Fi card, that card stays on. For any other card that looks unused, for example a capture card, the player is asked first.
+- During the match the script looks every few seconds whether the slots are still off. A slot that is switched on by somebody else is switched off again and flagged.
+- Not proven: whether this stops a real DMA card. A DMA card that pretends to be the network card in use, or the SSD in use, is not switched off.
+
+Cheats that run next to the game (external cheats)
+- A cheat outside of Roblox has to know the inner names of a game to find the players. During the match the script looks once into the memory of programs without a valid signature. It looks at once when such a program, or one that runs scripts, opens Roblox or draws over the screen. It never looks into Roblox.
+- Folders that known cheats make for themselves, folders built like those of a script executor, scheduled tasks that are hidden from the task list (dead leftovers of Windows do not count), and record services that were frozen are found.
+- More names and websites of current Roblox cheats. A name that ordinary programs also use is only a hint, unless words like "roblox" stand next to it.
+
+Devices
+- KMBox, Cronus, Titan and XIM adapters, home-made mouse boxes on Arduino boards, and remote-control boxes are recognised, also when they were unplugged before the check. So are capture boxes that Windows sees as a screen.
+- Good mouse boxes copy the numbers of the real mouse, and no script can see those. In Tier 3 the player therefore films the back of the PC and the cables of mouse, keyboard and monitor for about 20 seconds.
+
+Also changed
+- Roblox now keeps waiting next to the clock after its window is closed, and it can start that way with the PC. The script no longer takes that for an open game: it asks again until the game has a window. A Roblox that only waits next to the clock is closed by the script like before.
+- The list of changes that have to be undone is now also saved when the script runs in a window that was started from a Microsoft Store app.
+- A small Windows program that the script itself starts (`tasklist`) is no longer listed as a program outside the allowed list.
+- When the script cannot read the start-up list by itself, it opens the Autoruns window for the recording. The newest Autoruns showed a box called "Usage" there instead of the list, because the script started it with an old option. Fixed, and tried with the real program. The copy that the script downloads for this is now closed and deleted afterwards.
+
 # REC Rules V12.3.18: programs that start with the PC are checked more closely (build 2026-12-25g)
 
 Tests: 581 of 581 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (6 new). **Not run yet: this version as Administrator, and against a real cheat.**

@@ -6,7 +6,7 @@ REC RULES - HOW TO RUN IT
 
      L1   quick check. Closes Roblox, not your other apps.
      L2   full check. DELETES Roblox and Roblox Studio and installs Roblox again. Closes your other apps.
-     L3   strictest check. The same as L2, and you also record with your phone.
+     L3   strictest check. The same as L2, and you also record with your phone (once also the back of your PC).
 
 4. Click YES when Windows asks.
    "Windows protected your PC"? Click "More info", then "Run anyway".
@@ -19,5 +19,8 @@ L2 and L3 also close your browser. That is normal.
   L2: you can open it again when the window says so.
   L3: keep it closed until your match is over.
   Press Ctrl + Shift + T in your browser to get your tabs back.
+
+L2 and L3 also switch off slots inside your PC that nothing uses. They come back on when the check ends.
+  Is something still missing after that? Click Restart once (not Shut down).
 
 Save your work before L2 or L3. To quit early, type STOP.
