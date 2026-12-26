@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.19).
+﻿# Regression tests for the REC Rules script (V12.3.20).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -314,6 +314,11 @@ T executed reinstall 'automatic (stubbed): a check that throws after install ret
 T executed reinstall 'automatic (stubbed): a second try can succeed after a first install that never finished' {
     Use-StaffStubs $false; [void](Use-ReinstallSandbox); $global:Tries = 0; function Wait-RobloxInstalled { $global:Tries++; ($global:Tries -ge 2) }; $global:Answers.Enqueue('')
     try { (Invoke-RobloxReinstall) -eq $true } finally { Remove-StaffStubs } }
+T executed reinstall 'Tier 2 and 3 reinstall without another question; Tier 1 still asks, and a no deletes nothing' {
+    Use-StaffStubs $true; [void](Use-ReinstallSandbox); $global:Del = 0; $global:Asked = 0; $was = $global:FullChecks
+    function Remove-FolderSafely { $global:Del++; [PSCustomObject]@{ Ok = $true; Why = '' } }; function Confirm-TypedAction { $global:Asked++; $false }
+    try { $global:FullChecks = $true; $a = Invoke-RobloxReinstall; $x = "$a $($global:Asked) $($global:Del -gt 0)"; $global:Del = 0; $global:FullChecks = $false; $b = Invoke-RobloxReinstall; $y = "$b $($global:Asked) $($global:Del)" } finally { $global:FullChecks = $was; Remove-StaffStubs }
+    if ($x -eq 'True 0 True' -and $y -eq 'False 1 0') { $true } else { "$x / $y" } }
 T executed reinstall 'the old FPS limit is read from the Roblox settings file' {
     $f = Join-Path $sandbox 'gbs.xml'; Set-Content $f '<roblox><int name="FramerateCap">360</int></roblox>'; (Get-RobloxFpsCapFromFile $f) -eq 360 -and $null -eq (Get-RobloxFpsCapFromFile (Join-Path $sandbox 'nope.xml')) }
 T executed reinstall 'install is ready only when the game program exists' {

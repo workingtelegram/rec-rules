@@ -1,3 +1,10 @@
+# REC Rules V12.3.20: the reinstall starts by itself (build 2026-12-25l)
+
+Tests: 659 of 659 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). Not tried yet: a real run of this version.
+
+- Tier 2 and 3 delete and reinstall Roblox without waiting for Enter. The start screen says so, and the player agrees by typing YES there.
+- Tier 1 still asks first, because there Roblox is only reinstalled when a banned launcher was removed.
+
 # REC Rules V12.3.19: cards inside the PC, unused slots off during the match, and signs of external cheats (build 2026-12-25k)
 
 Tests: 658 of 658 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (77 new). **Tried as Administrator on an ordinary Windows 11 PC without cheats:** unused slots were switched off and on again in every case (42 of 42 checks), also when the window was closed, when the script was ended in Task Manager, and at the next start after the script and its helper were both ended. A whole Tier 3 run in read-only mode, with a practice game and a harmless made-up external cheat, found that cheat, left nothing unfinished, and the new checks flagged nothing else. **Not tried yet: a real DMA card, mouse box or external cheat, and a run of this version with the real game that changes settings and reinstalls Roblox.**
