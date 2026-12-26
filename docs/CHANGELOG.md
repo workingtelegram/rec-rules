@@ -1,3 +1,16 @@
+# REC Rules V12.3.18: programs that start with the PC are checked more closely (build 2026-12-25g)
+
+Tests: 581 of 581 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (6 new). **Not run yet: this version as Administrator, and against a real cheat.**
+
+Tier 2 and 3 (Tier 1 does not run the startup checks):
+
+- A startup entry, task or service that uses a script runner (PowerShell, cmd, rundll32, Python and others) is now judged by the file or command the runner is given. Before, only the runner was looked at, and the runner itself is a normal part of Windows.
+- Scheduled tasks and startup-folder items that run an unsigned program from the Windows or Program Files folders are reported, also when the task is in Microsoft's own folder.
+- More places where Windows starts things are read: DLLs of services, sign-in packages, sign-in commands, logon and group policy scripts, SilentProcessExit and the command window's AutoRun.
+- An unsigned driver that is set to start with Windows but is not loaded any more is reported. Drivers whose file is gone are listed as a note.
+- More spellings of hitbox tools are recognised.
+- These are reasons to look, not proof. On the PC used for testing the new checks added no finding about normal software.
+
 # REC Rules V12.3.17: a note against helping people get around the checks (build 2026-12-25f)
 
 Tests: 575 of 575 on Windows 11 with Windows PowerShell 5.1 and with PowerShell 7.4.6 (1 new). **Not run yet: this version as Administrator.** The checks are the same as in V12.3.16.

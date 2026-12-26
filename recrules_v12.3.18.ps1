@@ -49,7 +49,7 @@ try { [regex]::CacheSize = 800 } catch {}
 # =========================================================================
 # WINDOW GUARDS: each of these would make checks fail quietly half way through, so the run stops here with one clear instruction.
 # =========================================================================
-$global:HelperBuild = 'V12.3.17'
+$global:HelperBuild = 'V12.3.18'
 if ([string]$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     Write-Host "A security setting on this PC restricts PowerShell ($($ExecutionContext.SessionState.LanguageMode)), so the check cannot run here. Nothing was changed. Tell staff." -ForegroundColor Red
     return
@@ -287,7 +287,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class RecNative {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI { public IntPtr BaseAddress; public IntPtr AllocationBase; public uint AllocationProtect; public ushort PartitionId; public IntPtr RegionSize; public uint State; public uint Protect; public uint Type; }
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -1245,14 +1245,53 @@ function Scan-RobloxMemory {
 }
 
 # ---- 3. startup items, scheduled tasks, hotkeys ----
+# Windows' own script runners (and Python, Java...) can start anything, so the file or the command they are given is what counts, not the runner.
+# Gives back nothing when the line does not start with a runner. $dir: the folder the program is started in, when that is known.
+function Get-RunnerTarget([string]$line, [string]$dir = '') {
+    $l = ([string]$line).Trim(); $first = ''; $rest = ''
+    if ($l -match '^"([^"]+)"(.*)$') { $first = $matches[1]; $rest = $matches[2] } elseif ($l -match '^(\S+)(.*)$') { $first = $matches[1]; $rest = $matches[2] }
+    $rx = '(?i)^(cmd|powershell|powershell_ise|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|conhost|forfiles|pcalua|msbuild|installutil|regasm|regsvcs|python[\d.]*|pythonw[\d.]*|py|pyw|node|javaw?|autohotkey\w*)$'
+    $b = (Get-BaseName $first)
+    if ($b -notmatch $rx) {
+        $first = Get-ProgramFromCommand $l; $b = Get-BaseName $first; if ($b -notmatch $rx) { return $null }   # a path with spaces and no quotes
+        $at = $l.ToLower().IndexOf('.exe'); $rest = $(if ($at -ge 0) { $l.Substring($at + 4) } else { '' })
+    }
+    $rest = [Environment]::ExpandEnvironmentVariables(($rest -replace '(?i)\$env:(\w+)', '%$1%'))
+    $script = ($b -notmatch '(?i)^(py|node|java|autohotkey)')
+    $hidden = ($script -and $rest -match '(?i)([-/]e(c|n\w*)?\s+["'']?[A-Za-z0-9+/]{16,}|https?://|\biex\b|invoke-expression|downloadstring|downloadfile|frombase64string|javascript:|vbscript:|scrobj)')
+    $files = @()
+    foreach ($m in [regex]::Matches($rest, '(?i)[A-Z]:[\\/][^"''<>|*?\r\n,;]+?\.[A-Z0-9]{1,8}(?=$|[\s"'',;)&])')) { $files += [string](Normalize-Path $m.Value) }
+    if ($files.Count -eq 0 -and $dir) {   # "python main.py" in a folder of its own
+        $d = ([string](Normalize-Path $dir)).TrimEnd('\')
+        if ($d -match '^[A-Za-z]:') { foreach ($m in [regex]::Matches($rest, '(?i)(?<![^\s"''])(?:\.\\)?([^\s"''\\/:,]+\.(ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|py|pyw|jar|dll|exe|ahk|ahk2))(?=$|[\s"'',])')) { $files += ($d + '\' + $m.Groups[1].Value) } }
+    }
+    $files = @($files | Where-Object { $_ -and $_ -notmatch '(?i)\.(log|json|xml|ini|cfg|config)$' } | Select-Object -Unique)
+    return [PSCustomObject]@{ Runner = $b; Hidden = [bool]$hidden; Files = $files }
+}
+
 # One startup entry or scheduled task: is it a known tool, macro software, or a program nothing vouches for?
-function Test-StartupTarget([string]$what, [string]$where, [string]$line) {
+function Test-StartupTarget([string]$what, [string]$where, [string]$line, [string]$dir = '') {
     $exe = Get-ProgramFromCommand $line
     $b = Get-BaseName $exe
     if ((Test-ToolName $b) -or $line -match $global:ToolCmdRx) { Add-Finding 'CHECK' 'Startup' "$what points to a program on the tool-name list" $where; return }
     if (Test-MacroName $b) { Add-Finding 'CHECK' 'Startup' "$what is hotkey/macro-capable software" $where; return }
+    $rt = Get-RunnerTarget $line $dir
+    if ($rt) {
+        if ($rt.Hidden) { Add-Finding 'CHECK' 'Startup' "$what gives a script runner a command that is encoded or fetched from the internet" "$where (runner $($rt.Runner))"; return }
+        foreach ($f in $rt.Files) {
+            if (Test-ToolName (Get-BaseName $f)) { Add-Finding 'CHECK' 'Startup' "$what points to a program on the tool-name list" $where; return }
+            if (Test-UserWritablePath $f) { Add-Finding 'CHECK' 'Startup' "$what makes a script runner start a file from a Temp/Downloads/Desktop/Documents/Roaming folder" "$where (file $f)"; return }
+            $sg = Get-SigInfo $f
+            if ($sg.Status -notin 'Valid', 'Missing', 'Unreadable') { Add-Finding 'CHECK' 'Startup' "$what makes a script runner start a file that has no valid signature" "$where (file $f; signature status $($sg.Status))"; return }
+        }
+    }
     if (-not $exe -or $exe -notmatch '^[A-Za-z]:\\') { return }
-    if (Test-ProtectedLocation (Get-LocationClass $exe)) { return }
+    $loc = Get-LocationClass $exe
+    if (Test-ProtectedLocation $loc) {
+        # an administrator can put a program there too. Run keys are left out here, because the background scan checks their signatures; Store apps carry no signature of their own
+        if ($what -ne 'Startup entry' -and $loc -ne 'windowsapps') { $sg = Get-SigInfo $exe; if ($sg.Status -notin 'Valid', 'Missing', 'Unreadable') { Add-Finding 'CHECK' 'Startup' "$what runs a program in the Windows or Program Files folders that has no valid signature" "$where (signature status $($sg.Status))" } }
+        return
+    }
     # a signed program in AppData\Roaming (Zoom, Spotify) is treated like one in AppData\Local; one that runs scripts is not
     if ($exe -match '(?i)^[a-z]:\\users\\[^\\]+\\appdata\\roaming\\' -and $exe -notmatch '(?i)\\temp\\' -and $b -notmatch '(?i)^(python|pythonw|node|java|javaw|dotnet|ruby|php|deno|bun|cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32)\d*$' -and (Get-SigInfo $exe).Status -eq 'Valid') { return }
     if (Test-UserWritablePath $exe) { Add-Finding 'CHECK' 'Startup' "$what points into a Temp/Downloads/Desktop/Documents/Roaming folder" $where; return }
@@ -1290,13 +1329,16 @@ function Scan-Startup([string]$label = 'SCAN') {
     try {
         foreach ($t in (Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -ne 'Disabled' })) {
             foreach ($a in @($t.Actions)) {
+                if ($a -and $a.PSObject.Properties['ClassId'] -and [string]$a.ClassId) {   # a task can also load a DLL that is registered under a number
+                    $dll = ''; try { $dll = [string](Normalize-Path ([string](Get-Item -LiteralPath ('HKLM:\SOFTWARE\Classes\CLSID\' + $a.ClassId + '\InprocServer32') -ErrorAction Stop).GetValue(''))) } catch {}
+                    if ($dll -match '^[A-Za-z]:\\') { $sg = Get-SigInfo $dll; if ($sg.Status -notin 'Valid', 'Missing', 'Unreadable') { Add-Finding 'CHECK' 'Startup' 'Scheduled task loads a DLL that has no valid signature' "$($t.TaskPath)$($t.TaskName): $dll (signature status $($sg.Status))" } }
+                    continue
+                }
                 if (-not $a -or -not $a.PSObject.Properties['Execute'] -or -not [string]$a.Execute) { continue }
                 # Execute holds the program alone, sometimes in quotes and often with %variables%
                 $ex = [string](Normalize-Path ([string]$a.Execute))
                 $line = ('"{0}" {1}' -f $ex, $a.Arguments)
-                # Windows' own tasks: only an action that runs something from outside the Windows and Program Files folders is looked at
-                if ($t.TaskPath -match '^\\Microsoft\\' -and ($ex -notmatch '^[A-Za-z]:\\' -or (Test-ProtectedLocation (Get-LocationClass $ex))) -and $line -notmatch $global:ToolCmdRx) { continue }
-                Test-StartupTarget 'Scheduled task' "$($t.TaskPath)$($t.TaskName): $ex $($a.Arguments)" $line
+                Test-StartupTarget 'Scheduled task' "$($t.TaskPath)$($t.TaskName): $ex $($a.Arguments)" $line ([string]$a.WorkingDirectory)
             }
         }
     } catch { Add-StepLimit 'access' ('the scheduled tasks could not be read: ' + $_.Exception.Message) }
@@ -1763,7 +1805,7 @@ using System.Threading;
 //   DeviceMap  : drive letter -> \Device\HarddiskVolumeN (to turn BAM paths into normal paths)
 public static class RecForensic
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     [StructLayout(LayoutKind.Sequential)]
     public struct MBI64
     {
@@ -2172,7 +2214,7 @@ public static class RecForensic
 // ----------------------------------------------------------------------
 public static class RecMouse
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptx; public int pty; }
@@ -2321,7 +2363,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 public static class RecClose
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     delegate bool Handler(uint type);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(Handler h, bool add);
     static Handler keep;
@@ -2412,7 +2454,7 @@ using System.Text;
 //   KeyLastWrite  : last-write time of a HKLM registry key (used to date machine-ID changes)
 public static class RecMem
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     [StructLayout(LayoutKind.Sequential)]
     struct MBI64
     {
@@ -2637,7 +2679,7 @@ using System.Security.Cryptography;
 
 public static class RecIntegrity
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     [DllImport("psapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint GetMappedFileNameW(IntPtr h, IntPtr addr, System.Text.StringBuilder sb, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string dev, System.Text.StringBuilder buf, uint max);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -2898,7 +2940,7 @@ using System.Runtime.InteropServices;
 
 public static class RecHooks
 {
-    public const string Build = "V12.3.17";
+    public const string Build = "V12.3.18";
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
@@ -3686,7 +3728,7 @@ function FDriverBase([string]$s) { $b = FBase $s; return $b.ToLower() }
 
 function FScanDrivers {
     $svcRoot = 'HKLM:\SYSTEM\CurrentControlSet\Services'
-    $n = 0; $keys = @()
+    $n = 0; $keys = @(); $early = @{}; $gone = @()
     try { $keys = @(Get-ChildItem $svcRoot -ErrorAction Stop) } catch { FGap 'Drivers in the registry' $_.Exception.Message }
     foreach ($k in $keys) {
         $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
@@ -3697,6 +3739,7 @@ function FScanDrivers {
         $leaf = FDriverBase $img; if (-not $leaf) { $leaf = $svc.ToLower() }
         $win = [string](Normalize-Path $img)
         $there = ($win -match '^[A-Za-z]:\\' -and (FExists $win)); $inUser = ($win -match $global:FUserRx)
+        if ($win -match '^[A-Za-z]:\\' -and $p.Start -in 0, 1, 2) { if ($there) { $early[$win.ToLower()] = ('service {0}; image {1}; start type {2}' -f $svc, $img, $p.Start) } else { $gone += ('{0} ({1})' -f $svc, $img) } }
         if ($global:FVulnDrivers -contains $leaf -or $global:FVulnDrivers -contains $svc.ToLower()) {
             $sg = $null; if ($there) { $sg = FSig $win }
             $facts = ("service {0}; image {1}; start type {2}; {3}" -f $svc, $img, $p.Start, $(if ($there) { "file exists, signature $($sg.Status), signer $($sg.Cn)" } else { 'file not on disk now' }))
@@ -3712,6 +3755,7 @@ function FScanDrivers {
         }
     }
     FNote "Driver services read from the registry: $n kernel-driver entries."
+    if ($gone.Count -gt 0) { FNote ('Drivers that are set to start with Windows but whose file is gone (usually left over from a removed program): ' + (@($gone | Select-Object -First 15) -join '; ')) }
     $since = (Get-Date).AddDays(-14); $normal = @(); $newest = $null
     try {
         foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7045; StartTime = $since } -MaxEvents 200 -ErrorAction Stop)) {
@@ -3738,6 +3782,7 @@ function FScanDrivers {
         foreach ($d in @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.State -eq 'Running' })) {
             $p = [string](Normalize-Path ([string]$d.PathName))
             if ($p -notmatch '^[A-Za-z]:\\') { continue }
+            [void]$early.Remove($p.ToLower())
             if ($c -ge 600) { FPartial 'Driver signatures: only the first 600 loaded drivers were checked.'; break }
             $c++
             $s = FSig $p
@@ -3747,6 +3792,8 @@ function FScanDrivers {
             elseif ($s.Status -in 'NotSigned', 'HashMismatch') { FCheck 'Drivers' 'A loaded driver has no valid signature' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
             elseif (FBad $s) { FCheck 'Drivers' 'A loaded driver has a signature that this PC cannot confirm (an old or unknown maker certificate)' ("{0} {1}; signature {2}; signer {3}" -f $d.Name, $p, $s.Status, $s.Cn) }
         }
+        # what is left starts with Windows and is not loaded any more: Windows refused it, or it did its work and went away
+        if ($c -gt 0) { foreach ($e in $early.Keys) { $s = FSig $e; if ((FBad $s) -or $s.Self) { FCheck 'Drivers' 'A driver that is set to start with Windows is not properly signed and is not loaded now' ('{0}; signature {1}; signer {2}' -f $early[$e], $s.Status, $s.Cn) } } }
     } catch { FGap 'Drivers loaded now' $_.Exception.Message }
 }
 
@@ -3808,8 +3855,37 @@ function FScanPersistence {
             }
         }
     } catch { FGap 'Startup: WMI subscriptions' $_.Exception.Message }
+    $targets = @{}   # programs and DLLs that start by themselves; their signatures are checked below
+    foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit' -ErrorAction SilentlyContinue)) {
+        $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+        if ($p -and $p.MonitorProcess) { FCheck 'Startup' 'A program is set to start whenever another one closes (SilentProcessExit)' ("{0} -> {1}" -f ($k.Name -split '\\')[-1], $p.MonitorProcess) }
+    }
+    foreach ($o in @(
+        @('HKCU:\Environment', 'UserInitMprLogonScript', 'A Windows logon script is set for this user'),
+        @('HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon', 'Shell', 'The Windows logon shell is replaced for this user'),
+        @('HKLM:\SOFTWARE\Microsoft\Command Processor', 'AutoRun', 'A command runs each time a command window opens (Command Processor AutoRun)'),
+        @('HKCU:\Software\Microsoft\Command Processor', 'AutoRun', 'A command runs each time a command window opens (Command Processor AutoRun)'))) {
+        $p = Get-ItemProperty -Path $o[0] -ErrorAction SilentlyContinue
+        if ($p -and ([string]$p.($o[1])).Trim() -and ([string]$p.($o[1])).Trim() -notmatch '(?i)^([a-z]:\\windows\\)?explorer\.exe$') { FCheck 'Startup' $o[2] ([string]$p.($o[1])) }
+    }
+    foreach ($r in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts') {
+        foreach ($k in @(Get-ChildItem $r -Recurse -ErrorAction SilentlyContinue)) { $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue; if ($p -and $p.Script) { FCheck 'Startup' 'A script is set to run when Windows starts or closes (group policy)' ("{0} {1}" -f $p.Script, $p.Parameters) } }
+    }
+    foreach ($r in 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Active Setup\Installed Components') {
+        foreach ($k in @(Get-ChildItem $r -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue; if (-not $p -or -not $p.StubPath) { continue }
+            $rt = Get-RunnerTarget ([string]$p.StubPath); $exe = Get-ProgramFromCommand ([string]$p.StubPath)
+            if ($rt -and $rt.Hidden) { FCheck 'Startup' 'A sign-in command (Active Setup) is encoded or fetched from the internet' ([string]$p.StubPath) }
+            foreach ($f in @($exe) + @($rt | ForEach-Object { $_.Files })) { if ($f -match '^[A-Za-z]:\\') { $targets[$f.ToLower()] = 'sign-in command (Active Setup)' } }
+        }
+    }
+    $lsa = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction SilentlyContinue
+    if ($lsa) {
+        foreach ($nm in 'Authentication Packages', 'Security Packages', 'Notification Packages') {
+            foreach ($v in @($lsa.$nm)) { $v = ([string]$v).Trim('"', ' '); if (-not $v) { continue }; if ($v -notmatch '[\\/]') { $v = $global:FWinDir + '\System32\' + $v }; if ($v -notmatch '\.[A-Za-z]{2,4}$') { $v += '.dll' }; $targets[$v.ToLower()] = "sign-in package ($nm)" }
+        }
+    } else { FGap 'Startup: Windows sign-in packages' 'the registry key did not answer' }
     # signatures of autorun targets
-    $targets = @{}
     foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run')) {
         if (-not (Test-Path $k)) { continue }
         $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
@@ -3820,6 +3896,14 @@ function FScanPersistence {
         foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName })) {
             $exe = Get-ProgramFromCommand ([string]$s.PathName)
             if ($exe -match '^[A-Za-z]:\\' -and -not (FWindowsFile $exe)) { $targets[$exe.ToLower()] = "auto-start service $($s.Name)" }
+            if ($exe -match '(?i)\\svchost\.exe$') {   # the service itself is a DLL that Windows loads
+                $dll = ''; foreach ($sub in '\Parameters', '') { if (-not $dll) { $dp = Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $s.Name + $sub) -ErrorAction SilentlyContinue; if ($dp) { $dll = [string](Normalize-Path ([string]$dp.ServiceDll)) } } }
+                if ($dll -match '^[A-Za-z]:\\' -and -not (FWindowsFile $dll)) { $targets[$dll.ToLower()] = "DLL of the auto-start service $($s.Name)" }
+                continue
+            }
+            $rt = Get-RunnerTarget ([string]$s.PathName)
+            if ($rt -and $rt.Hidden) { FCheck 'Startup' 'An auto-start service gives a script runner a command that is encoded or fetched from the internet' ("{0}: {1}" -f $s.Name, $s.PathName) }
+            foreach ($f in @($rt | ForEach-Object { $_.Files })) { if ($f) { $targets[$f.ToLower()] = "file started by the auto-start service $($s.Name)" } }
         }
     } catch { FGap 'Startup: services' $_.Exception.Message }
     $c = 0
@@ -5457,7 +5541,7 @@ function Test-RemovableRuns {
 }
 
 # Small functions of this script that the background scans use too. A background scan starts empty, so their text is sent along.
-$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-RootVerdict', 'Get-ProgramFromCommand', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory', 'Get-CleanerTitle')
+$global:SharedFunctions = @('Normalize-Path', 'Get-BaseName', 'Get-CertName', 'Get-CertTrustProblem', 'Get-RootVerdict', 'Get-ProgramFromCommand', 'Get-RunnerTarget', 'Get-NameCore', 'Test-ToolName', 'Test-MacroName', 'Get-FFlagCategory', 'Get-CleanerTitle')
 function Get-SharedFunctionText { return ((@($global:SharedFunctions | ForEach-Object { 'function ' + $_ + ' {' + (Get-Item ('Function:\' + $_) -ErrorAction Stop).Definition + '}' }) -join "`r`n") + "`r`n") }
 function Start-BgForensic([string]$name, [string]$entry) {
     if (-not $global:EnableForensics -or -not $global:FullChecks) { return }
@@ -7435,7 +7519,7 @@ $global:FindingCatalog = @(
     @{ Rx = 'Software \|[^|]*(Programs recently run|created and deleted)'; Cat = 'Execution history'; Pri = 2; Meaning = 'Windows execution records list programs run from Downloads/Desktop/Temp, or files created and deleted during the session.'; Look = 'Scan the list for anything not normal software.' }
     @{ Rx = 'Software \|';                                 Cat = 'Software'; Pri = 2; Meaning = 'A program-related observation (running software, scripts, macros, services).'; Look = 'See the detail line.' }
     @{ Rx = 'Roblox files \|';                             Cat = 'Roblox files'; Pri = 1; Meaning = 'Roblox program files were changed or are not signed by Roblox, or a settings file that overrides game behaviour exists.'; Look = 'Read the listed files.' }
-    @{ Rx = 'Startup \|[^|]*(IFEO|Image File Execution|AppInit|logon|Userinit|BootExecute|WMI)'; Cat = 'Persistence'; Pri = 1; Meaning = 'A Windows setting that runs or replaces programs automatically is set to a non-default value. Cheats and unwanted software use these settings to start themselves. Some security tools and company software set them too.'; Look = 'Read the value.' }
+    @{ Rx = 'Startup \|[^|]*(IFEO|Image File Execution|SilentProcessExit|AppInit|logon|Userinit|BootExecute|WMI)'; Cat = 'Persistence'; Pri = 1; Meaning = 'A Windows setting that runs or replaces programs automatically is set to a non-default value. Cheats and unwanted software use these settings to start themselves. Some security tools and company software set them too.'; Look = 'Read the value.' }
     @{ Rx = 'Startup \|';                                  Cat = 'Persistence'; Pri = 2; Meaning = 'Something is set to start automatically (startup entry, task, hotkey or service).'; Look = 'Check whether the target is normal software.' }
     @{ Rx = 'Network \|[^|]*(listening on all|intercepting|tunnel|cheat-site|proxy|Remote-control|run-from-string|VPN/tunnel)'; Cat = 'Network'; Pri = 2; Meaning = 'A network setting or connection that can hide, relay or intercept traffic.'; Look = 'See the detail line.' }
     @{ Rx = 'Network \|[^|]*hosts file content changed';   Cat = 'Network'; Pri = 2; Meaning = 'The Windows hosts file, which can send a web address somewhere else, was changed between the start and the end of the match.'; Look = 'Read the hosts file on the PC; ask the player what changed it.' }
@@ -8965,7 +9049,7 @@ function Invoke-CloseNonEssential {
 #   closed programs, deleted or reinstalled Roblox, changed the proxy, audit policy or a registry
 #   value are also blocked unless staff set $global:AllowSystemChanges = $true (default $false).
 # =========================================================================
-$global:ToolVersion = 'V12.3.17'
+$global:ToolVersion = 'V12.3.18'
 # (read-only additions on top of V7): investigation timeline, evidence bundles, classifications, scan health, report quality checks,
 # process relationships, stronger event correlation, Roblox module detail, network detail and a size-and-time-checked collection cache.
 # Staff setting: 'Auto' maps Tier 1 to Standard, Tier 2 to Enhanced and Tier 3 to Deep. Or force one of the three names.
@@ -14924,7 +15008,7 @@ $global:SeedSignals = @(
     @{ Id = 'aim-names'; Category = 'Aimbot'; Rx = '(?i)(?<![A-Za-z0-9])(aimbot|aim[-_ ]?assist|aimlock|aim[-_ ]?lock|silent[-_ ]?aim|triggerbot|trigger[-_ ]?bot|camlock|cam[-_ ]?lock)(?![A-Za-z0-9])'; Word = '^aim[-_ ]?assist$'; Where = 'any'; Note = 'aim-assistance name' }
     @{ Id = 'esp-names'; Category = 'ESP / Wallhack'; Rx = '(?i)(?<![A-Za-z0-9])(player[-_ ]?esp|esp[-_ ]?(hack|cheat|script|hub|overlay)|wallhack|wall[-_ ]?hack|chams|radar[-_ ]?hack)(?![A-Za-z0-9])'; Word = '^chams$'; Where = 'any'; Note = 'visual-information name (ESP / wallhack)' }
     @{ Id = 'move-names'; Category = 'Movement Manipulation'; Rx = '(?i)(?<![A-Za-z0-9])(speed[-_ ]?hack|speedhack|fly[-_ ]?hack|flyhack|noclip|no[-_ ]?clip|bhop|bunny[-_ ]?hop[-_ ]?script|infinite[-_ ]?jump|teleport[-_ ]?hack|walk[-_ ]?speed[-_ ]?(hack|changer|script))(?![A-Za-z0-9])'; Word = '^(no[-_ ]?clip|bhop|infinite[-_ ]?jump)$'; Where = 'any'; Note = 'movement-manipulation name' }
-    @{ Id = 'hit-names'; Category = 'Hitbox / Reach Manipulation'; Rx = '(?i)(?<![A-Za-z0-9])(hitbox[-_ ]?expand\w*|hitbox[-_ ]?extend\w*|big[-_ ]?hitbox|reach[-_ ]?hack|extended[-_ ]?reach|silentaim[-_ ]?hitbox)(?![A-Za-z0-9])'; Word = '^(big[-_ ]?hitbox|extended[-_ ]?reach)$'; Where = 'any'; Note = 'hitbox / reach manipulation name' }
+    @{ Id = 'hit-names'; Category = 'Hitbox / Reach Manipulation'; Rx = '(?i)(?<![A-Za-z0-9])(hitbox[-_ ]?expand\w*|hitbox[-_ ]?extend\w*|hitbox[-_ ]?(bypass|changer|hack|resiz\w*)|(extended|expanded)[-_ ]?hitbox(es)?|big[-_ ]?hitbox|reach[-_ ]?hack|extended[-_ ]?reach|silentaim[-_ ]?hitbox)(?![A-Za-z0-9])'; Word = '^(big[-_ ]?hitbox|extended[-_ ]?reach)$'; Where = 'any'; Note = 'hitbox / reach manipulation name' }
     @{ Id = 'auto-names'; Category = 'Input Automation'; Rx = '(?i)(?<![A-Za-z0-9])(autoclick\w*|auto[-_ ]?clicker|macro[-_ ]?recorder|autohotkey(ux|[au]?(32|64))?|ahk|recoil[-_ ]?(control|script|macro)|anti[-_ ]?recoil|rapid[-_ ]?fire|jitter[-_ ]?click\w*)(?![A-Za-z0-9])'; Tool = '.'; Where = 'any'; Note = 'input-automation tool name (AutoHotkey and macro keyboards are also used for accessibility)' }
     @{ Id = 'vis-names'; Category = 'Visual Assistance'; Rx = '(?i)(?<![A-Za-z0-9])(color[-_ ]?bot|pixel[-_ ]?bot|crosshair[-_ ]?overlay|fullbright|no[-_ ]?fog|texture[-_ ]?hack|reshade[-_ ]?preset[-_ ]?cheat)(?![A-Za-z0-9])'; Tool = '^crosshair'; Word = '^(fullbright|no[-_ ]?fog)$'; Where = 'any'; Note = 'name suggesting a visual advantage (crosshair overlays and shaders are also sold as ordinary accessories)' }
     @{ Id = 'mem-names'; Category = 'Memory Manipulation'; Rx = '(?i)(?<![A-Za-z0-9])(cheat[-_ ]?engine|cheatengine|artmoney|x64dbg|x32dbg|ollydbg|reclass|memory[-_ ]?editor|process[-_ ]?hacker|processhacker|system[-_ ]?informer|extreme[-_ ]?injector)(?![A-Za-z0-9])'; Tool = '^(x64dbg|x32dbg|ollydbg|process[-_ ]?hacker|system[-_ ]?informer)$'; Word = '^(reclass|memory[-_ ]?editor)$'; Where = 'any'; Note = 'memory editor or debugger name (debuggers are also used legitimately)' }
@@ -19601,7 +19685,7 @@ function Invoke-AfterLaunching([switch]$Repeat) {
     elseif ($tier -eq '1' -and -not $Repeat) { Step-ProgramsLook }
 }
 
-$global:BuildStamp = '12.3.17 build 2026-12-25f'
+$global:BuildStamp = '12.3.18 build 2026-12-25g'
 
 # Everything this run left in AC-FINDINGS goes into one ZIP on the Desktop. Returns its path only after it has been read back.
 function New-UploadZip([string]$source = '', [string]$destFolder = '') {

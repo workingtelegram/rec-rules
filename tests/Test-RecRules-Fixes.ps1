@@ -1,4 +1,4 @@
-﻿# Regression tests for the REC Rules script (V12.3.17).
+﻿# Regression tests for the REC Rules script (V12.3.18).
 # "executed" = the shipped function was loaded from the script and run (Windows calls are replaced by stubs).
 # "static"   = the script text or parse tree was inspected; nothing was run.
 # Usage: ./tests/Test-RecRules-Fixes.ps1 [-Script path]
@@ -2275,6 +2275,52 @@ T executed startup 'a signed program in AppData\Roaming is no flag; unsigned, a 
     foreach ($n in '$global:ToolStrongRx', '$global:ToolCmdRx', '$global:MacroRx') { Import-Assignment $n }
     $u = 'C:\Users\a\'; foreach ($p in 'AppData\Roaming\Zoom\bin\Zoom.exe', 'AppData\Roaming\x\bad.exe', 'AppData\Roaming\x\python.exe', 'Downloads\good.exe', 'AppData\Roaming\Temp\good2.exe') { Test-StartupTarget 'Scheduled task' $p ($u + $p) }
     $d = @($global:Findings | ForEach-Object { $_.Detail }) -join "`n"; $d -notmatch 'Zoom' -and $d -match 'bad\.exe' -and $d -match 'python\.exe' -and $d -match 'Downloads' -and $d -match 'good2' }
+T executed startup 'a startup entry that uses a script runner is judged by the file or command the runner is given' {
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = $(if ($p -match 'bad') { 'NotSigned' } else { 'Valid' }); Cn = 'x'; Publisher = 'x' } }
+    foreach ($n in '$global:ToolStrongRx', '$global:ToolCmdRx', '$global:MacroRx') { Import-Assignment $n }
+    $w = "$env:WINDIR\System32"; $no = @()
+    $flagged = @('powershell.exe -WindowStyle Hidden -File C:\Users\a\Documents\x.ps1', 'powershell -File C:\Users\a\Documents\x.ps1', ('"{0}\wscript.exe" "C:\Users\a\AppData\Roaming\x.vbs"' -f $w), "$w\rundll32.exe C:\Tools\bad.dat,Run", 'powershell.exe -enc QQBCAEMARABFAEYARwBIAEkASgA=', 'mshta.exe https://example.invalid/a', 'cmd /c start "" "C:\Tools\bad one.exe"')
+    foreach ($c in $flagged) { $global:Findings.Clear(); $global:FindingKeys = @{}; Test-StartupTarget 'Startup entry' $c $c; if ($global:Findings.Count -ne 1) { $no += "missed: $c" } }
+    foreach ($c in "`"$w\rundll32.exe`" $w\shell32.dll,Control_RunDLL", "$w\rundll32.exe sysmain.dll,PfSvWsSwapAssessmentTask", 'cmd.exe /c echo hi', 'cmd /c C:\Tools\good.exe > C:\Tools\bad.log', "$w\notepad.exe C:\Tools\bad.txt") { $global:Findings.Clear(); $global:FindingKeys = @{}; Test-StartupTarget 'Scheduled task' $c $c; if ($global:Findings.Count -ne 0) { $no += "wrong: $c" } }
+    $r = Get-RunnerTarget '"C:\Python313\pythonw.exe" main.py' 'C:\Tools\app'; if (@($r.Files) -join ',' -ne 'C:\Tools\app\main.py') { $no += 'working folder' }
+    if ($no.Count) { $no -join '; ' } else { $true } }
+T executed startup 'an unsigned program in the Windows or Program Files folders is reported for a task; Run keys and Store apps are left out' {
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = $(if ($p -match 'bad') { 'NotSigned' } else { 'Valid' }); Cn = 'x'; Publisher = 'x' } }
+    foreach ($n in '$global:ToolStrongRx', '$global:ToolCmdRx', '$global:MacroRx') { Import-Assignment $n }
+    $a = "$env:WINDIR\bad.exe"; $b = "$env:ProgramFiles\x\bad.exe"; $c = "$env:ProgramFiles\WindowsApps\x\bad.exe"; $d = "$env:WINDIR\good.exe"
+    foreach ($p in $a, $b, $c, $d) { Test-StartupTarget 'Scheduled task' $p ('"{0}" ' -f $p) }; $n1 = $global:Findings.Count
+    Test-StartupTarget 'Startup entry' $a ('"{0}" ' -f $a); $n1 -eq 2 -and $global:Findings.Count -eq 2 }
+T executed startup 'a task in the Microsoft folder that starts something unsigned is reported' {
+    function Get-SigInfo($p) { [PSCustomObject]@{ Status = $(if ($p -match 'bad') { 'NotSigned' } else { 'Valid' }); Cn = 'x'; Publisher = 'x' } }
+    foreach ($n in '$global:ToolStrongRx', '$global:ToolCmdRx', '$global:MacroRx') { Import-Assignment $n }
+    function Test-Path { $false }; function New-Object { throw 'none' }; function Get-UserFolders {}; function Get-Item { throw 'none' }
+    function Get-ScheduledTask { foreach ($e in 'bad.exe', 'good.exe') { [PSCustomObject]@{ State = 'Ready'; TaskPath = '\Microsoft\Windows\X\'; TaskName = $e; Actions = @([PSCustomObject]@{ Execute = "%windir%\$e"; Arguments = ''; WorkingDirectory = '' }) } } }
+    Scan-Startup 'x'; $d = @($global:Findings | ForEach-Object { $_.Detail }) -join "`n"; $d -match 'X\\bad\.exe' -and $d -notmatch 'X\\good\.exe' }
+T executed libpersistence 'the rarer places where Windows starts programs are read' {
+    . $lib; New-LibContext; FInit; $w = $global:FWinDir
+    $script:kv = @{ 'S1' = @{ MonitorProcess = 'C:\x\m.exe' }; 'A1' = @{ StubPath = 'C:\Tools\bad.exe /go' }; 'A2' = @{ StubPath = '/UserInstall' }; 'A3' = @{ StubPath = "$w\System32\good.exe" }; 'G1' = @{ Script = 'C:\x\g.bat'; Parameters = '' } }
+    function Get-ChildItem($Path) { $k = $(switch -Regex ($Path) { 'SilentProcessExit' { 'S1' } '^HKLM:.SOFTWARE.Microsoft.Active' { 'A1', 'A2', 'A3' } '^HKLM.*Group Policy' { 'G1' } }); foreach ($i in $k) { [PSCustomObject]@{ PSPath = $i; Name = "k\$i" } } }
+    function Get-ItemProperty { param($Path, $LiteralPath) $p = "$Path$LiteralPath"
+        if ($script:kv.ContainsKey($p)) { return [PSCustomObject]$script:kv[$p] }
+        if ($p -match 'Control.Lsa$') { return [PSCustomObject]@{ 'Authentication Packages' = @('msv1_0', 'badauth'); 'Security Packages' = @('""'); 'Notification Packages' = @('scecli') } }
+        if ($p -match 'HKCU:.Environment') { return [PSCustomObject]@{ UserInitMprLogonScript = 'C:\x\l.bat' } }
+        if ($p -match 'Services.evil.Parameters') { return [PSCustomObject]@{ ServiceDll = 'C:\Tools\badsvc.dll' } }
+        if ($p -match 'Winlogon$' -and $p -match 'HKLM') { return [PSCustomObject]@{ Shell = 'explorer.exe' } } }
+    function Test-Path { $false }; function FWindowsFile { $false }; function FSig($p) { if ($p -match 'bad') { New-FSig 'NotSigned' } else { New-FSig 'Valid' 'Microsoft' } }
+    function Get-CimInstance { param($ClassName, $Namespace) if (-not $Namespace) { [PSCustomObject]@{ Name = 'evil'; StartMode = 'Auto'; PathName = "$w\System32\svchost.exe -k x" }; [PSCustomObject]@{ Name = 'ps'; StartMode = 'Auto'; PathName = 'powershell.exe -enc QQBCAEMARABFAEYARwBIAEkASgA=' } } }
+    FScanPersistence; $c = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' }); $x = @($c | ForEach-Object { $_.Title + ' ' + $_.Detail }) -join "`n"
+    $miss = @(foreach ($r in 'SilentProcessExit', 'logon script is set', 'group policy', 'c:\\tools\\bad\.exe', 'badauth\.dll', 'badsvc\.dll', 'service gives a script runner') { if ($x -notmatch $r) { $r } })
+    if ($miss.Count -or $c.Count -ne 7) { "missing: $($miss -join ', '); count $($c.Count): $x" } else { $true } }
+T executed libdrivers 'an unsigned driver that starts with Windows and is not loaded any more is reported; loaded, signed and on-demand ones are not' {
+    . $lib; New-LibContext; FInit; $w = $global:FWinDir
+    $script:svc = @{ 'k\hit' = @("$w\System32\drivers\badhit.sys", 1); 'k\loaded' = @("$w\System32\drivers\loaded.sys", 0); 'k\fine' = @("$w\System32\drivers\fine.sys", 0); 'k\demand' = @("$w\System32\drivers\baddemand.sys", 3) }
+    function Get-ChildItem { @($script:svc.Keys | ForEach-Object { [PSCustomObject]@{ Name = $_; PSPath = $_ } }) }; function Get-ItemProperty { param($LiteralPath) $v = $script:svc[[string]$LiteralPath]; [PSCustomObject]@{ Type = 1; ImagePath = $v[0]; Start = $v[1] } }
+    function FExists { $true }; function FSig($p) { if ($p -match 'bad') { New-FSig 'NotSigned' } else { New-FSig 'Valid' 'Maker' } }; function Get-WinEvent { throw 'NoMatchingEventsFound' }
+    function Get-CimInstance { [PSCustomObject]@{ State = 'Running'; Name = 'loaded'; PathName = "$w\System32\drivers\loaded.sys" } }
+    FScanDrivers; $h = @($global:FBag | Where-Object { $_.Kind -eq 'CHECK' -and $_.Title -match 'not loaded now' }); $h.Count -eq 1 -and $h[0].Detail -match 'badhit' }
+T executed signals 'names of hitbox tools are recognised' {
+    Import-Assignment '$global:SeedSignals'; $rx = @($global:SeedSignals | Where-Object { $_.Id -eq 'hit-names' })[0].Rx
+    @('hitbox bypass', 'extended_hitbox', 'HitboxExpander', 'hitbox-changer' | Where-Object { $_ -notmatch $rx }).Count -eq 0 -and @('ShowHitbox', 'hitboxes', 'hitbox' | Where-Object { $_ -match $rx }).Count -eq 0 }
 T executed correlation 'two names for one file in the same installed program folder are no flag; the same file in two places is' {
     $global:EventRecords = @([PSCustomObject]@{ File = '' }); $global:ProcRows = @(); function Set-Health {}
     $mk = { param($a, $b) [PSCustomObject]@{ Strength = 'Strong'; DifferentPaths = $true; Basis = 'same SHA-256'; Key = 'K'; Records = @($a, $b | ForEach-Object { [PSCustomObject]@{ Kind = 'Service installed'; Log = 'System'; EventId = 7045; RecordId = 1; TimeLocal = '2026-12-24 01:00:00'; Path = $_ } }) } }
