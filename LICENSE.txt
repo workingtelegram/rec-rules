@@ -1,0 +1,19 @@
+REC Rules
+Copyright (c) 2026 workingtelegram (https://github.com/workingtelegram). All rights reserved.
+
+You may:
+- read this code
+- download it and run it unchanged, for a check that the staff of the league asked for
+
+Without written permission from the owner you may not:
+- copy, change, rename, publish, share or sell it, or any part of it
+- use it, or any part of it, in another project, league, bot or anti-cheat
+- give it to an AI tool to make a copy, a changed version, or a way around its checks
+
+Anyone who copies this code will be reported, to GitHub (DMCA takedown) and to the police,
+and the owner will take legal action.
+
+GitHub's Terms of Service let other GitHub users view and fork a public project on GitHub.
+They give no other permission.
+
+The code is provided "as is", without warranty of any kind. The owner is not liable for any damage from its use.
